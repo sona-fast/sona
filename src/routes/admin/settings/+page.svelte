@@ -202,6 +202,15 @@
 	let addingBlueskyAccount = $state(false);
 	let removingBlueskyAccount = $state<string | null>(null);
 	let blueskyAccountInput = $state<HTMLInputElement | null>(null);
+	let blueskyAccountsList = $state<HTMLUListElement | null>(null);
+	// A reload of the page's data (another form on this page saved) brings the
+	// stored list with it: show that, not the list this page last heard of.
+	$effect(() => {
+		const stored = data.blueskyOtherAccounts;
+		untrack(() => {
+			blueskyOtherAccounts = stored.split(/\s+/).filter((entry) => entry !== '');
+		});
+	});
 	const BLUESKY_OTHER_ACCOUNTS_MAX = 10;
 	/** A saved account as it reads: a handle with its @, a DID as it is. */
 	const blueskyAccountName = (account: string) =>
@@ -1664,7 +1673,7 @@
 			<h3 class="own-accounts-title" id="bluesky-other-accounts-title">{m.admin_settings_lookup_accounts_label()}</h3>
 			<p class="hint">{m.admin_settings_lookup_accounts_hint()}</p>
 			{#if blueskyOtherAccounts.length > 0}
-				<ul class="own-accounts-list" aria-labelledby="bluesky-other-accounts-title">
+				<ul class="own-accounts-list" aria-labelledby="bluesky-other-accounts-title" bind:this={blueskyAccountsList}>
 					{#each blueskyOtherAccounts as account (account)}
 						<li>
 							<a
@@ -1729,8 +1738,13 @@
 								})
 							);
 						}
-						// Added or refused, the field is where the next step is.
-						blueskyAccountInput?.focus();
+						// Added or refused, the field is where the next step is. The tenth
+						// account takes the field away: focus goes to that account's row.
+						await tick();
+						(
+							blueskyAccountInput ??
+							blueskyAccountsList?.querySelector<HTMLButtonElement>('li:last-child button')
+						)?.focus();
 					};
 				}}>
 					<label for="bluesky-account-add">{m.admin_settings_lookup_accounts_add_label()}</label>

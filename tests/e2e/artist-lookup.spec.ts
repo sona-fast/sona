@@ -460,6 +460,20 @@ test.describe('with a key saved', () => {
 		await openConnectionsTab(page, section(page));
 		await expect(rows).toHaveCount(2);
 
+		// The tenth account takes the field away, and focus lands on its row.
+		for (let i = 0; i < 8; i++) {
+			await field.fill(`filler${i}.example`);
+			await addButton.click();
+			await expect(rows).toHaveCount(3 + i);
+		}
+		await expect(field).toHaveCount(0);
+		await expect(accounts).toContainText('The list holds 10 accounts.');
+		await expect(accounts.getByRole('button', { name: 'Remove @filler7.example' })).toBeFocused();
+		for (let i = 0; i < 8; i++) {
+			await accounts.getByRole('button', { name: `Remove @filler${i}.example` }).click();
+			await expect(rows).toHaveCount(9 - i);
+		}
+
 		await accounts.getByRole('button', { name: 'Remove @second.example' }).click();
 		await expect(rows).toHaveCount(1);
 		await expect(rows.first().getByRole('link')).toHaveText('@third.example');
