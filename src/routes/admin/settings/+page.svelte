@@ -190,12 +190,33 @@
 	let savingSupporterKey = $state(false);
 	let removingSupporterKey = $state(false);
 	let savingFuzzysearchKey = $state(false);
-	let savingBlueskyAccounts = $state(false);
+	// The operator's other Bluesky accounts, as the handles or DIDs the setting
+	// stores. Local state: an add or a remove puts the stored list back here
+	// without reloading the page's data.
+	let blueskyOtherAccounts = $state(
+		untrack(() => data.blueskyOtherAccounts.split(/\s+/).filter((entry) => entry !== ''))
+	);
 	// Read once: a refusal on a page submitted without JavaScript carries the
 	// draft back, and after that the field is the operator's typing.
-	let blueskyOtherAccounts = $state(
-		untrack(() => form?.blueskyOtherAccountsDraft ?? data.blueskyOtherAccounts)
-	);
+	let blueskyAccountDraft = $state(untrack(() => form?.blueskyAccountDraft ?? ''));
+	let addingBlueskyAccount = $state(false);
+	let removingBlueskyAccount = $state<string | null>(null);
+	let blueskyAccountInput = $state<HTMLInputElement | null>(null);
+	let blueskyAccountsList = $state<HTMLUListElement | null>(null);
+	// A reload of the page's data (another form on this page saved) brings the
+	// stored list with it: show that, not the list this page last heard of.
+	$effect(() => {
+		const stored = data.blueskyOtherAccounts;
+		untrack(() => {
+			blueskyOtherAccounts = stored.split(/\s+/).filter((entry) => entry !== '');
+		});
+	});
+	const BLUESKY_OTHER_ACCOUNTS_MAX = 10;
+	/** A saved account as it reads: a handle with its @, a DID as it is. */
+	const blueskyAccountName = (account: string) =>
+		account.startsWith('did:') ? account : `@${account}`;
+	const storedBlueskyAccounts = (stored: unknown) =>
+		typeof stored === 'string' ? stored.split(/\s+/).filter((entry) => entry !== '') : null;
 	let removingFuzzysearchKey = $state(false);
 	// Purely client state: the Remove key button swaps the action row for a
 	// confirmation block rather than opening a dialog over the section.
@@ -1648,53 +1669,130 @@
 	     on: the list does nothing without it. The field holds the operator's
 	     typing; a refused save leaves it alone. -->
 	{#if data.fuzzysearchKeySet}
-		<form class="save-form" method="POST" action="?tab=connections&/saveBlueskyOtherAccounts" use:enhance={({ cancel }) => {
-			if (savingBlueskyAccounts) return cancel();
-			savingBlueskyAccounts = true;
-			const submitted = blueskyOtherAccounts;
-			return async ({ result, update }) => {
-				// No reload of the page's data: that resets every other field on this
-				// page to its stored value, unsaved edits on another tab included.
-				await update({ reset: false, invalidateAll: false });
-				savingBlueskyAccounts = false;
-				if (result.type === 'success') {
-					// Show the list as it was stored, unless the field was edited while
-					// the save was in flight: that typing is the operator's and stays.
-					const stored = result.data?.blueskyOtherAccounts;
-					if (typeof stored === 'string' && blueskyOtherAccounts === submitted) {
-						blueskyOtherAccounts = stored;
-					}
-					toast.success(m.admin_settings_lookup_accounts_saved());
-				}
-			};
-		}}>
-			<label>
-				<span>{m.admin_settings_lookup_accounts_label()}</span>
-				<textarea
-					class="input"
-					rows="3"
-					id="bluesky-other-accounts"
-					name="blueskyOtherAccounts"
-					autocomplete="off"
-					autocapitalize="off"
-					spellcheck="false"
-					aria-invalid={form?.blueskyOtherAccountsError ? 'true' : undefined}
-					aria-describedby={form?.blueskyOtherAccountsError
-						? 'bluesky-other-accounts-error bluesky-other-accounts-hint'
-						: 'bluesky-other-accounts-hint'}
-					bind:value={blueskyOtherAccounts}
-				></textarea>
-			</label>
-			{#if form?.blueskyOtherAccountsError}
-				<p class="field-error" id="bluesky-other-accounts-error" role="alert">{m.admin_settings_lookup_accounts_error()}</p>
+		<div class="own-accounts">
+			<h3 class="own-accounts-title" id="bluesky-other-accounts-title">{m.admin_settings_lookup_accounts_label()}</h3>
+			<p class="hint">{m.admin_settings_lookup_accounts_hint()}</p>
+			{#if blueskyOtherAccounts.length > 0}
+				<ul class="own-accounts-list" aria-labelledby="bluesky-other-accounts-title" bind:this={blueskyAccountsList}>
+					{#each blueskyOtherAccounts as account (account)}
+						<li>
+							<a
+								class="own-account-name"
+								href={`https://bsky.app/profile/${account}`}
+								target="_blank"
+								rel="noopener noreferrer"
+							>{blueskyAccountName(account)}</a>
+							<form method="POST" action="?tab=connections&/removeBlueskyOtherAccount" use:enhance={({ cancel }) => {
+								// One change at a time: each answer carries the whole list, so two
+								// in flight could show whichever landed last.
+								if (addingBlueskyAccount || removingBlueskyAccount !== null) return cancel();
+								removingBlueskyAccount = account;
+								return async ({ result, update }) => {
+									// No reload of the page's data: that resets every other field
+									// on this page to its stored value, unsaved edits included.
+									await update({ reset: false, invalidateAll: false });
+									removingBlueskyAccount = null;
+									if (result.type === 'success') {
+										blueskyOtherAccounts =
+											storedBlueskyAccounts(result.data?.blueskyOtherAccounts) ?? blueskyOtherAccounts;
+										toast.success(m.admin_settings_lookup_accounts_removed({ account: blueskyAccountName(account) }));
+										// The row's button is gone; the field is the nearest control left.
+										await tick();
+										blueskyAccountInput?.focus();
+									} else {
+										toast.error(m.admin_something_wrong());
+									}
+								};
+							}}>
+								<input type="hidden" name="account" value={account} />
+								<button
+									type="submit"
+									class="btn btn-outline btn-remove"
+									aria-label={m.admin_settings_lookup_accounts_remove_label({ account: blueskyAccountName(account) })}
+									aria-busy={removingBlueskyAccount === account}
+								>{m.admin_settings_lookup_accounts_remove()}</button>
+							</form>
+						</li>
+					{/each}
+				</ul>
+			{:else}
+				<p class="own-accounts-empty">{m.admin_settings_lookup_accounts_empty()}</p>
 			{/if}
-			<p class="hint" id="bluesky-other-accounts-hint">{m.admin_settings_lookup_accounts_hint()}</p>
-			<div class="save-row">
-				<button type="submit" class="btn btn-primary" aria-busy={savingBlueskyAccounts}>
-					{savingBlueskyAccounts ? m.admin_saving() : m.admin_settings_lookup_accounts_save()}
-				</button>
-			</div>
-		</form>
+			{#if blueskyOtherAccounts.length < BLUESKY_OTHER_ACCOUNTS_MAX}
+				<form class="own-accounts-add" method="POST" action="?tab=connections&/addBlueskyOtherAccount" use:enhance={({ cancel }) => {
+					if (addingBlueskyAccount || removingBlueskyAccount !== null) return cancel();
+					addingBlueskyAccount = true;
+					const submitted = blueskyAccountDraft;
+					return async ({ result, update }) => {
+						await update({ reset: false, invalidateAll: false });
+						addingBlueskyAccount = false;
+						if (result.type === 'success') {
+							blueskyOtherAccounts =
+								storedBlueskyAccounts(result.data?.blueskyOtherAccounts) ?? blueskyOtherAccounts;
+							// Typing done while the save was in flight is the next account: it stays.
+							if (blueskyAccountDraft === submitted) blueskyAccountDraft = '';
+							const added = result.data?.blueskyAccountAdded;
+							toast.success(
+								m.admin_settings_lookup_accounts_added({
+									account: blueskyAccountName(typeof added === 'string' ? added : '')
+								})
+							);
+						}
+						// Added or refused, the field is where the next step is. The tenth
+						// account takes the field away: focus goes to that account's row.
+						await tick();
+						(
+							blueskyAccountInput ??
+							blueskyAccountsList?.querySelector<HTMLButtonElement>('li:last-child button')
+						)?.focus();
+					};
+				}}>
+					<label for="bluesky-account-add">{m.admin_settings_lookup_accounts_add_label()}</label>
+					<div class="own-accounts-add-row">
+						<div class="own-accounts-add-field">
+							<input
+								class="input"
+								type="text"
+								id="bluesky-account-add"
+								name="account"
+								placeholder="name.bsky.social"
+								autocomplete="off"
+								autocapitalize="off"
+								autocorrect="off"
+								spellcheck="false"
+								aria-invalid={form?.blueskyAccountError ? 'true' : undefined}
+								aria-describedby={form?.blueskyAccountError
+									? 'bluesky-account-add-error bluesky-account-add-hint'
+									: 'bluesky-account-add-hint'}
+								bind:this={blueskyAccountInput}
+								bind:value={blueskyAccountDraft}
+							/>
+						</div>
+						<button type="submit" class="btn btn-primary" aria-busy={addingBlueskyAccount}>
+							{addingBlueskyAccount ? m.admin_settings_lookup_accounts_adding() : m.admin_settings_lookup_accounts_add()}
+						</button>
+					</div>
+					{#if form?.blueskyAccountError}
+						<p class="field-error" id="bluesky-account-add-error" role="alert">
+							{#if form.blueskyAccountError === 'duplicate'}
+								{m.admin_settings_lookup_accounts_error_duplicate()}
+							{:else if form.blueskyAccountError === 'full'}
+								{m.admin_settings_lookup_accounts_full()}
+							{:else if form.blueskyAccountError === 'empty'}
+								{m.admin_settings_lookup_accounts_error_empty()}
+							{:else if form.blueskyAccountError === 'retry'}
+								{m.admin_something_wrong()}
+							{:else}
+								{m.admin_settings_lookup_accounts_error()}
+							{/if}
+						</p>
+					{/if}
+					<p class="hint" id="bluesky-account-add-hint">{m.admin_settings_lookup_accounts_add_hint()}</p>
+				</form>
+			{:else}
+				<p class="hint">{m.admin_settings_lookup_accounts_full()}</p>
+			{/if}
+		</div>
 	{/if}
 </section>
 
@@ -2810,6 +2908,80 @@
 		flex-wrap: wrap;
 		gap: 10px;
 		align-items: center;
+	}
+	/* The operator's other Bluesky accounts (SONA-243): a titled group under the
+	   key controls, with the saved accounts as rows and one field to add to them. */
+	.lookup-section .own-accounts {
+		margin-top: 28px;
+		padding-top: 20px;
+		border-top: 1px solid var(--border);
+	}
+	.lookup-section .own-accounts-title {
+		font-size: 14px;
+		font-weight: 500;
+		margin: 0;
+	}
+	.lookup-section .own-accounts > .hint {
+		margin-bottom: 14px;
+		max-width: 62ch;
+	}
+	.lookup-section .own-accounts-list {
+		list-style: none;
+		margin: 0 0 20px;
+		padding: 0;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-s);
+	}
+	.lookup-section .own-accounts-list li {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		padding: 8px 8px 8px 14px;
+	}
+	.lookup-section .own-accounts-list li + li {
+		border-top: 1px solid var(--border);
+	}
+	/* A long handle or a DID wraps inside its row instead of pushing Remove out. */
+	.lookup-section .own-account-name {
+		min-width: 0;
+		overflow-wrap: anywhere;
+		font-size: 14px;
+		color: var(--foreground);
+		text-decoration: underline;
+		text-decoration-color: color-mix(in srgb, var(--foreground) 40%, transparent);
+		text-underline-offset: 3px;
+	}
+	.lookup-section .own-account-name:hover {
+		text-decoration-color: currentColor;
+	}
+	.lookup-section .own-accounts-list form {
+		flex: none;
+	}
+	.lookup-section .own-accounts-empty {
+		margin: 0 0 20px;
+		font-size: 14px;
+		color: var(--muted-foreground);
+	}
+	.lookup-section .own-accounts-add > label {
+		font-size: 14px;
+		font-weight: 500;
+	}
+	.lookup-section .own-accounts-add-row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 10px;
+		margin-top: 8px;
+	}
+	/* The field takes the row; when it would drop under 220px the button wraps
+	   below it. A wrapper carries the flex sizing so .input keeps app.css's rules. */
+	.lookup-section .own-accounts-add-field {
+		display: flex;
+		flex: 1 1 220px;
+		min-width: 0;
+	}
+	.lookup-section .own-accounts-add .hint {
+		margin-bottom: 0;
 	}
 	.save-row {
 		margin-top: 20px;

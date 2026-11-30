@@ -406,6 +406,81 @@ test.describe('with a key saved', () => {
 		await expect(pill(page)).toBeVisible();
 	});
 
+	// The operator's other Bluesky accounts (SONA-243): one field adds, each row
+	// removes, and whatever was typed is shown as the account it names.
+	test("the operator's other Bluesky accounts are added and removed one at a time", async ({
+		page
+	}, testInfo) => {
+		await page.goto('/admin/settings');
+		await openConnectionsTab(page, section(page));
+		const accounts = section(page).locator('.own-accounts');
+		const rows = accounts.locator('.own-accounts-list li');
+		const field = accounts.getByLabel('Add an account');
+		const addButton = accounts.getByRole('button', { name: 'Add account' });
+		// A rerun finds what the last one left: start from an empty list.
+		while ((await rows.count()) > 0) {
+			const left = await rows.count();
+			await rows.first().getByRole('button').click();
+			await expect(rows).toHaveCount(left - 1);
+		}
+		await expect(accounts).toContainText('No other accounts yet.');
+
+		// A pasted profile link is stored and shown as its handle.
+		await field.fill('https://bsky.app/profile/Second.Example');
+		await addButton.click();
+		await expect(rows).toHaveCount(1);
+		await expect(rows.first().getByRole('link')).toHaveText('@second.example');
+		await expect(field).toHaveValue('');
+		await expect(field).toBeFocused();
+
+		// The same account, written another way, is refused and the typing stays.
+		await field.fill('@second.example');
+		await addButton.click();
+		await expect(accounts.getByRole('alert')).toHaveText('That account is already on the list.');
+		await expect(field).toHaveValue('@second.example');
+		await expect(rows).toHaveCount(1);
+
+		// Not an account: said in the field's own error, nothing saved.
+		await field.fill('nodots');
+		await addButton.click();
+		await expect(accounts.getByRole('alert')).toContainText("That isn't a Bluesky handle");
+		await expect(field).toHaveAttribute('aria-invalid', 'true');
+
+		await field.fill('third.example');
+		await addButton.click();
+		await expect(rows).toHaveCount(2);
+		await expect(accounts.getByRole('alert')).toHaveCount(0);
+		await testInfo.attach('other-bluesky-accounts', {
+			body: await section(page).screenshot(),
+			contentType: 'image/png'
+		});
+
+		// The list is stored: a reload shows both.
+		await page.reload();
+		await openConnectionsTab(page, section(page));
+		await expect(rows).toHaveCount(2);
+
+		// The tenth account takes the field away, and focus lands on its row.
+		for (let i = 0; i < 8; i++) {
+			await field.fill(`filler${i}.example`);
+			await addButton.click();
+			await expect(rows).toHaveCount(3 + i);
+		}
+		await expect(field).toHaveCount(0);
+		await expect(accounts).toContainText('The list holds 10 accounts.');
+		await expect(accounts.getByRole('button', { name: 'Remove @filler7.example' })).toBeFocused();
+		for (let i = 0; i < 8; i++) {
+			await accounts.getByRole('button', { name: `Remove @filler${i}.example` }).click();
+			await expect(rows).toHaveCount(9 - i);
+		}
+
+		await accounts.getByRole('button', { name: 'Remove @second.example' }).click();
+		await expect(rows).toHaveCount(1);
+		await expect(rows.first().getByRole('link')).toHaveText('@third.example');
+		await accounts.getByRole('button', { name: 'Remove @third.example' }).click();
+		await expect(accounts).toContainText('No other accounts yet.');
+	});
+
 	test('a match prefills the source URL and date, and tags both fields', async ({ page }) => {
 		await stubLookup(page, matchedBody());
 		await oneDoneTile(page);
