@@ -42,7 +42,7 @@ import {
 	sessions,
 	siteSettings
 } from '$lib/server/db/schema';
-import { sql, inArray, eq } from 'drizzle-orm';
+import { sql, inArray, eq, and } from 'drizzle-orm';
 import { SESSION_COOKIE } from '$lib/config';
 import { sanitizeText, sanitizeUrl, isValidEmail, normalizeHttpsUrl } from '$lib/server/validate';
 import { normalizeSocialUrl } from '$lib/server/handle-normalize';
@@ -111,6 +111,34 @@ function withDeadline<T>(promise: Promise<T>, ms: number): Promise<T> {
  * handle or DID per line. */
 function savedBlueskyOtherAccounts(stored: string | null | undefined): string[] {
 	return (stored ?? '').split(/\s+/).filter((entry) => entry !== '');
+}
+
+/** How many times an add or a remove re-reads the list after another save
+ * changed it underneath, before it gives up and asks for another try. */
+const BLUESKY_ACCOUNTS_WRITE_ATTEMPTS = 3;
+
+/** Stores the operator's other Bluesky accounts only if the row still holds
+ * what was `read` (null: no row yet). False when another save got there first,
+ * so two overlapping changes cannot undo each other. */
+async function replaceBlueskyOtherAccounts(
+	db: ReturnType<typeof getDb>,
+	read: string | null,
+	next: string
+): Promise<boolean> {
+	const key = BLUESKY_OTHER_ACCOUNTS_SETTING;
+	const written =
+		read === null
+			? await db
+					.insert(siteSettings)
+					.values({ key, value: next })
+					.onConflictDoNothing()
+					.returning({ key: siteSettings.key })
+			: await db
+					.update(siteSettings)
+					.set({ value: next })
+					.where(and(eq(siteSettings.key, key), eq(siteSettings.value, read)))
+					.returning({ key: siteSettings.key });
+	return written.length > 0;
 }
 
 /** The bare host of an origin, for printing under the con card's QR. A stored
@@ -832,33 +860,49 @@ export const actions = {
 		const typed = typeof raw === 'string' ? raw.trim() : '';
 		// What was typed goes back with the refusal, so the field keeps it.
 		// Bounded: it is echoed into the page.
-		const refuse = (reason: 'empty' | 'invalid' | 'duplicate' | 'full') =>
-			fail(400, { blueskyAccountError: reason, blueskyAccountDraft: typed.slice(0, 300) });
+		const refuse = (reason: 'empty' | 'invalid' | 'duplicate' | 'full' | 'retry') =>
+			fail(reason === 'retry' ? 409 : 400, {
+				blueskyAccountError: reason,
+				blueskyAccountDraft: typed.slice(0, 300)
+			});
 		if (typed === '') return refuse('empty');
 		const added = parseOtherBlueskyAccounts(typed);
 		if (!added || added.length !== 1) return refuse('invalid');
-		const saved = savedBlueskyOtherAccounts(await getRawSetting(db, BLUESKY_OTHER_ACCOUNTS_SETTING));
-		if (saved.includes(added[0])) return refuse('duplicate');
-		if (saved.length >= BLUESKY_OTHER_ACCOUNTS_MAX) return refuse('full');
-		const stored = [...saved, added[0]].join('\n');
-		await setRawSetting(db, BLUESKY_OTHER_ACCOUNTS_SETTING, stored);
-		// The list as stored goes back, so the page can show it without reloading
-		// its data and resetting whatever else is being edited.
-		return { blueskyAccountAdded: added[0], blueskyOtherAccounts: stored };
+		// Read, check, then write only if the row is still what was read: a save
+		// from another tab in between is re-read and checked again, not undone.
+		for (let attempt = 0; attempt < BLUESKY_ACCOUNTS_WRITE_ATTEMPTS; attempt++) {
+			const read = await getRawSetting(db, BLUESKY_OTHER_ACCOUNTS_SETTING);
+			const saved = savedBlueskyOtherAccounts(read);
+			if (saved.includes(added[0])) return refuse('duplicate');
+			if (saved.length >= BLUESKY_OTHER_ACCOUNTS_MAX) return refuse('full');
+			const stored = [...saved, added[0]].join('\n');
+			if (await replaceBlueskyOtherAccounts(db, read, stored)) {
+				// The list as stored goes back, so the page can show it without
+				// reloading its data and resetting whatever else is being edited.
+				return { blueskyAccountAdded: added[0], blueskyOtherAccounts: stored };
+			}
+		}
+		return refuse('retry');
 	},
 
 	removeBlueskyOtherAccount: async ({ request, platform }) => {
 		const db = getDb(platform!.env.DB);
 		const raw = (await request.formData()).get('account');
 		const account = typeof raw === 'string' ? raw : '';
-		const saved = savedBlueskyOtherAccounts(await getRawSetting(db, BLUESKY_OTHER_ACCOUNTS_SETTING));
-		// An account that is already gone (removed in another tab) is not an
-		// error: the list comes back as it stands.
-		const stored = saved.filter((entry) => entry !== account).join('\n');
-		if (stored !== saved.join('\n')) {
-			await setRawSetting(db, BLUESKY_OTHER_ACCOUNTS_SETTING, stored);
+		for (let attempt = 0; attempt < BLUESKY_ACCOUNTS_WRITE_ATTEMPTS; attempt++) {
+			const read = await getRawSetting(db, BLUESKY_OTHER_ACCOUNTS_SETTING);
+			const saved = savedBlueskyOtherAccounts(read);
+			const stored = saved.filter((entry) => entry !== account).join('\n');
+			// An account that is already gone (removed in another tab) is not an
+			// error: the list comes back as it stands.
+			if (
+				stored === saved.join('\n') ||
+				(await replaceBlueskyOtherAccounts(db, read, stored))
+			) {
+				return { blueskyAccountRemoved: account.slice(0, 300), blueskyOtherAccounts: stored };
+			}
 		}
-		return { blueskyAccountRemoved: account.slice(0, 300), blueskyOtherAccounts: stored };
+		return fail(409, { blueskyAccountRemoveError: 'retry' });
 	},
 
 	saveSecurityEmail: async ({ request, platform }) => {

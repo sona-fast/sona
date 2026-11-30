@@ -2310,6 +2310,18 @@ describe('settings — FuzzySearch key', () => {
 			expect(await getRawSetting(db, 'blueskyOtherAccounts')).toBe(ten);
 		});
 
+		it('keeps both changes when two overlap, with or without a saved list', async () => {
+			const { db, platform } = makeLoadDb();
+			// No row yet: both adds read an empty list before either writes.
+			await Promise.all([add(platform, 'a.example'), add(platform, 'b.example')]);
+			const afterAdds = ((await getRawSetting(db, 'blueskyOtherAccounts')) ?? '').split('\n');
+			expect([...afterAdds].sort()).toEqual(['a.example', 'b.example']);
+			// A removal and an add that read the same list.
+			await Promise.all([remove(platform, 'a.example'), add(platform, 'c.example')]);
+			const afterBoth = ((await getRawSetting(db, 'blueskyOtherAccounts')) ?? '').split('\n');
+			expect([...afterBoth].sort()).toEqual(['b.example', 'c.example']);
+		});
+
 		it('removes one account and leaves the rest in order', async () => {
 			const { db, platform } = makeLoadDb();
 			await setRawSetting(db, 'blueskyOtherAccounts', 'a.example\nb.example\nc.example');

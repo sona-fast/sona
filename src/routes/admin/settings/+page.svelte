@@ -1674,7 +1674,9 @@
 								rel="noopener noreferrer"
 							>{blueskyAccountName(account)}</a>
 							<form method="POST" action="?tab=connections&/removeBlueskyOtherAccount" use:enhance={({ cancel }) => {
-								if (removingBlueskyAccount !== null) return cancel();
+								// One change at a time: each answer carries the whole list, so two
+								// in flight could show whichever landed last.
+								if (addingBlueskyAccount || removingBlueskyAccount !== null) return cancel();
 								removingBlueskyAccount = account;
 								return async ({ result, update }) => {
 									// No reload of the page's data: that resets every other field
@@ -1709,15 +1711,17 @@
 			{/if}
 			{#if blueskyOtherAccounts.length < BLUESKY_OTHER_ACCOUNTS_MAX}
 				<form class="own-accounts-add" method="POST" action="?tab=connections&/addBlueskyOtherAccount" use:enhance={({ cancel }) => {
-					if (addingBlueskyAccount) return cancel();
+					if (addingBlueskyAccount || removingBlueskyAccount !== null) return cancel();
 					addingBlueskyAccount = true;
+					const submitted = blueskyAccountDraft;
 					return async ({ result, update }) => {
 						await update({ reset: false, invalidateAll: false });
 						addingBlueskyAccount = false;
 						if (result.type === 'success') {
 							blueskyOtherAccounts =
 								storedBlueskyAccounts(result.data?.blueskyOtherAccounts) ?? blueskyOtherAccounts;
-							blueskyAccountDraft = '';
+							// Typing done while the save was in flight is the next account: it stays.
+							if (blueskyAccountDraft === submitted) blueskyAccountDraft = '';
 							const added = result.data?.blueskyAccountAdded;
 							toast.success(
 								m.admin_settings_lookup_accounts_added({
@@ -1762,6 +1766,8 @@
 								{m.admin_settings_lookup_accounts_full()}
 							{:else if form.blueskyAccountError === 'empty'}
 								{m.admin_settings_lookup_accounts_error_empty()}
+							{:else if form.blueskyAccountError === 'retry'}
+								{m.admin_something_wrong()}
 							{:else}
 								{m.admin_settings_lookup_accounts_error()}
 							{/if}
