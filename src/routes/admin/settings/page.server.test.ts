@@ -2239,20 +2239,24 @@ describe('settings — FuzzySearch key', () => {
 	});
 
 	describe("the operator's other Bluesky accounts", () => {
-		const save = (platform: App.Platform, value: string) =>
-			actions.saveBlueskyOtherAccounts(keyEvent(platform, { blueskyOtherAccounts: value }));
+		const add = (platform: App.Platform, value: string) =>
+			actions.addBlueskyOtherAccount(keyEvent(platform, { account: value }));
+		const remove = (platform: App.Platform, value: string) =>
+			actions.removeBlueskyOtherAccount(keyEvent(platform, { account: value }));
+		const refusal = (result: unknown) =>
+			result as { status: number; data: { blueskyAccountError: string; blueskyAccountDraft: string } };
 
-		it('stores each account once, as the handle or DID it names, and load returns the list', async () => {
+		it('stores a handle, an @handle, a profile link and a DID as the account each names', async () => {
 			const { db, platform } = makeLoadDb();
-			expect(
-				await save(
-					platform,
-					' @Second.Example\nhttps://bsky.app/profile/third.example/, second.example\ndid:plc:aaaaaaaaaaaaaaaaaaaaaaaa '
-				)
-			).toEqual({
-				blueskyOtherAccountsSaved: true,
-				blueskyOtherAccounts: 'second.example\nthird.example\ndid:plc:aaaaaaaaaaaaaaaaaaaaaaaa'
+			expect(await add(platform, ' @Second.Example ')).toEqual({
+				blueskyAccountAdded: 'second.example',
+				blueskyOtherAccounts: 'second.example'
 			});
+			expect(await add(platform, 'https://bsky.app/profile/third.example/')).toEqual({
+				blueskyAccountAdded: 'third.example',
+				blueskyOtherAccounts: 'second.example\nthird.example'
+			});
+			await add(platform, 'did:plc:aaaaaaaaaaaaaaaaaaaaaaaa');
 			const stored = 'second.example\nthird.example\ndid:plc:aaaaaaaaaaaaaaaaaaaaaaaa';
 			expect(await getRawSetting(db, 'blueskyOtherAccounts')).toBe(stored);
 			const data = (await load(loadEvent(platform))) as unknown as {
@@ -2264,31 +2268,64 @@ describe('settings — FuzzySearch key', () => {
 			expect(JSON.stringify(data.settings)).not.toContain('second.example');
 		});
 
-		it('clears the list on an empty field', async () => {
+		it('refuses an account already on the list, however it is written', async () => {
 			const { db, platform } = makeLoadDb();
 			await setRawSetting(db, 'blueskyOtherAccounts', 'second.example');
-			expect(await save(platform, '  \n ')).toEqual({
-				blueskyOtherAccountsSaved: true,
-				blueskyOtherAccounts: ''
-			});
-			expect(await getRawSetting(db, 'blueskyOtherAccounts')).toBe('');
-		});
-
-		it('refuses a value that is not an account, or more accounts than the cap, and keeps the list', async () => {
-			const { db, platform } = makeLoadDb();
-			await setRawSetting(db, 'blueskyOtherAccounts', 'second.example');
-			const tooMany = Array.from({ length: 11 }, (_, i) => `account${i}.example`).join('\n');
-			for (const bad of ['nodots', 'second.example\nnot a handle!', 'did:plc:short', tooMany]) {
-				const result = (await save(platform, bad)) as unknown as {
-					status: number;
-					data: { blueskyOtherAccountsError: string; blueskyOtherAccountsDraft: string };
-				};
-				expect(result.status, bad).toBe(400);
-				expect(result.data.blueskyOtherAccountsError).toBe('invalid');
-				// The draft comes back for the field, valid entries included.
-				expect(result.data.blueskyOtherAccountsDraft).toBe(bad);
+			for (const again of ['second.example', '@SECOND.example', 'bsky.app/profile/second.example']) {
+				const result = refusal(await add(platform, again));
+				expect(result.status, again).toBe(400);
+				expect(result.data.blueskyAccountError, again).toBe('duplicate');
 			}
 			expect(await getRawSetting(db, 'blueskyOtherAccounts')).toBe('second.example');
+		});
+
+		it('refuses what is not one account, says which way, and hands the typing back', async () => {
+			const { db, platform } = makeLoadDb();
+			await setRawSetting(db, 'blueskyOtherAccounts', 'second.example');
+			const cases: [string, string][] = [
+				['', 'empty'],
+				['   ', 'empty'],
+				['nodots', 'invalid'],
+				['not a handle!', 'invalid'],
+				['did:plc:short', 'invalid'],
+				['https://example.com/profile/third.example', 'invalid'],
+				['third.example fourth.example', 'invalid']
+			];
+			for (const [typed, reason] of cases) {
+				const result = refusal(await add(platform, typed));
+				expect(result.status, typed).toBe(400);
+				expect(result.data.blueskyAccountError, typed).toBe(reason);
+				expect(result.data.blueskyAccountDraft, typed).toBe(typed.trim());
+			}
+			expect(await getRawSetting(db, 'blueskyOtherAccounts')).toBe('second.example');
+		});
+
+		it('refuses an eleventh account and keeps the ten', async () => {
+			const { db, platform } = makeLoadDb();
+			const ten = Array.from({ length: 10 }, (_, i) => `account${i}.example`).join('\n');
+			await setRawSetting(db, 'blueskyOtherAccounts', ten);
+			const result = refusal(await add(platform, 'eleventh.example'));
+			expect(result.status).toBe(400);
+			expect(result.data.blueskyAccountError).toBe('full');
+			expect(await getRawSetting(db, 'blueskyOtherAccounts')).toBe(ten);
+		});
+
+		it('removes one account and leaves the rest in order', async () => {
+			const { db, platform } = makeLoadDb();
+			await setRawSetting(db, 'blueskyOtherAccounts', 'a.example\nb.example\nc.example');
+			expect(await remove(platform, 'b.example')).toEqual({
+				blueskyAccountRemoved: 'b.example',
+				blueskyOtherAccounts: 'a.example\nc.example'
+			});
+			expect(await getRawSetting(db, 'blueskyOtherAccounts')).toBe('a.example\nc.example');
+			// Already gone (removed in another tab): the list comes back unchanged.
+			expect(await remove(platform, 'b.example')).toEqual({
+				blueskyAccountRemoved: 'b.example',
+				blueskyOtherAccounts: 'a.example\nc.example'
+			});
+			await remove(platform, 'a.example');
+			await remove(platform, 'c.example');
+			expect(await getRawSetting(db, 'blueskyOtherAccounts')).toBe('');
 		});
 	});
 
