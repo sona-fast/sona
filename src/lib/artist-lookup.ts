@@ -472,7 +472,16 @@ export function creditsSeveral(match: Pick<LookupMatch, 'creditedDids'>): boolea
 /** One answer to "which of the accounts your post mentions made this piece":
  * an artist already in the list, or an account to add as a new one. */
 export type CreditedPick =
-	| { kind: 'artist'; key: string; id: number; name: string; pieces?: number; handle: string | null }
+	| {
+			kind: 'artist';
+			key: string;
+			id: number;
+			name: string;
+			pieces?: number;
+			handle: string | null;
+			/** Set on an artist another row names, which the post did not credit. */
+			outside?: true;
+	  }
 	| { kind: 'new'; key: string; handle: string };
 
 /**
@@ -510,16 +519,19 @@ export function creditedPicks(data: LookupResponse): CreditedPick[] {
 			id: artist.id,
 			name: artist.name,
 			pieces: artist.pieces,
-			handle: null
+			handle: null,
+			outside: true
 		});
 	}
 	return picks;
 }
 
-/** The pick a credited list opens on: the one artist already in the list, when
- * exactly one pick is. Anything else is the operator's to choose. */
+/** The pick a credited list opens on: the one credited account already in the
+ * artist list, when exactly one is. An artist another row names is a choice and
+ * never the default: the post did not credit them. Anything else is the
+ * operator's to choose. */
 export function defaultCreditedPick(picks: CreditedPick[]): string {
-	const known = picks.filter((pick) => pick.kind === 'artist');
+	const known = picks.filter((pick) => pick.kind === 'artist' && !pick.outside);
 	return known.length === 1 ? known[0].key : '';
 }
 
@@ -678,7 +690,11 @@ export function differingAccounts(data: LookupResponse): { a: LookupMatch; b: Lo
 	const candidates = candidateArtists(data);
 	const hasHit = (x: LookupMatch) =>
 		Boolean(data.localArtists.find((h) => h.matchIndex === data.matches.indexOf(x))?.artists.length);
-	const named = data.matches.filter((x) => isConfident(x) && (looseHandles(x).length > 0 || hasHit(x)));
+	// Not a row that names several credited accounts: it claims none of them as
+	// the artist, so there is no account of its own to set against another site's.
+	const named = data.matches.filter(
+		(x) => isConfident(x) && !creditsSeveral(x) && (looseHandles(x).length > 0 || hasHit(x))
+	);
 	const prefill = pickPrefillMatch(data.matches);
 	const offered = candidates.length === 1 ? matchForArtist(data, candidates[0].id) : prefill;
 	const anchor = offered && named.includes(offered) ? offered : named[0];

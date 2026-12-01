@@ -1814,6 +1814,30 @@ describe('stateFromResponse', () => {
 					expect(defaultCreditedPick(creditedPicks(data))).toBe('');
 				});
 
+				it('never opens on an artist the post did not credit', () => {
+					const stranger: LookupMatch = { ...bluesky, siteId: `${DID}/other`, distance: 0, band: 'exact' };
+					const outside = { matchIndex: 1, artists: [{ id: 8, name: 'Poster' }] };
+					// Only the other row's artist is in the list: a choice, not the default.
+					const none = response({
+						matches: [several, stranger],
+						localArtists: [outside],
+						creditedAccounts: accounts()
+					});
+					expect(creditedPicks(none).map((p) => p.key)).toEqual([
+						'new:friend.example',
+						'new:drawer.example',
+						'artist:8'
+					]);
+					expect(defaultCreditedPick(creditedPicks(none))).toBe('');
+					// One credited account is in the list too: it is the default.
+					const one = response({
+						matches: [several, stranger],
+						localArtists: [outside],
+						creditedAccounts: accounts([{ id: 7, name: 'Drawer' }])
+					});
+					expect(defaultCreditedPick(creditedPicks(one))).toBe('artist:7');
+				});
+
 				it('turns the added account into its artist once the operator creates it', () => {
 					const data = response({ matches: [several], creditedAccounts: accounts() });
 					const after = withCreatedArtist(data, { id: 9, name: 'Drawer' }, '@Drawer.example');
@@ -1872,6 +1896,8 @@ describe('stateFromResponse', () => {
 					// The friend is in the artist list, and is not offered as the artist.
 					expect(candidateArtists(data)).toEqual([]);
 					expect(resolveOutcome(data)).not.toBe('existing');
+					// And the friend, mentioned first, is not set against the FurAffinity poster.
+					expect(differingAccounts(data)).toBeNull();
 				});
 			});
 
