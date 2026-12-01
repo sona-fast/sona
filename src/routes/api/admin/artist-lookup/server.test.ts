@@ -2541,17 +2541,36 @@ describe('artist-lookup — Bluesky posts from Skyseek', () => {
 			expect(body.matches[0]).toMatchObject({ handles: ['artist.example'] });
 		});
 
-		it('shows a post that credits several accounts as a lead that fills nothing', async () => {
-			const body = await lookup(
+		it('lists each account of a post that credits several, with the artists it points at', async () => {
+			const body = (await lookup(
 				SECOND_ACCOUNT,
-				[ARTIST_DID, SECOND_DID],
-				[...RESOLVED, [SECOND_DID, 'friend.example']]
-			);
+				[SECOND_DID, ARTIST_DID],
+				[...RESOLVED, [SECOND_DID, 'friend.example']],
+				`INSERT INTO artists (name, bluesky_url, created_at) VALUES ('Artist', 'https://bsky.app/profile/artist.example', '2026-01-01');`
+			)) as Awaited<ReturnType<typeof lookup>> & { creditedAccounts: unknown };
+			// Banded like any other post of the piece: the panel asks which account
+			// made it, and never reads the first one as the artist.
 			expect(body.matches[0]).toMatchObject({
-				handles: ['artist.example', 'friend.example'],
-				band: null,
-				creditedDids: [ARTIST_DID, SECOND_DID]
+				handles: ['friend.example', 'artist.example'],
+				band: 'exact',
+				creditedDids: [SECOND_DID, ARTIST_DID]
 			});
+			expect(body.creditedAccounts).toEqual([
+				{
+					matchIndex: 0,
+					accounts: [
+						{ did: SECOND_DID, handle: 'friend.example', artists: [] },
+						{ did: ARTIST_DID, handle: 'artist.example', artists: [{ id: 1, name: 'Artist', pieces: 0 }] }
+					]
+				}
+			]);
+		});
+
+		it('lists no accounts for a post that credits one', async () => {
+			const body = (await lookup(SECOND_ACCOUNT, [ARTIST_DID], RESOLVED)) as Awaited<
+				ReturnType<typeof lookup>
+			> & { creditedAccounts: unknown };
+			expect(body.creditedAccounts).toEqual([]);
 		});
 
 		// The handle lookup for the credited account failed, and the operator's main

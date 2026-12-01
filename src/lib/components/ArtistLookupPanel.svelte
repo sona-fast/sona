@@ -4,7 +4,7 @@
 	// operator chose; it owns no form fields of its own — every prefill and every
 	// artist change happens in the page, so the two pages keep their own idea of
 	// what "empty" means and what a click may overwrite.
-	import { tick } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { Check, Globe, Info, Loader2 } from 'lucide-svelte';
 	import * as m from '$lib/paraglide/messages';
 	import BlueskyIcon from '$lib/components/icons/BlueskyIcon.svelte';
@@ -15,6 +15,8 @@
 		bandLabel,
 		canAddPosterAsArtist,
 		candidateArtists,
+		creditedPicks,
+		defaultCreditedPick,
 		clearedLine,
 		differingAccounts,
 		differingAccountName,
@@ -220,12 +222,26 @@
 	// The ambiguous state's radio list. Reset whenever the result changes so a
 	// stale pick can't be applied to a different lookup.
 	let picked = $state('');
+	// The accounts the operator's post credits, when it credits several: the same
+	// kind of list, with an account that is not in the artist list yet as a pick
+	// of its own. It opens on the one artist already in the list, when there is
+	// exactly one, and the click that applies it is still the operator's.
+	const credited = $derived(data ? creditedPicks(data) : []);
+	let pickedCredit = $state('');
 	$effect(() => {
 		void data;
 		picked = '';
+		const picks = data ? creditedPicks(data) : [];
+		// An artist the operator just created from this list is the pick: the
+		// result changed under them, and the list must not fall back to nothing.
+		// Untracked, so applying an artist does not reset either list.
+		const applied = untrack(() => appliedArtist);
+		const made = picks.find((p) => p.kind === 'artist' && p.id === applied?.id);
+		pickedCredit = made?.key ?? defaultCreditedPick(picks);
 	});
 
 	const pickedArtist = $derived(candidates.find((c) => String(c.id) === picked) ?? null);
+	const pickedCredited = $derived(credited.find((c) => c.key === pickedCredit) ?? null);
 
 	function useSelected() {
 		if (pickedArtist) onuseartist({ id: pickedArtist.id, name: pickedArtist.name });
@@ -537,9 +553,40 @@
 					</fieldset>
 				{/snippet}
 
+				<!-- Several accounts mentioned in the operator's own post: one of them
+				     made the piece, and only the operator knows which. -->
+				{#snippet creditedPick()}
+					<p class="outcome">
+						<Info size={14} aria-hidden="true" />
+						{m.admin_lookup_credited_pick({ count: prefill?.creditedDids?.length ?? credited.length })}
+					</p>
+					<fieldset class="pick-list">
+						<legend class="sr-only">{m.admin_lookup_credited_which()}</legend>
+						{#each credited as pick (pick.key)}
+							<label class="pick-row">
+								<input type="radio" name="lookup-credited-pick" value={pick.key} bind:group={pickedCredit} />
+								{#if pick.kind === 'artist'}
+									<span>{pick.name}</span>
+									{#if pick.handle}
+										<span class="pick-meta">{m.admin_lookup_credited_known({ handle: pick.handle })}</span>
+									{/if}
+									{#if pick.pieces !== undefined}
+										<span class="pick-meta">{m.admin_lookup_pieces({ count: pick.pieces })}</span>
+									{/if}
+								{:else}
+									<span>{pick.handle}</span>
+									<span class="pick-meta">{m.admin_lookup_credited_unknown()}</span>
+								{/if}
+							</label>
+						{/each}
+					</fieldset>
+				{/snippet}
+
 				{#if clash}
 					{#if outcome === 'ambiguous'}
 						{@render ambiguousPick()}
+					{:else if outcome === 'credited'}
+						{@render creditedPick()}
 					{/if}
 				{:else}
 					{#if outcome === 'existing'}
@@ -549,6 +596,8 @@
 						</p>
 					{:else if outcome === 'ambiguous'}
 						{@render ambiguousPick()}
+					{:else if outcome === 'credited'}
+						{@render creditedPick()}
 					{:else if outcome === 'new'}
 						<p class="outcome">
 							<Info size={14} aria-hidden="true" />
@@ -696,6 +745,25 @@
 					</button>
 				{/if}
 			{/snippet}
+			<!-- The credited list's button. It names what the pick does, because the
+			     picks are of two kinds: an artist to use, or an account to add. -->
+			{#snippet useCreditedAction(primary: boolean)}
+				{#if pickedCredited?.kind === 'artist'}
+					{@render useArtistAction(pickedCredited, primary)}
+				{:else if pickedCredited?.kind === 'new'}
+					<button
+						type="button"
+						class="btn {primary ? 'btn-primary' : 'btn-secondary'}"
+						onclick={() => onaddnew({ handle: pickedCredited.handle, site: 'Bluesky', linkable: true })}
+					>
+						{m.admin_lookup_add_new({ handle: pickedCredited.handle })}
+					</button>
+				{:else}
+					<button type="button" class="btn {primary ? 'btn-primary' : 'btn-secondary'}" disabled>
+						{m.admin_lookup_use_selected()}
+					</button>
+				{/if}
+			{/snippet}
 			<!-- The route to a refused or missing key, for the failed arm and the
 			     partial answer alike. A new tab, like the match links above: both
 			     pages that mount this panel hold unsaved work (an upload batch, an
@@ -757,6 +825,8 @@
 					{/if}
 					{#if outcome === 'ambiguous'}
 						{@render useSelectedAction(false)}
+					{:else if outcome === 'credited'}
+						{@render useCreditedAction(false)}
 					{:else if candidates[0]}
 						<!-- Secondary: "Add as a variant" above is this row's primary. -->
 						{@render useArtistAction(candidates[0], false)}
@@ -779,6 +849,8 @@
 					{/if}
 				{:else if outcome === 'ambiguous'}
 					{@render useSelectedAction(true)}
+				{:else if outcome === 'credited'}
+					{@render useCreditedAction(true)}
 				{:else if outcome === 'new' && prefill}
 					{#if nameHits.length}
 						<!-- The same snippet as the other two rows: rendered as its own
