@@ -37,6 +37,17 @@ export interface ArtistHit {
 	artists: Array<{ id: number; name: string; pieces?: number }>;
 }
 
+/** The accounts one row's post credits, by the row's index in `matches`, in the
+ * order the post mentions them. `handle` is null where none resolved. */
+export interface CreditedAccountsHit {
+	matchIndex: number;
+	accounts: Array<{
+		did: string;
+		handle: string | null;
+		artists: Array<{ id: number; name: string; pieces?: number }>;
+	}>;
+}
+
 export interface SourceClash {
 	imageId: number;
 	title: string;
@@ -59,6 +70,11 @@ export interface LookupResponse {
 	matches: LookupMatch[];
 	localArtists: ArtistHit[];
 	nameMatches: ArtistHit[];
+	/** For a row that names several accounts the operator's post credits: each
+	 * account with the local artists it points at, so the panel can ask which of
+	 * them made the piece. Absent on a response from before the endpoint sent it,
+	 * and such a row then offers nobody, as it did. */
+	creditedAccounts?: CreditedAccountsHit[];
 	sourceClash: SourceClash | null;
 	/** Whether Skyseek answered, so Bluesky was searched along with the sites
 	 * FuzzySearch covers. The no-match sentence reads it, because "nothing
@@ -335,11 +351,15 @@ export interface ArtistChoice {
  * A confident Bluesky row counts like any other, so a Bluesky poster and a
  * FurAffinity poster who are two different local artists come out as two
  * candidates, and the operator picks.
+ *
+ * A row that names several accounts the operator's post credits is left out:
+ * the artists it points at are offered through `creditedPicks`, and counted
+ * here the first of them would be offered as the one artist the result names.
  */
 export function candidateArtists(data: LookupResponse): ArtistChoice[] {
 	const seen = new Map<number, ArtistChoice>();
 	data.matches.forEach((match, index) => {
-		if (!isConfident(match)) return;
+		if (!isConfident(match) || creditsSeveral(match)) return;
 		const hit = data.localArtists.find((h) => h.matchIndex === index);
 		for (const artist of hit?.artists ?? []) {
 			if (!seen.has(artist.id)) seen.set(artist.id, { ...artist, site: match.site });
@@ -358,7 +378,7 @@ export function candidateArtists(data: LookupResponse): ArtistChoice[] {
 export function matchForArtist(data: LookupResponse, artistId: number): LookupMatch | null {
 	return (
 		data.matches.find((match, index) => {
-			if (!isConfident(match)) return false;
+			if (!isConfident(match) || creditsSeveral(match)) return false;
 			const hit = data.localArtists.find((h) => h.matchIndex === index);
 			return (hit?.artists ?? []).some((a) => a.id === artistId);
 		}) ?? null
@@ -442,12 +462,89 @@ export function isCredited(match: Pick<LookupMatch, 'creditedDids'>): boolean {
 	return (match.creditedDids?.length ?? 0) > 0;
 }
 
-export type LookupOutcome = 'existing' | 'ambiguous' | 'new' | 'unlinked' | 'none';
+/** Whether a row names more than one credited account. Such a row never says
+ * which of them made the piece, so nothing reads its first handle as the
+ * artist: the operator picks. */
+export function creditsSeveral(match: Pick<LookupMatch, 'creditedDids'>): boolean {
+	return (match.creditedDids?.length ?? 0) > 1;
+}
+
+/** One answer to "which of the accounts your post mentions made this piece":
+ * an artist already in the list, or an account to add as a new one. */
+export type CreditedPick =
+	| {
+			kind: 'artist';
+			key: string;
+			id: number;
+			name: string;
+			pieces?: number;
+			handle: string | null;
+			/** Set on an artist another row names, which the post did not credit. */
+			outside?: true;
+	  }
+	| { kind: 'new'; key: string; handle: string };
+
+/**
+ * The picks for a result whose prefill match names several credited accounts,
+ * in the order the post mentions them. An account that points at local artists
+ * gives one pick for each; one that points at none gives a pick to add it,
+ * when its handle resolved. Local artists the other confident rows name follow,
+ * so a pick list never hides an artist the result found. Empty when the
+ * prefill match is any other kind of row.
+ */
+export function creditedPicks(data: LookupResponse): CreditedPick[] {
+	const match = pickPrefillMatch(data.matches);
+	if (!match || !creditsSeveral(match)) return [];
+	const index = data.matches.indexOf(match);
+	const accounts = data.creditedAccounts?.find((h) => h.matchIndex === index)?.accounts ?? [];
+	const picks: CreditedPick[] = [];
+	const seen = new Set<number>();
+	for (const account of accounts) {
+		const handle = account.handle?.trim().replace(/^@+/, '') || null;
+		for (const artist of account.artists) {
+			if (seen.has(artist.id)) continue;
+			seen.add(artist.id);
+			picks.push({ kind: 'artist', key: `artist:${artist.id}`, ...artist, handle });
+		}
+		if (account.artists.length === 0 && handle) {
+			picks.push({ kind: 'new', key: `new:${handle.toLowerCase()}`, handle });
+		}
+	}
+	for (const artist of candidateArtists(data)) {
+		if (seen.has(artist.id)) continue;
+		seen.add(artist.id);
+		picks.push({
+			kind: 'artist',
+			key: `artist:${artist.id}`,
+			id: artist.id,
+			name: artist.name,
+			pieces: artist.pieces,
+			handle: null,
+			outside: true
+		});
+	}
+	return picks;
+}
+
+/** The pick a credited list opens on: the one credited account already in the
+ * artist list, when exactly one is. An artist another row names is a choice and
+ * never the default: the post did not credit them. Anything else is the
+ * operator's to choose. */
+export function defaultCreditedPick(picks: CreditedPick[]): string {
+	const known = picks.filter((pick) => pick.kind === 'artist' && !pick.outside);
+	return known.length === 1 ? known[0].key : '';
+}
+
+export type LookupOutcome = 'existing' | 'ambiguous' | 'credited' | 'new' | 'unlinked' | 'none';
 
 /** What the panel offers the operator, given what came back. */
 export function resolveOutcome(data: LookupResponse): LookupOutcome {
 	const match = pickPrefillMatch(data.matches);
 	if (!match) return 'none';
+	// Several credited accounts: the operator says which one made the piece.
+	// Before the candidates, because the row's first handle is not the artist's
+	// any more than its second is.
+	if (creditsSeveral(match)) return creditedPicks(data).length > 0 ? 'credited' : 'none';
 	const candidates = candidateArtists(data);
 	if (candidates.length >= 2) return 'ambiguous';
 	if (candidates.length === 1) return 'existing';
@@ -474,15 +571,41 @@ export function resolveOutcome(data: LookupResponse): LookupOutcome {
  * POST /api/artists enforces no name uniqueness on a non-registry create, so
  * nothing downstream refuses it and the operator is left merging two artists by
  * hand. `pieces` is 0 because a just-created artist has none yet.
+ *
+ * `handle` is the one the dialog was seeded with. Only a row that names several
+ * credited accounts reads it.
  */
 export function withCreatedArtist(
 	data: LookupResponse,
-	artist: { id: number; name: string }
+	artist: { id: number; name: string },
+	handle = ''
 ): LookupResponse {
 	const prefill = pickPrefillMatch(data.matches);
 	if (!prefill) return data;
 	const matchIndex = data.matches.indexOf(prefill);
 	const hit = { id: artist.id, name: artist.name, pieces: 0 };
+	// A row that names several credited accounts: the artist belongs to the one
+	// whose handle seeded the dialog, so its pick turns from "add" to the artist.
+	if (creditsSeveral(prefill)) {
+		const wanted = handle.trim().replace(/^@+/, '').toLowerCase();
+		if (!wanted) return data;
+		return {
+			...data,
+			creditedAccounts: (data.creditedAccounts ?? []).map((h) =>
+				h.matchIndex !== matchIndex
+					? h
+					: {
+							...h,
+							accounts: h.accounts.map((account) =>
+								account.handle?.toLowerCase() !== wanted ||
+								account.artists.some((a) => a.id === artist.id)
+									? account
+									: { ...account, artists: [...account.artists, hit] }
+							)
+						}
+			)
+		};
+	}
 	const existing = data.localArtists.find((h) => h.matchIndex === matchIndex);
 	if (!existing) {
 		return { ...data, localArtists: [...data.localArtists, { matchIndex, artists: [hit] }] };
@@ -567,7 +690,11 @@ export function differingAccounts(data: LookupResponse): { a: LookupMatch; b: Lo
 	const candidates = candidateArtists(data);
 	const hasHit = (x: LookupMatch) =>
 		Boolean(data.localArtists.find((h) => h.matchIndex === data.matches.indexOf(x))?.artists.length);
-	const named = data.matches.filter((x) => isConfident(x) && (looseHandles(x).length > 0 || hasHit(x)));
+	// Not a row that names several credited accounts: it claims none of them as
+	// the artist, so there is no account of its own to set against another site's.
+	const named = data.matches.filter(
+		(x) => isConfident(x) && !creditsSeveral(x) && (looseHandles(x).length > 0 || hasHit(x))
+	);
 	const prefill = pickPrefillMatch(data.matches);
 	const offered = candidates.length === 1 ? matchForArtist(data, candidates[0].id) : prefill;
 	const anchor = offered && named.includes(offered) ? offered : named[0];
@@ -1291,6 +1418,30 @@ function remapHits(hits: unknown, indexMap: Map<number, number>): ArtistHit[] {
 	return [...merged.values()];
 }
 
+/** The credited accounts, re-addressed the way the artist hits are. The body is
+ * third-party-shaped until read: an entry or an account that is not the shape
+ * the endpoint sends is dropped, and the row it belonged to then offers nobody.
+ * A duplicate row's entry is dropped too, where the artist hits are unioned:
+ * the endpoint builds one row for a post, so there is nothing to union. */
+function remapCredited(hits: unknown, indexMap: Map<number, number>): CreditedAccountsHit[] {
+	if (!Array.isArray(hits)) return [];
+	const out: CreditedAccountsHit[] = [];
+	for (const hit of hits as Array<Partial<CreditedAccountsHit> | null>) {
+		const index = indexMap.get(hit?.matchIndex as number);
+		if (index === undefined || !Array.isArray(hit?.accounts)) continue;
+		if (out.some((h) => h.matchIndex === index)) continue;
+		const accounts = hit.accounts
+			.filter((a) => a && typeof a.did === 'string' && Array.isArray(a.artists))
+			.map((a) => ({
+				did: a.did,
+				handle: typeof a.handle === 'string' ? a.handle : null,
+				artists: a.artists.filter((x) => x && typeof x.id === 'number' && typeof x.name === 'string')
+			}));
+		out.push({ matchIndex: index, accounts });
+	}
+	return out;
+}
+
 /** What both pages log when applying a finished lookup throws. A constant, so
  * the line is the same on either page and carries nothing from the result. */
 export const LOOKUP_RESULT_THREW = 'artist lookup: applying the result threw';
@@ -1392,6 +1543,7 @@ export async function stateFromResponse(res: Response): Promise<LookupState> {
 			matches,
 			localArtists: remapHits(data.localArtists, indexMap),
 			nameMatches: remapHits(data.nameMatches, indexMap),
+			creditedAccounts: remapCredited(data.creditedAccounts, indexMap),
 			sourceClash: data.sourceClash ?? null,
 			blueskySearched: data.blueskySearched === true,
 			fuzzysearchFailure,

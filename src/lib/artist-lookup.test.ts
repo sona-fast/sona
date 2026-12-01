@@ -5,6 +5,8 @@ import {
 	bandLabel,
 	canAddPosterAsArtist,
 	candidateArtists,
+	creditedPicks,
+	defaultCreditedPick,
 	clearedLine,
 	differentArtistMatch,
 	differingAccounts,
@@ -1758,15 +1760,145 @@ describe('stateFromResponse', () => {
 				expect(resolveOutcome(data)).toBe('none');
 			});
 
-			it('offers nobody when the post credits several accounts', () => {
-				// The endpoint sends such a row with no band.
-				const several = {
+			describe('when the post credits several accounts', () => {
+				const FRIEND = 'did:plc:dddddddddddddddddddddddd';
+				const several: LookupMatch = {
 					...credited,
-					handles: ['drawer.example', 'friend.example'],
-					creditedDids: [CREDITED, 'did:plc:dddddddddddddddddddddddd'],
-					band: null
+					handles: ['friend.example', 'drawer.example'],
+					creditedDids: [FRIEND, CREDITED]
 				};
-				expect(resolveOutcome(response({ matches: [several] }))).toBe('none');
+				const accounts = (drawer: Array<{ id: number; name: string }> = [], friend: typeof drawer = []) => [
+					{
+						matchIndex: 0,
+						accounts: [
+							{ did: FRIEND, handle: 'friend.example', artists: friend },
+							{ did: CREDITED, handle: 'drawer.example', artists: drawer }
+						]
+					}
+				];
+
+				// The reported case: the artist is the second account mentioned, and
+				// reading the row's first handle would offer the friend.
+				it('asks which account made the piece, each as an account to add', () => {
+					const data = response({ matches: [several], creditedAccounts: accounts() });
+					expect(resolveOutcome(data)).toBe('credited');
+					expect(creditedPicks(data)).toEqual([
+						{ kind: 'new', key: 'new:friend.example', handle: 'friend.example' },
+						{ kind: 'new', key: 'new:drawer.example', handle: 'drawer.example' }
+					]);
+					expect(defaultCreditedPick(creditedPicks(data))).toBe('');
+				});
+
+				it('opens on the one account already in the artist list', () => {
+					const data = response({
+						matches: [several],
+						// The row's own hit cannot say which account the artist came from.
+						localArtists: [{ matchIndex: 0, artists: [{ id: 7, name: 'Drawer' }] }],
+						creditedAccounts: accounts([{ id: 7, name: 'Drawer' }])
+					});
+					expect(resolveOutcome(data)).toBe('credited');
+					const picks = creditedPicks(data);
+					expect(picks.map((p) => p.key)).toEqual(['new:friend.example', 'artist:7']);
+					expect(picks[1]).toMatchObject({ kind: 'artist', name: 'Drawer', handle: 'drawer.example' });
+					expect(defaultCreditedPick(picks)).toBe('artist:7');
+					// Not offered as the one artist the result names.
+					expect(candidateArtists(data)).toEqual([]);
+				});
+
+				it('picks for the operator only when exactly one account is in the list', () => {
+					const data = response({
+						matches: [several],
+						creditedAccounts: accounts([{ id: 7, name: 'Drawer' }], [{ id: 8, name: 'Friend' }])
+					});
+					expect(creditedPicks(data).map((p) => p.key)).toEqual(['artist:8', 'artist:7']);
+					expect(defaultCreditedPick(creditedPicks(data))).toBe('');
+				});
+
+				it('never opens on an artist the post did not credit', () => {
+					const stranger: LookupMatch = { ...bluesky, siteId: `${DID}/other`, distance: 0, band: 'exact' };
+					const outside = { matchIndex: 1, artists: [{ id: 8, name: 'Poster' }] };
+					// Only the other row's artist is in the list: a choice, not the default.
+					const none = response({
+						matches: [several, stranger],
+						localArtists: [outside],
+						creditedAccounts: accounts()
+					});
+					expect(creditedPicks(none).map((p) => p.key)).toEqual([
+						'new:friend.example',
+						'new:drawer.example',
+						'artist:8'
+					]);
+					expect(defaultCreditedPick(creditedPicks(none))).toBe('');
+					// One credited account is in the list too: it is the default.
+					const one = response({
+						matches: [several, stranger],
+						localArtists: [outside],
+						creditedAccounts: accounts([{ id: 7, name: 'Drawer' }])
+					});
+					expect(defaultCreditedPick(creditedPicks(one))).toBe('artist:7');
+				});
+
+				it('turns the added account into its artist once the operator creates it', () => {
+					const data = response({ matches: [several], creditedAccounts: accounts() });
+					const after = withCreatedArtist(data, { id: 9, name: 'Drawer' }, '@Drawer.example');
+					expect(creditedPicks(after).map((p) => p.key)).toEqual(['new:friend.example', 'artist:9']);
+					expect(defaultCreditedPick(creditedPicks(after))).toBe('artist:9');
+					// A second create for the same account adds nothing.
+					expect(withCreatedArtist(after, { id: 9, name: 'Drawer' }, 'drawer.example')).toEqual(after);
+				});
+
+				it('leaves an account whose handle did not resolve out of the picks', () => {
+					const data = response({
+						matches: [{ ...several, handles: ['drawer.example'] }],
+						creditedAccounts: [
+							{
+								matchIndex: 0,
+								accounts: [
+									{ did: FRIEND, handle: null, artists: [] },
+									{ did: CREDITED, handle: 'drawer.example', artists: [] }
+								]
+							}
+						]
+					});
+					expect(creditedPicks(data).map((p) => p.key)).toEqual(['new:drawer.example']);
+				});
+
+				it('reads the accounts from the answer, and drops what is not one', async () => {
+					const state = await stateFromResponse(
+						jsonResponse({
+							...response({ matches: [several] }),
+							creditedAccounts: [
+								...accounts([{ id: 7, name: 'Drawer' }]),
+								{ matchIndex: 5, accounts: [] },
+								{ matchIndex: 0, accounts: 'nobody' },
+								null
+							]
+						})
+					);
+					if (state.kind !== 'results') throw new Error(`expected results, got ${state.kind}`);
+					expect(state.data.creditedAccounts).toEqual(accounts([{ id: 7, name: 'Drawer' }]));
+					expect(resolveOutcome(state.data)).toBe('credited');
+				});
+
+				it('offers nobody with no band, or from an answer that lists no accounts', () => {
+					expect(resolveOutcome(response({ matches: [{ ...several, band: null }] }))).toBe('none');
+					expect(resolveOutcome(response({ matches: [several] }))).toBe('none');
+				});
+
+				it('gives way to a FuzzySearch match, which names the artist itself', () => {
+					const fa = match({ distance: 0, band: 'exact' });
+					const data = response({
+						matches: [fa, several],
+						localArtists: [{ matchIndex: 1, artists: [{ id: 8, name: 'Friend' }] }],
+						creditedAccounts: [{ ...accounts([], [{ id: 8, name: 'Friend' }])[0], matchIndex: 1 }]
+					});
+					expect(creditedPicks(data)).toEqual([]);
+					// The friend is in the artist list, and is not offered as the artist.
+					expect(candidateArtists(data)).toEqual([]);
+					expect(resolveOutcome(data)).not.toBe('existing');
+					// And the friend, mentioned first, is not set against the FurAffinity poster.
+					expect(differingAccounts(data)).toBeNull();
+				});
 			});
 
 			it('still leaves an ordinary poster without the offer', () => {

@@ -1303,6 +1303,115 @@ test.describe('with a key saved', () => {
 		expect(await page.evaluate(() => document.activeElement?.tagName ?? '')).not.toBe('BODY');
 	});
 
+	// The operator's own post mentions two accounts: the friend whose character
+	// is in the piece, then the artist. Nothing says which is which, so the panel
+	// asks, and the first handle is never offered as the artist by itself.
+	const CREDITED_TWO = {
+		...BLUESKY_EXACT,
+		handles: ['friend.example', 'drawer.example'],
+		creditedDids: ['did:plc:dddddddddddddddddddddddd', 'did:plc:cccccccccccccccccccccccc']
+	};
+	function creditedBody(drawerArtists: Array<{ id: number; name: string; pieces?: number }> = []) {
+		return {
+			...matchedBody(),
+			matches: [CREDITED_TWO],
+			localArtists: drawerArtists.length ? [{ matchIndex: 0, artists: drawerArtists }] : [],
+			nameMatches: [],
+			creditedAccounts: [
+				{
+					matchIndex: 0,
+					accounts: [
+						{ did: CREDITED_TWO.creditedDids[0], handle: 'friend.example', artists: [] },
+						{ did: CREDITED_TWO.creditedDids[1], handle: 'drawer.example', artists: drawerArtists }
+					]
+				}
+			]
+		};
+	}
+
+	test('a post that credits two accounts asks which one made the piece, and adds the pick', async ({
+		page
+	}, testInfo) => {
+		await page.route('**/api/artists', (route) => {
+			if (route.request().method() !== 'POST') return route.continue();
+			return route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({ id: 77, name: 'Drawer' })
+			});
+		});
+		await stubLookup(page, creditedBody());
+		await oneDoneTile(page);
+		const select = page.locator('select[name="artistId"]');
+		const before = await select.inputValue();
+		await pill(page).click();
+
+		await expect(panel(page)).toContainText(
+			'friend.example, drawer.example, mentioned in your Bluesky post'
+		);
+		await expect(panel(page)).toContainText(
+			'Your Bluesky post mentions 2 accounts. Pick the one that made this piece.'
+		);
+		const picks = panel(page).getByRole('radio');
+		await expect(picks).toHaveCount(2);
+		await expect(panel(page).locator('.pick-row')).toHaveText([
+			/friend\.example\s*Not in your artist list yet/,
+			/drawer\.example\s*Not in your artist list yet/
+		]);
+		// Nothing is picked for the operator, and nothing can be applied yet.
+		await expect(panel(page).getByRole('radio', { checked: true })).toHaveCount(0);
+		await expect(panel(page).getByRole('button', { name: 'Use selected artist' })).toBeDisabled();
+		await expect(panel(page).getByRole('button', { name: /as a new artist/ })).toHaveCount(0);
+
+		await picks.nth(1).check();
+		const addNew = panel(page).getByRole('button', { name: 'Add drawer.example as a new artist' });
+		await expect(addNew).toBeVisible();
+		await testInfo.attach('credited-two-accounts-pick', {
+			body: await panel(page).screenshot(),
+			contentType: 'image/png'
+		});
+
+		// The dialog is seeded with the picked account, not the first one mentioned.
+		await addNew.click();
+		await expect(page.locator('#new-artist-name')).toHaveValue('drawer.example');
+		await expect(select).toHaveValue(before);
+		await page.getByRole('button', { name: 'Create Artist' }).click();
+		await expect(select).toHaveValue('77');
+		// The account is now its artist: the add offer is gone, the pick stays on
+		// it, and the button says it is in use.
+		await expect(addNew).toHaveCount(0);
+		await expect(panel(page).getByRole('button', { name: 'Using Drawer' })).toBeVisible();
+		await expect(panel(page).getByRole('radio', { checked: true })).toHaveCount(1);
+		await expect(panel(page).locator('.pick-row').nth(1)).toContainText('Drawer');
+		expect(await page.evaluate(() => document.activeElement?.tagName ?? '')).not.toBe('BODY');
+	});
+
+	test('a post that credits two accounts opens on the one already in the artist list', async ({
+		page
+	}) => {
+		await stubLookup(page, creditedBody([{ id: 1, name: 'Test Artist', pieces: 3 }]));
+		await oneDoneTile(page);
+		const select = page.locator('select[name="artistId"]');
+		const before = await select.inputValue();
+		await pill(page).click();
+
+		await expect(panel(page).locator('.pick-row').nth(1)).toContainText(
+			/Test Artist\s*drawer\.example, in your artist list/
+		);
+		await expect(panel(page).getByRole('radio').nth(1)).toBeChecked();
+		// Opened on the artist, and still applied only by the click.
+		await expect(select).toHaveValue(before);
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+		await expect(select).toHaveValue('1');
+		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toBeFocused();
+
+		// The friend can still be picked in the artist's place.
+		await panel(page).getByRole('radio').nth(0).check();
+		await expect(
+			panel(page).getByRole('button', { name: 'Add friend.example as a new artist' })
+		).toBeVisible();
+	});
+
 	// A Bluesky row matches a local artist by DID with no handle resolved. The
 	// line names only the artist, never the FurAffinity poster's handle.
 	test('a local artist matched by DID alone is named with no handle from another row', async ({

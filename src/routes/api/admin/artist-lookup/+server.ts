@@ -41,6 +41,7 @@ import {
 	type SkyseekFailure,
 	type SkyseekMatch
 } from '$lib/server/skyseek';
+import { creditsSeveral, type CreditedAccountsHit } from '$lib/artist-lookup';
 import type { RequestHandler } from './$types';
 
 // POST /api/admin/artist-lookup  (admin-only via hooks — everything under /api
@@ -226,7 +227,13 @@ async function searchBluesky(
 	userAgent: string,
 	readOwnAccounts: () => Promise<Array<string | null>>
 ): Promise<
-	| { ok: true; matches: LookupMatch[]; posterHandles: Map<string, string> }
+	| {
+			ok: true;
+			matches: LookupMatch[];
+			posterHandles: Map<string, string>;
+			/** Every handle the lookup resolved, by DID. */
+			handles: Map<string, string>;
+	  }
 	| { ok: false; reason: SkyseekFailure }
 > {
 	try {
@@ -235,7 +242,9 @@ async function searchBluesky(
 			console.warn('artist-lookup: Skyseek search failed', result.reason);
 			return result;
 		}
-		if (result.matches.length === 0) return { ok: true, matches: [], posterHandles: new Map() };
+		if (result.matches.length === 0) {
+			return { ok: true, matches: [], posterHandles: new Map(), handles: new Map() };
+		}
 		let own: Array<string | null> = [];
 		let ownUnread = false;
 		try {
@@ -279,7 +288,12 @@ async function searchBluesky(
 			.map((match) =>
 				ownUnread || mayBeOwnBlueskyPost(match, own) ? { ...match, band: null } : match
 			);
-		return { ok: true, matches: [...credited.rows, ...matches], posterHandles: credited.posterHandles };
+		return {
+			ok: true,
+			matches: [...credited.rows, ...matches],
+			posterHandles: credited.posterHandles,
+			handles: known
+		};
 	} catch (e) {
 		console.warn(
 			'artist-lookup: Skyseek search threw',
@@ -306,11 +320,12 @@ async function searchBluesky(
  * account known only by DID is asked about in the same request. `resolved` is
  * the handles the lookup already has.
  *
- * A post that credits one account keeps its band, so it can fill the form like
- * any other confident match. One that credits several loses it: nothing says
- * which of them drew the piece, and a banded row would fill the form from the
- * first. So does one whose credited account resolved no handle while one of the
- * operator's accounts is saved by handle: the mention may be of the operator.
+ * A post that credits accounts keeps its band, so it can fill the form like any
+ * other confident match. One that credits several names no artist by itself:
+ * nothing says which of them drew the piece, so the answer lists them
+ * (`creditedAccounts`) and the panel asks. A post loses its band when a
+ * credited account resolved no handle while one of the operator's accounts is
+ * saved by handle: the mention may be of the operator.
  */
 async function creditedMatches(
 	posts: SkyseekMatch[],
@@ -369,7 +384,7 @@ async function creditedMatches(
 			{
 				...match,
 				handles: creditedDids.flatMap((did) => handles.get(did) ?? []),
-				band: creditedDids.length === 1 && !mayBeOwn ? match.band : null,
+				band: mayBeOwn ? null : match.band,
 				creditedDids
 			}
 		];
@@ -741,7 +756,26 @@ export const POST: RequestHandler = async ({ request, platform, fetch }) => {
 
 	const localArtists: ArtistHit[] = [];
 	const nameMatches: ArtistHit[] = [];
+	// A row that names several credited accounts: each one with the artists it
+	// points at, because the row's own hit cannot say which account an artist
+	// came from, and the panel asks which account made the piece.
+	const creditedAccounts: CreditedAccountsHit[] = [];
+	const resolvedHandles = bluesky.ok ? bluesky.handles : new Map<string, string>();
 	matches.forEach((match, matchIndex) => {
+		if (creditsSeveral(match)) {
+			creditedAccounts.push({
+				matchIndex,
+				accounts: (match.creditedDids ?? []).map((did) => {
+					const handle = resolvedHandles.get(did) ?? null;
+					const found = findLocalArtists(artistRows, {
+						site: 'Bluesky',
+						handles: handle ? [handle] : [],
+						creditedDids: [did]
+					});
+					return { did, handle, artists: found.map(withPieces) };
+				})
+			});
+		}
 		const byHandle = findLocalArtists(artistRows, match);
 		if (byHandle.length) {
 			localArtists.push({ matchIndex, artists: byHandle.map(withPieces) });
@@ -760,6 +794,7 @@ export const POST: RequestHandler = async ({ request, platform, fetch }) => {
 		matches,
 		localArtists,
 		nameMatches,
+		creditedAccounts,
 		sourceClash,
 		// False is "Skyseek did not answer". An empty list is an answer.
 		blueskySearched: bluesky.ok,

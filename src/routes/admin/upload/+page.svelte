@@ -13,7 +13,9 @@
 	import {
 		LOOKUP_RESULT_THREW,
 		clearedLine,
+		creditsSeveral,
 		matchHandle,
+		matchHandles,
 		pickPrefillMatch,
 		prefillForResult,
 		resultKeepsLastPrefill,
@@ -465,6 +467,7 @@
 		// The tile the seed came from, also captured before the clear below.
 		const seedKey = artistSeed?.tileKey ?? null;
 		const seedResult = artistSeed?.result ?? null;
+		const seedHandle = artistSeed?.handle ?? '';
 		artistList = [...artistList, artist].sort((a, b) => a.name.localeCompare(b.name));
 		// The option values are numbers, and the select binding compares with
 		// Object.is — a stringified id would match no option and select nothing.
@@ -498,7 +501,7 @@
 			}
 			return;
 		}
-		tile.lookup = { ...tile.lookup, data: withCreatedArtist(tile.lookup.data, artist) };
+		tile.lookup = { ...tile.lookup, data: withCreatedArtist(tile.lookup.data, artist, seedHandle) };
 		// That swap destroys the button the dialog captured as its opener, so its
 		// onDestroy has nothing connected to restore focus to and the operator
 		// lands on <body> with the next Tab restarting at the top of the page
@@ -1325,7 +1328,9 @@
 		if (!match) return null;
 		// No fallback to the file name: a match that names no handle is an unknown
 		// poster, and tileResultText says so.
-		const handle = matchHandle(match);
+		// A row that names several credited accounts names them all: the first is
+		// no likelier the artist than the rest.
+		const handle = creditsSeveral(match) ? matchHandles(match) : matchHandle(match);
 		// The different-artist line names the poster whose local artist triggered
 		// it, which is not always the match the rest of the tile reads from.
 		const differentMatch = tileDifferentArtistMatch(tile);
