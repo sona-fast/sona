@@ -240,9 +240,16 @@ export const RATING_ORDER: readonly LookupRating[] = ['general', 'mature', 'adul
 
 /** Whether a match is close enough to act on: exact or strong. The one copy of
  * the rule. A possible match, or one with no distance, is shown and decides
- * nothing: no prefill, no rating, no artist offered. */
-export function isConfident(match: Pick<LookupMatch, 'band'>): boolean {
-	return match.band === 'exact' || match.band === 'strong';
+ * nothing: no prefill, no rating, no artist offered.
+ *
+ * One exception: a possible match on the operator's own post that credits
+ * somebody. Bluesky re-encodes what it serves, so the operator's own copy of a
+ * piece often comes back a few bits off, and the credit is the operator's own
+ * word rather than a guess from who posted the picture. A stranger's post at
+ * the same distance still decides nothing. */
+export function isConfident(match: Pick<LookupMatch, 'band' | 'creditedDids'>): boolean {
+	if (match.band === 'exact' || match.band === 'strong') return true;
+	return match.band === 'possible' && isCredited(match);
 }
 
 /** The strictest rating across the confident matches, with the sites carrying

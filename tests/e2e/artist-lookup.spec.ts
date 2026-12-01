@@ -1412,6 +1412,61 @@ test.describe('with a key saved', () => {
 		).toBeVisible();
 	});
 
+	// Bluesky serves the operator's own copy of a piece a few bits off, so the
+	// row comes back as a possible match. The credit is still the operator's own
+	// word, so the panel offers the account rather than only showing the row.
+	const CREDITED_POSSIBLE = {
+		...BLUESKY_EXACT,
+		distance: 5,
+		band: 'possible',
+		handles: ['drawer.example'],
+		creditedDids: ['did:plc:cccccccccccccccccccccccc']
+	};
+
+	test('a possible match on a post that credits one account offers it as a new artist', async ({
+		page
+	}, testInfo) => {
+		await stubLookup(page, {
+			...matchedBody(),
+			matches: [CREDITED_POSSIBLE],
+			localArtists: [],
+			nameMatches: []
+		});
+		await oneDoneTile(page);
+		await pill(page).click();
+
+		await expect(panel(page)).toContainText('drawer.example, mentioned in your Bluesky post');
+		await expect(panel(page)).toContainText('Possible match');
+		const addNew = panel(page).getByRole('button', { name: 'Add drawer.example as a new artist' });
+		await expect(addNew).toBeVisible();
+		await testInfo.attach('credited-possible-match-offer', {
+			body: await panel(page).screenshot(),
+			contentType: 'image/png'
+		});
+		await addNew.click();
+		await expect(page.locator('#new-artist-name')).toHaveValue('drawer.example');
+	});
+
+	test('a possible match on a post that credits one account offers the artist it already is', async ({
+		page
+	}) => {
+		await stubLookup(page, {
+			...matchedBody(),
+			matches: [CREDITED_POSSIBLE],
+			localArtists: [{ matchIndex: 0, artists: [{ id: 1, name: 'Test Artist' }] }],
+			nameMatches: []
+		});
+		await oneDoneTile(page);
+		const select = page.locator('select[name="artistId"]');
+		await pill(page).click();
+
+		await expect(panel(page)).toContainText(
+			'drawer.example is already in your artist list as Test Artist.'
+		);
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+		await expect(select).toHaveValue('1');
+	});
+
 	// A Bluesky row matches a local artist by DID with no handle resolved. The
 	// line names only the artist, never the FurAffinity poster's handle.
 	test('a local artist matched by DID alone is named with no handle from another row', async ({

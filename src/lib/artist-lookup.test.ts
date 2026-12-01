@@ -1760,6 +1760,41 @@ describe('stateFromResponse', () => {
 				expect(resolveOutcome(data)).toBe('none');
 			});
 
+			// The reported case: Bluesky served the operator's own copy a few bits
+			// off, so the row came back "possible" and the panel offered nothing.
+			describe('when the post is only a possible match', () => {
+				const loose: LookupMatch = { ...credited, distance: 5, band: 'possible' };
+
+				it('still offers the credited account as a new artist, and fills the date', () => {
+					const data = response({ matches: [loose] });
+					expect(pickPrefillMatch(data.matches)).toBe(loose);
+					expect(resolveOutcome(data)).toBe('new');
+					expect(prefillForResult(data, { sourcePostUrl: '', commissionedAt: '' })).toEqual({
+						commissionedAt: '2026-10-03'
+					});
+				});
+
+				it('still offers the artist the credited account already is', () => {
+					const data = response({
+						matches: [loose],
+						localArtists: [{ matchIndex: 0, artists: [{ id: 7, name: 'Drawer' }] }]
+					});
+					expect(resolveOutcome(data)).toBe('existing');
+					expect(candidateArtists(data).map((a) => a.id)).toEqual([7]);
+				});
+
+				it('gives way to a confident match from another site', () => {
+					const fa = match({ distance: 2, band: 'strong' });
+					expect(pickPrefillMatch([fa, loose])).toBe(fa);
+				});
+
+				it('decides nothing when somebody else posted it, or the distance is unknown', () => {
+					const stranger: LookupMatch = { ...loose, creditedDids: undefined };
+					expect(resolveOutcome(response({ matches: [stranger] }))).toBe('none');
+					expect(resolveOutcome(response({ matches: [{ ...loose, band: null }] }))).toBe('none');
+				});
+			});
+
 			describe('when the post credits several accounts', () => {
 				const FRIEND = 'did:plc:dddddddddddddddddddddddd';
 				const several: LookupMatch = {
@@ -2572,6 +2607,13 @@ describe('stateFromResponse', () => {
 			expect(isConfident(match({ band: 'strong' }))).toBe(true);
 			expect(isConfident(match({ band: 'possible' }))).toBe(false);
 			expect(isConfident(match({ band: null }))).toBe(false);
+		});
+
+		it('is true for a possible match on a post of the operator\'s that credits somebody', () => {
+			const did = 'did:plc:cccccccccccccccccccccccc';
+			expect(isConfident(match({ band: 'possible', creditedDids: [did] }))).toBe(true);
+			expect(isConfident(match({ band: 'possible', creditedDids: [] }))).toBe(false);
+			expect(isConfident(match({ band: null, creditedDids: [did] }))).toBe(false);
 		});
 
 		// The readers that act on a match all go through it: a possible match
