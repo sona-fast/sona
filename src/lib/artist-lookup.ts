@@ -542,6 +542,34 @@ export function defaultCreditedPick(picks: CreditedPick[]): string {
 	return known.length === 1 ? known[0].key : '';
 }
 
+/**
+ * The artist the upload page selects without a click, or null when the choice
+ * is the operator's. One artist has to be the whole answer:
+ *
+ * - the 'existing' outcome, where every confident row that names a local artist
+ *   names the same one, or
+ * - the 'credited' outcome, when exactly one of the accounts the post mentions
+ *   is in the artist list and no other row names a different local artist.
+ *
+ * Never while two sites name different accounts: that warning asks the operator
+ * to look at both posts first. Never under a source clash either, where the
+ * piece is already in the gallery and the question is whether to add a variant.
+ */
+export function autoSelectArtist(data: LookupResponse): { id: number; name: string } | null {
+	if (data.sourceClash) return null;
+	if (differingAccounts(data)) return null;
+	const outcome = resolveOutcome(data);
+	if (outcome === 'existing') {
+		const [artist] = candidateArtists(data);
+		return artist ? { id: artist.id, name: artist.name } : null;
+	}
+	if (outcome !== 'credited') return null;
+	const picks = creditedPicks(data);
+	if (picks.some((pick) => pick.kind === 'artist' && pick.outside)) return null;
+	const pick = picks.find((p) => p.key === defaultCreditedPick(picks));
+	return pick?.kind === 'artist' ? { id: pick.id, name: pick.name } : null;
+}
+
 export type LookupOutcome = 'existing' | 'ambiguous' | 'credited' | 'new' | 'unlinked' | 'none';
 
 /** What the panel offers the operator, given what came back. */

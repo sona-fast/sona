@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+	autoSelectArtist,
 	LOOKUP_MAX_BYTES,
 	addOtherPosterSeed,
 	bandLabel,
@@ -1788,6 +1789,49 @@ describe('stateFromResponse', () => {
 					expect(pickPrefillMatch([fa, loose])).toBe(fa);
 				});
 
+				it('comes before a closer copy somebody else posted on Bluesky', () => {
+					const stranger: LookupMatch = { ...credited, creditedDids: undefined, distance: 2, band: 'strong' };
+					expect(pickPrefillMatch([stranger, loose])).toBe(loose);
+				});
+
+				it('selects the artist the credited account already is', () => {
+					const data = response({
+						matches: [loose],
+						localArtists: [{ matchIndex: 0, artists: [{ id: 7, name: 'Drawer' }] }]
+					});
+					expect(autoSelectArtist(data)).toEqual({ id: 7, name: 'Drawer' });
+				});
+
+				it('selects nobody when the piece is already in the gallery', () => {
+					const data = response({
+						matches: [loose],
+						localArtists: [{ matchIndex: 0, artists: [{ id: 7, name: 'Drawer' }] }],
+						sourceClash: {
+							imageId: 4,
+							title: 'Beach',
+							isVariant: false,
+							parentImageId: null,
+							variantCount: 0,
+							thumbnailUrl: null,
+							artistName: null,
+							uploadedAt: null,
+							width: null,
+							height: null
+						}
+					});
+					expect(autoSelectArtist(data)).toBeNull();
+				});
+
+				it('selects nobody while another site names a different account', () => {
+					const fa = match({ distance: 2, band: 'strong' });
+					const data = response({
+						matches: [fa, loose],
+						localArtists: [{ matchIndex: 1, artists: [{ id: 7, name: 'Drawer' }] }]
+					});
+					expect(differingAccounts(data)).not.toBeNull();
+					expect(autoSelectArtist(data)).toBeNull();
+				});
+
 				it('decides nothing when somebody else posted it, or the distance is unknown', () => {
 					const stranger: LookupMatch = { ...loose, creditedDids: undefined };
 					expect(resolveOutcome(response({ matches: [stranger] }))).toBe('none');
@@ -1822,6 +1866,15 @@ describe('stateFromResponse', () => {
 						{ kind: 'new', key: 'new:drawer.example', handle: 'drawer.example' }
 					]);
 					expect(defaultCreditedPick(creditedPicks(data))).toBe('');
+					expect(autoSelectArtist(data)).toBeNull();
+				});
+
+				it('selects nobody when both accounts are in the artist list', () => {
+					const data = response({
+						matches: [several],
+						creditedAccounts: accounts([{ id: 7, name: 'Drawer' }], [{ id: 8, name: 'Friend' }])
+					});
+					expect(autoSelectArtist(data)).toBeNull();
 				});
 
 				it('opens on the one account already in the artist list', () => {
@@ -1838,6 +1891,8 @@ describe('stateFromResponse', () => {
 					expect(defaultCreditedPick(picks)).toBe('artist:7');
 					// Not offered as the one artist the result names.
 					expect(candidateArtists(data)).toEqual([]);
+					// One of the two is in the list, so that one is selected.
+					expect(autoSelectArtist(data)).toEqual({ id: 7, name: 'Drawer' });
 				});
 
 				it('picks for the operator only when exactly one account is in the list', () => {

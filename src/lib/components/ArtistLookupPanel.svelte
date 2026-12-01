@@ -88,6 +88,11 @@
 		sourceUrlHeld?: boolean;
 		/** The artist currently applied from this result, if any. */
 		appliedArtist?: { id: number; name: string } | null;
+		/** The page selected that artist itself when the result landed, with no
+		 * click, so the panel says so. Upload page only. */
+		artistSelected?: boolean;
+		/** This result took out the artist an earlier lookup selected. */
+		artistCleared?: boolean;
 		/** The image is private and the file went out anyway — say so. */
 		privateNotice?: boolean;
 		/** The edit page fills only empty fields and never touches the artist, so
@@ -115,6 +120,8 @@
 		seedEdited = {},
 		sourceUrlHeld = false,
 		appliedArtist = null,
+		artistSelected = false,
+		artistCleared = false,
 		privateNotice = false,
 		editMode = false,
 		variantBlocked = false,
@@ -175,6 +182,19 @@
 	// disagree with that one about which kinds get rendered in their own
 	// paragraph, and the sentence would land in the arm that has no site to name.
 	const emptiedOnly = $derived(namesNoSite(statusKind));
+	// The offer rests on a possible match, which is only ever the operator's own
+	// post (see `isConfident`). The band sits in the row's small print, under a
+	// panel that has already filled a date and may have set the artist, so the
+	// one check that matters is said outright.
+	const possibleCheck = $derived(prefill?.band === 'possible');
+	// What the page did to the artist select when this result landed.
+	const artistLine = $derived(
+		artistSelected && appliedArtist
+			? m.admin_lookup_status_artist_set({ name: appliedArtist.name })
+			: artistCleared
+				? m.admin_lookup_status_artist_cleared()
+				: ''
+	);
 	// The same fields, said without a reason, for the searching arm: a move onto
 	// a tile whose lookup is still out empties them right then, and every
 	// status-line sentence blames a lookup that has not answered yet ("because
@@ -305,7 +325,7 @@
 <div
 	bind:this={panelEl}
 	class="lookup-panel"
-	class:idle={lookup.kind === 'idle' && !movedEmptied}
+	class:idle={lookup.kind === 'idle' && !movedEmptied && !artistCleared}
 	role="region"
 	aria-label={m.admin_lookup_panel_label()}
 >
@@ -335,6 +355,9 @@
 				{#if movedEmptied}
 					<p class="lookup-status lookup-emptied">{movedEmptied}</p>
 				{/if}
+				{#if artistCleared}
+					<p class="lookup-status lookup-emptied">{m.admin_lookup_status_artist_moved()}</p>
+				{/if}
 			{:else if lookup.kind === 'no_match'}
 				<div class="lookup-eyebrow">{m.admin_lookup_no_match_eyebrow()}</div>
 				<!-- Bluesky is on the list of sites only when Skyseek answered: the
@@ -361,6 +384,9 @@
 				     line of its own. -->
 				{#if emptiedOnly}
 					<p class="lookup-status lookup-emptied">{statusText}</p>
+				{/if}
+				{#if artistCleared}
+					<p class="lookup-status lookup-emptied">{artistLine}</p>
 				{/if}
 				<p class="lookup-status">{m.admin_lookup_no_match_hint()}</p>
 			{:else if lookup.kind === 'failed'}
@@ -408,6 +434,9 @@
 				     the part nothing else on screen reports. -->
 				{#if emptiedOnly}
 					<p class="lookup-status lookup-emptied">{statusText}</p>
+				{/if}
+				{#if artistCleared}
+					<p class="lookup-status lookup-emptied">{m.admin_lookup_status_artist_moved()}</p>
 				{/if}
 				{#if failedHint}
 					<p class="lookup-status">{failedHint}</p>
@@ -619,6 +648,14 @@
 					{/if}
 				{/if}
 
+				{#if possibleCheck}
+					<p class="lookup-status" id="lookup-possible-check">{m.admin_lookup_possible_check()}</p>
+				{/if}
+				{#if artistLine}
+					<p class="lookup-status" class:lookup-emptied={artistCleared} id="lookup-artist-line">
+						{artistLine}
+					</p>
+				{/if}
 				{#if emptiedOnly}
 					<p class="lookup-status lookup-emptied">{statusText}</p>
 				{:else if statusText}
@@ -653,7 +690,7 @@
 			{#if privateNotice}
 				<p class="private-notice">{m.admin_lookup_private_notice()}</p>
 			{/if}
-		{:else if movedEmptied}
+		{:else if movedEmptied || artistCleared}
 			<!-- A parent move onto a tile that was never looked up empties what the
 			     last lookup filled, and the idle arm drew nothing at all: the two
 			     fields went blank with only the announcement saying why, so a
@@ -667,11 +704,16 @@
 			     The actions row below renders for this arm too, with Close alone:
 			     the card this sentence sits in needs a way out that is not typing
 			     into a field or starting another lookup. -->
-			<p class="lookup-status lookup-emptied">{movedEmptied}</p>
+			{#if movedEmptied}
+				<p class="lookup-status lookup-emptied">{movedEmptied}</p>
+			{/if}
+			{#if artistCleared}
+				<p class="lookup-status lookup-emptied">{m.admin_lookup_status_artist_moved()}</p>
+			{/if}
 		{/if}
 		</div>
 
-		{#if lookup.kind !== 'idle' || movedEmptied}
+		{#if lookup.kind !== 'idle' || movedEmptied || artistCleared}
 		<div class="lookup-actions" class:results={!!data}>
 			<!-- One Use button for both action rows. Under a clash it used to render
 			     unapplied whatever the state, so clicking it moved the select and the

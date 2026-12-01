@@ -591,7 +591,8 @@ test.describe('with a key saved', () => {
 		await expect(panel(page)).toContainText(
 			'Sona filled the source post URL and commissioned date from the Bluesky post.'
 		);
-		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+		// The one artist the result names is selected with no click.
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('1');
 		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toBeVisible();
 		await testInfo.attach('bluesky-exact-match', {
 			body: await panel(page).screenshot(),
@@ -812,7 +813,7 @@ test.describe('with a key saved', () => {
 		await expect(panel(page).locator('.match-row')).toHaveCount(1);
 		await expect(panel(page).locator('.match-row')).toContainText('artist.example on Bluesky');
 		await expect(sourceInput(page)).toHaveValue(BLUESKY_POST);
-		await expect(panel(page).getByRole('button', { name: 'Use Test Artist' })).toBeVisible();
+		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toBeVisible();
 		await expect(panel(page)).not.toContainText('Lookup failed');
 		await expect(noticeLead(page)).toHaveText(FUZZY_PARTIAL);
 		await expect(noticeRest(page)).toHaveCount(0);
@@ -858,7 +859,7 @@ test.describe('with a key saved', () => {
 	// FuzzySearch answered and refused: the key, or the file. The notice says
 	// which, and Try again is gone, because a second send gets the same answer.
 	// A refused key keeps the route to Settings the failed state has. A refused
-	// file does not order the artist by hand: "Use Test Artist" sits below.
+	// file does not order the artist by hand: "Using Test Artist" sits below.
 	for (const [reason, reasonText, settings] of [
 		['key_refused', "FuzzySearch didn't accept your API key. Check the key in Settings.", true],
 		['too_large', 'This file is too large for FuzzySearch. If none of these is the artist, add the artist by hand.', false],
@@ -880,7 +881,7 @@ test.describe('with a key saved', () => {
 			await expect(panel(page).locator('.match-row')).toContainText('artist.example on Bluesky');
 			await expect(noticeLead(page)).toHaveText(FUZZY_PARTIAL);
 			await expect(noticeRest(page)).toHaveText(reasonText);
-			await expect(footerButtons(page)).toHaveText(['Use Test Artist', 'Close']);
+			await expect(footerButtons(page)).toHaveText(['Using Test Artist', 'Close']);
 			await expect(panel(page).getByRole('button', { name: 'Try again' })).toHaveCount(0);
 			const settingsLink = panel(page).getByRole('link', { name: 'Open Settings' });
 			if (settings) {
@@ -934,7 +935,7 @@ test.describe('with a key saved', () => {
 		);
 		// The reason, since nothing else says why there is no retry.
 		await expect(noticeRest(page)).toHaveText('This file is too large for Skyseek.');
-		await expect(footerButtons(page)).toHaveText(['Use Test Artist', 'Close']);
+		await expect(footerButtons(page)).toHaveText(['Using Test Artist', 'Close']);
 		await expect(panel(page).getByRole('button', { name: 'Try again' })).toHaveCount(0);
 	});
 
@@ -951,7 +952,7 @@ test.describe('with a key saved', () => {
 		);
 		await expect(noticeRest(page)).toHaveCount(0);
 		await expect(sourceInput(page)).toHaveValue(POST_URL);
-		await expect(panel(page).getByRole('button', { name: 'Use Test Artist' })).toBeVisible();
+		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toBeVisible();
 		await expect(panel(page).getByRole('link', { name: 'Open Settings' })).toHaveCount(0);
 		await testInfo.attach('skyseek-down-partial', {
 			body: await panel(page).screenshot(),
@@ -1047,7 +1048,7 @@ test.describe('with a key saved', () => {
 		await page.setViewportSize({ width: 390, height: 900 });
 		await oneDoneTile(page);
 		await pill(page).click();
-		await expect(footerButtons(page)).toHaveText(['Use Test Artist', 'Try again', 'Close']);
+		await expect(footerButtons(page)).toHaveText(['Using Test Artist', 'Try again', 'Close']);
 
 		const footer = await panel(page).locator('.lookup-actions').boundingBox();
 		if (!footer) throw new Error('the footer has no box');
@@ -1399,11 +1400,12 @@ test.describe('with a key saved', () => {
 			/Test Artist\s*drawer\.example, in your artist list/
 		);
 		await expect(panel(page).getByRole('radio').nth(1)).toBeChecked();
-		// Opened on the artist, and still applied only by the click.
-		await expect(select).toHaveValue(before);
-		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+		// One of the two accounts is in the artist list, so it is selected with
+		// no click.
+		expect(before).toBe('');
 		await expect(select).toHaveValue('1');
-		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toBeFocused();
+		await expect(page.locator('#artist-lookup-tag')).toBeVisible();
+		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toBeVisible();
 
 		// The friend can still be picked in the artist's place.
 		await panel(page).getByRole('radio').nth(0).check();
@@ -1447,24 +1449,78 @@ test.describe('with a key saved', () => {
 		await expect(page.locator('#new-artist-name')).toHaveValue('drawer.example');
 	});
 
-	test('a possible match on a post that credits one account offers the artist it already is', async ({
+	const creditedKnownBody = () => ({
+		...matchedBody(),
+		matches: [CREDITED_POSSIBLE],
+		localArtists: [{ matchIndex: 0, artists: [{ id: 1, name: 'Test Artist' }] }],
+		nameMatches: []
+	});
+
+	// The reported case, once the account is in the artist list: the operator
+	// does not click anything. The select, its tag, the panel's sentence, and
+	// the button all say Sona chose the artist.
+	test('a possible match on a post that credits a known artist selects that artist', async ({
 		page
-	}) => {
-		await stubLookup(page, {
-			...matchedBody(),
-			matches: [CREDITED_POSSIBLE],
-			localArtists: [{ matchIndex: 0, artists: [{ id: 1, name: 'Test Artist' }] }],
-			nameMatches: []
-		});
+	}, testInfo) => {
+		await stubLookup(page, creditedKnownBody());
 		await oneDoneTile(page);
 		const select = page.locator('select[name="artistId"]');
+		await expect(select).toHaveValue('');
 		await pill(page).click();
 
 		await expect(panel(page)).toContainText(
 			'drawer.example is already in your artist list as Test Artist.'
 		);
-		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
 		await expect(select).toHaveValue('1');
+		await expect(page.locator('#artist-lookup-tag')).toHaveText('From lookup');
+		await expect(panel(page)).toContainText(
+			'This is a possible match. Open the post to check that it shows this piece.'
+		);
+		await expect(panel(page)).toContainText(
+			'Sona set the artist to Test Artist. You can change it before you save.'
+		);
+		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toBeVisible();
+		await testInfo.attach('credited-possible-match-artist-selected', {
+			body: await page.locator('fieldset.artist-section').screenshot(),
+			contentType: 'image/png'
+		});
+
+		// Changed by hand, the select is the operator's: the tag and the sentence
+		// go, and the button offers the artist again.
+		await select.selectOption('2');
+		await expect(page.locator('#artist-lookup-tag')).toHaveCount(0);
+		await expect(panel(page)).not.toContainText('Sona set the artist');
+		await expect(panel(page).getByRole('button', { name: 'Use Test Artist' })).toBeVisible();
+	});
+
+	test('a lookup never replaces an artist the operator already picked', async ({ page }) => {
+		await stubLookup(page, creditedKnownBody());
+		await oneDoneTile(page);
+		const select = page.locator('select[name="artistId"]');
+		await select.selectOption('2');
+		await pill(page).click();
+
+		await expect(panel(page).getByRole('button', { name: 'Use Test Artist' })).toBeVisible();
+		await expect(select).toHaveValue('2');
+		await expect(page.locator('#artist-lookup-tag')).toHaveCount(0);
+		await expect(panel(page)).not.toContainText('Sona set the artist');
+	});
+
+	// The artist a lookup selected describes the file it read. With that file
+	// gone, a leftover artist would save with the next piece unnoticed.
+	test('removing the file takes the artist its lookup selected back out', async ({ page }) => {
+		await stubLookup(page, creditedKnownBody());
+		await twoDoneTiles(page);
+		const select = page.locator('select[name="artistId"]');
+		await tileLookup(page).nth(0).click();
+		await expect(select).toHaveValue('1');
+
+		await page.getByRole('button', { name: 'Remove front.png' }).click();
+		await expect(select).toHaveValue('');
+		await expect(page.locator('#artist-lookup-tag')).toHaveCount(0);
+		await expect(panel(page)).toContainText(
+			'Sona cleared the artist the last lookup selected. You can pick one before you save.'
+		);
 	});
 
 	// A Bluesky row matches a local artist by DID with no handle resolved. The
@@ -1532,6 +1588,10 @@ test.describe('with a key saved', () => {
 		await stubLookup(page, matchedBody());
 		await oneDoneTile(page);
 		await pill(page).click();
+		// The result selects the artist itself. Emptied by hand, the select is the
+		// operator's and the button is theirs to click.
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('1');
+		await page.selectOption('select[name="artistId"]', '');
 
 		const use = panel(page).getByRole('button', { name: 'Use Test Artist' });
 		await expect(use).toBeVisible();
@@ -1565,10 +1625,15 @@ test.describe('with a key saved', () => {
 		await expect(select.locator('option[value="987"]')).toHaveCount(0);
 
 		await pill(page).click();
+		// Selected with no click, and the option is carried in for that too.
+		await expect(select).toHaveValue('987');
+		await expect(select.locator('option[value="987"]')).toHaveText('Made In Another Tab');
+		// The click does the same, and makes the artist the operator's own.
+		await select.selectOption('');
 		await panel(page).getByRole('button', { name: 'Use Made In Another Tab' }).click();
 
 		await expect(select).toHaveValue('987');
-		await expect(select.locator('option[value="987"]')).toHaveText('Made In Another Tab');
+		await expect(select.locator('option[value="987"]')).toHaveCount(1);
 
 		// And it stays. A carried clash parent belongs to the lookup that found it
 		// and goes when the next result does not name it, but an artist is a global
@@ -3601,13 +3666,20 @@ test.describe('with a key saved', () => {
 		await page.keyboard.press(' ');
 		await expect(page.getByRole('radio', { name: 'Parent: back.png' })).toBeChecked();
 
-		await page.getByRole('button', { name: 'Create Artist' }).click();
+		// back.png's result names one artist in the list, so the move selects
+		// them before anything is created: neither the select nor the applied
+		// button says the create has finished.
 		await expect(page.locator('select[name="artistId"]')).toHaveValue('82');
+		await page.getByRole('button', { name: 'Create Artist' }).click();
+		await expect(page.locator('#new-artist-name')).toHaveCount(0);
+		await expect(page.locator('select[name="artistId"] option[value="82"]')).toHaveCount(1);
 
 		// The id the fold used to follow is on screen, and it is back.png's.
 		await expect(panel(page).locator('#lookup-applied-artist')).toBeVisible();
-		expect(await page.evaluate(() => document.activeElement?.tagName ?? '')).not.toBe('BODY');
+		// The retrying check first: the focus move waits a tick after the dialog
+		// closes, and nothing above waits for it any more.
 		await expect(tileLookup(page).nth(0)).toBeFocused();
+		expect(await page.evaluate(() => document.activeElement?.tagName ?? '')).not.toBe('BODY');
 		// Focus is on a button that says nothing about the artist, and the select
 		// that took them is elsewhere, so the live region has to carry the news.
 		await expect(page.locator(LIVE_REGION)).toContainText('Using kuttoya as the artist.');
@@ -4386,6 +4458,9 @@ test.describe('with a key saved', () => {
 		// And the artist the panel applied is still applied: the reset behind the
 		// re-derivation used to relabel the button over a select that still held
 		// that artist.
+		// Applied by the operator's own click, which is the case the reset used to
+		// lose: emptied first, because the result selects the artist itself.
+		await page.selectOption('select[name="artistId"]', '');
 		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
 		await page.getByRole('radio', { name: 'Add as variants of an existing piece' }).check();
 		await page.getByRole('radio', { name: 'New piece' }).check();
@@ -5135,6 +5210,11 @@ test.describe('with a key saved', () => {
 		await twoDoneTiles(page);
 
 		await tileLookup(page).nth(0).click();
+		// The artist is the operator's own pick here: the select is emptied and
+		// the button clicked. One the result selected itself is selected again
+		// by the next result, and "Using" is then true of that result.
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('1');
+		await page.selectOption('select[name="artistId"]', '');
 		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
 		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toBeVisible();
 		await expect(page.locator('select[name="artistId"]')).toHaveValue('1');
@@ -5152,6 +5232,8 @@ test.describe('with a key saved', () => {
 		await tileLookup(page).nth(0).click();
 		await expect(panel(page).getByRole('button', { name: 'Use Avatar Artist' })).toBeVisible();
 		await expect(panel(page).getByRole('button', { name: /^Using / })).toHaveCount(0);
+		// The operator's pick is not replaced by the artist this result names.
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('1');
 		// The "Sets the artist to {name}." hint is the edit page's: the upload
 		// page never passes editMode, so it renders nowhere here.
 		await expect(panel(page)).not.toContainText('Sets the artist to');
@@ -5161,9 +5243,10 @@ test.describe('with a key saved', () => {
 		await stubLookup(page, matchedBody());
 		await twoDoneTiles(page);
 
-		// Apply the parent's artist first — the warn line compares against it.
+		// The parent's result selects its artist, and the warn line compares
+		// against it.
 		await tileLookup(page).nth(0).click();
-		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('1');
 
 		// The later route wins: the variant's match names a different artist.
 		await stubLookup(page, otherArtistBody());
