@@ -4652,6 +4652,35 @@ test.describe('with a key saved', () => {
 		await expect(panel(page)).toContainText(moved);
 	});
 
+	// A lookup run while adding variants of an existing piece lands on the tile,
+	// not on the shared fields. When it finds nothing, the artist the earlier
+	// lookup selected used to stay selected and tagged under "Nothing matched".
+	test('a no-match found outside a new set takes the selected artist out on the way back', async ({
+		page
+	}) => {
+		await stubLookup(page, matchedBody());
+		await oneDoneTile(page);
+		const select = page.locator('select[name="artistId"]');
+		await pill(page).click();
+		await expect(select).toHaveValue('1');
+
+		await page.getByRole('radio', { name: 'Add as variants of an existing piece' }).check();
+		await stubLookup(page, { enabled: true, matches: [], blueskySearched: true });
+		await tileLookup(page).first().click();
+		await expect(tileLookup(page).first()).toHaveAttribute('aria-busy', 'false');
+		// Nothing applies a tile's result outside a new set.
+		await expect(select).toHaveValue('1');
+
+		await page.getByRole('radio', { name: 'New piece' }).check();
+		const moved =
+			'Sona cleared the artist the last lookup selected. You can pick one before you save.';
+		await expect(panel(page)).toContainText('Nothing matched on FurAffinity');
+		await expect(select).toHaveValue('');
+		await expect(page.locator('#artist-lookup-tag')).toHaveCount(0);
+		await expect(panel(page)).toContainText(moved);
+		await expect(page.locator(LIVE_REGION)).toHaveText(moved);
+	});
+
 	// The round trip can refill one field and leave the other blank, and the two
 	// halves used to be announced separately: the clearing went out first and the
 	// refill overwrote it in the same tick, so the region held "filled the source

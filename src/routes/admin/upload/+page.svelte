@@ -1196,7 +1196,20 @@
 	function returnToNewSet() {
 		const parent = tiles[parentIndex]?.lookup;
 		const data = parent?.kind === 'results' ? parent.data : null;
-		if (!data) return;
+		if (!data) {
+			// A whole no-match that landed outside a new set never reached the
+			// select: no tile is the parent there, so nothing applied it. It is
+			// still the latest answer about this file, and it names nobody, so an
+			// artist an earlier lookup selected goes now. Said out loud, because
+			// the panel mounts together with the sentence. A failed, cancelled or
+			// partial search holds what is there, and the two fields stay as this
+			// return has always left them.
+			if (parent?.kind === 'no_match' && !resultKeepsLastPrefill(parent) && artistTagged) {
+				dropLookupArtist();
+				announcer.say(m.admin_lookup_status_artist_moved());
+			}
+			return;
+		}
 		// A result that left the last prefill alone has nothing to re-derive: the
 		// reset below would empty fields this result never refills. Left as they
 		// are, the way a failed lookup's are.
