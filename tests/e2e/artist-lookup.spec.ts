@@ -4661,13 +4661,16 @@ test.describe('with a key saved', () => {
 		await page.getByRole('button', { name: 'Remove front.png' }).click();
 
 		// Still outside a new set: the panel is not rendered, so the live region
-		// is the only place that says why the select went empty.
+		// is the only place that says why the select went empty. The same lookup
+		// filled the two fields, which go in the same removal and the same line.
 		const moved =
 			'Sona cleared the artist the last lookup selected. You can pick one before you save.';
 		await expect(existing).toBeChecked();
 		await expect(select).toHaveValue('');
 		await expect(page.locator('#artist-lookup-tag')).toHaveCount(0);
-		await expect(page.locator(LIVE_REGION)).toHaveText(moved);
+		await expect(page.locator(LIVE_REGION)).toHaveText(
+			`Sona cleared the source post URL and commissioned date the last lookup filled. ${moved}`
+		);
 
 		await page.getByRole('radio', { name: 'New piece' }).check();
 		await expect(select).toHaveValue('');
@@ -5308,27 +5311,61 @@ test.describe('with a key saved', () => {
 		await expect(page.locator(LIVE_REGION)).not.toContainText('the last lookup filled');
 	});
 
-	// In the existing-piece mode no tile is the parent: the panel is not rendered
-	// and nothing owns the shared fields, so removing the tile that parentIndex
-	// still points at used to re-derive from a tile whose lookup is idle. That
-	// cleared the lookup-filled source URL and date that had survived the flip
-	// out of the new-set mode and wrote nothing back, erasing them silently.
-	test('removing the old parent in existing mode keeps the shared fields', async ({ page }) => {
+	// In the existing-piece mode no tile is the parent and the panel is not
+	// rendered, but the two fields are still on the form and still submitted. A
+	// removed file's lookup-filled source URL and date used to stay there, tagged
+	// "From lookup", and save with the files that remained (SONA-243). The
+	// removal takes them out now, with the artist that lookup selected, and says
+	// all of it in one line.
+	test('removing the file whose lookup filled the fields outside a new set clears them', async ({
+		page
+	}) => {
 		await stubLookup(page, matchedBody());
-		await page.route('**/api/upload', (route) =>
-			route.fulfill({ contentType: 'application/json', body: JSON.stringify({ url: '/x1.png' }) })
-		);
-		await page.goto('/admin/upload');
-		await waitForDropAttachment(page, '.dropzone');
-		await dropOn(page, '.dropzone', [
-			{ name: 'first.png', type: 'image/png' },
-			{ name: 'second.png', type: 'image/png' }
-		]);
-		await expect(page.locator('input[name="imageUrl_1"]')).toHaveValue('/x1.png', {
-			timeout: 15_000
-		});
+		await twoDoneTiles(page);
 
 		// The first tile is the parent, and its result fills the shared fields.
+		await tileLookup(page).first().click();
+		await expect(sourceInput(page)).toHaveValue(POST_URL);
+		await expect(dateInput(page)).toHaveValue('2026-03-04');
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('1');
+
+		await expect(async () => {
+			await page.getByRole('radio', { name: 'Add as variants of an existing piece' }).check();
+		}).toPass({ timeout: 10_000 });
+		await expect(page.getByRole('combobox', { name: 'Variant of' })).toBeVisible();
+
+		await page.getByRole('button', { name: 'Remove front.png' }).click();
+		await expect(page.getByRole('button', { name: 'Remove front.png' })).toHaveCount(0);
+
+		// Still outside a new set, where a save would have carried them.
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(dateInput(page)).toHaveValue('');
+		await expect(page.locator('#source-lookup-tag')).toHaveCount(0);
+		await expect(page.locator('#commissioned-lookup-tag')).toHaveCount(0);
+		// The whole text of the region: one line for the fields and the artist.
+		const fields = 'Sona cleared the source post URL and commissioned date the last lookup filled.';
+		await expect(page.locator(LIVE_REGION)).toHaveText(
+			`${fields} Sona cleared the artist the last lookup selected. You can pick one before you save.`
+		);
+
+		// The surviving tile has no result, so the way back refills nothing, and
+		// the panel it mounts shows what the removal emptied.
+		await expect(async () => {
+			await page.getByRole('radio', { name: 'New piece' }).check();
+		}).toPass({ timeout: 10_000 });
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(dateInput(page)).toHaveValue('');
+		await expect(page.locator('#source-lookup-tag')).toHaveCount(0);
+		await expect(page.locator('#commissioned-lookup-tag')).toHaveCount(0);
+		await expect(panel(page)).toContainText(fields);
+	});
+
+	// The fields describe the first file, so a different file going leaves them.
+	test('removing another file outside a new set leaves the lookup-filled fields', async ({
+		page
+	}) => {
+		await stubLookup(page, matchedBody());
+		await twoDoneTiles(page);
 		await tileLookup(page).first().click();
 		await expect(sourceInput(page)).toHaveValue(POST_URL);
 		await expect(dateInput(page)).toHaveValue('2026-03-04');
@@ -5338,20 +5375,86 @@ test.describe('with a key saved', () => {
 		}).toPass({ timeout: 10_000 });
 		await expect(page.getByRole('combobox', { name: 'Variant of' })).toBeVisible();
 
-		await page.getByRole('button', { name: 'Remove first.png' }).click();
-		await expect(page.getByRole('button', { name: 'Remove first.png' })).toBeHidden();
+		await page.getByRole('button', { name: 'Remove back.png' }).click();
+		await expect(page.getByRole('button', { name: 'Remove back.png' })).toHaveCount(0);
 
 		await expect(sourceInput(page)).toHaveValue(POST_URL);
 		await expect(dateInput(page)).toHaveValue('2026-03-04');
 		await expect(page.locator('#source-lookup-tag')).toHaveText('From lookup');
+		await expect(page.locator('#commissioned-lookup-tag')).toHaveText('From lookup');
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('1');
+		await expect(page.locator(LIVE_REGION)).not.toContainText('cleared');
+	});
 
-		// And the flip back is unchanged: the surviving tile's lookup is idle, so
-		// returnToNewSet leaves the fields alone rather than clearing them.
+	// The tag is the record that a field is still the lookup's. A URL the
+	// operator typed over is theirs, so only the date goes, and the line names
+	// only the date. No artist in this result, so the line is that one sentence.
+	test('a field the operator typed over stays when its file is removed outside a new set', async ({
+		page
+	}) => {
+		await stubLookup(page, matchedBody({ localArtists: [] }));
+		await twoDoneTiles(page);
+		await tileLookup(page).first().click();
+		await expect(sourceInput(page)).toHaveValue(POST_URL);
+		await expect(dateInput(page)).toHaveValue('2026-03-04');
+
+		const own = 'https://art.example/posts/77';
+		await sourceInput(page).fill(own);
+		await expect(page.locator('#source-lookup-tag')).toHaveCount(0);
+
+		await expect(async () => {
+			await page.getByRole('radio', { name: 'Add as variants of an existing piece' }).check();
+		}).toPass({ timeout: 10_000 });
+		await expect(page.getByRole('combobox', { name: 'Variant of' })).toBeVisible();
+
+		await page.getByRole('button', { name: 'Remove front.png' }).click();
+		await expect(page.getByRole('button', { name: 'Remove front.png' })).toHaveCount(0);
+
+		await expect(sourceInput(page)).toHaveValue(own);
+		await expect(dateInput(page)).toHaveValue('');
+		await expect(page.locator('#commissioned-lookup-tag')).toHaveCount(0);
+		await expect(page.locator(LIVE_REGION)).toHaveText(
+			'Sona cleared the commissioned date the last lookup filled.'
+		);
+
 		await expect(async () => {
 			await page.getByRole('radio', { name: 'New piece' }).check();
 		}).toPass({ timeout: 10_000 });
+		await expect(sourceInput(page)).toHaveValue(own);
+		await expect(dateInput(page)).toHaveValue('');
+	});
+
+	// The file that remains has a result of its own, read while it was a variant.
+	// Back in a new set it is the parent, and the fields take its post and date
+	// in place of the ones the removal emptied.
+	test("a remaining file's own result fills the fields on the way back to a new set", async ({
+		page
+	}) => {
+		await stubLookup(page, matchedBody());
+		await twoDoneTiles(page);
+		await tileLookup(page).nth(0).click();
 		await expect(sourceInput(page)).toHaveValue(POST_URL);
-		await expect(dateInput(page)).toHaveValue('2026-03-04');
+
+		await page.unroute('**/api/admin/artist-lookup');
+		await stubLookup(page, xMatchBody(SECOND_POST));
+		const answered = page.waitForResponse('**/api/admin/artist-lookup');
+		await tileLookup(page).nth(1).click();
+		await answered;
+		await expect(sourceInput(page)).toHaveValue(POST_URL);
+
+		await expect(async () => {
+			await page.getByRole('radio', { name: 'Add as variants of an existing piece' }).check();
+		}).toPass({ timeout: 10_000 });
+		await expect(page.getByRole('combobox', { name: 'Variant of' })).toBeVisible();
+		await page.getByRole('button', { name: 'Remove front.png' }).click();
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(dateInput(page)).toHaveValue('');
+
+		await expect(async () => {
+			await page.getByRole('radio', { name: 'New piece' }).check();
+		}).toPass({ timeout: 10_000 });
+		await expect(sourceInput(page)).toHaveValue(X_POST_2);
+		await expect(dateInput(page)).toHaveValue('2026-03-05');
 		await expect(page.locator('#source-lookup-tag')).toHaveText('From lookup');
 	});
 

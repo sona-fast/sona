@@ -391,22 +391,41 @@
 			if (parentIndex >= tiles.length) parentIndex = 0;
 			// The parent itself is gone: the shared fields described it, so
 			// re-derive them from whichever tile the radio landed on. Only in the
-			// new-set mode, where a tile really is the parent. In 'existing' no
-			// tile owns the shared fields and the panel is not even rendered, so
-			// re-deriving would clear a lookup-tagged source URL and date that
-			// survived the flip out of 'new' and write nothing back, erasing them
-			// with none of the announcement returnToNewSet makes. The flip back
-			// to 'new' goes through returnToNewSet, which re-derives them there.
+			// new-set mode, where a tile really is the parent and the panel under
+			// the fields says what the move emptied. In 'existing' no tile is the
+			// parent and the panel is not rendered, so the block below takes out
+			// what the removed file's lookup left and says so itself.
 			if (groupMode !== 'existing') pickParent(parentIndex);
 		}
-		// The artist a lookup selected describes the file that lookup read. The
-		// new-set mode takes it out through pickParent above. Outside a new set
-		// nothing is re-derived, so without this the removed file's artist stays
-		// selected and saves with the piece. Said out loud because the panel is
-		// not rendered in this mode. The source URL and date are left alone.
-		if (groupMode === 'existing' && artistTagged && key === artistOwnerKey) {
-			dropLookupArtist();
-			announcer.say(m.admin_lookup_status_artist_moved());
+		// What a lookup put on the form describes the file that lookup read: the
+		// source post URL and commissioned date it filled, and the artist it
+		// selected. The new-set mode takes them out through pickParent above.
+		// Outside a new set nothing is re-derived, and the two fields and the
+		// select are still on the form and still submitted, so left alone the
+		// removed file's post, date and artist save with the files that remain.
+		// They go here, at the removal, and not on the way back to a new piece:
+		// the operator can save without ever going back. Only what is still
+		// tagged goes. A field the operator typed over, or an artist they picked,
+		// is theirs and stays.
+		if (groupMode === 'existing') {
+			const artistWasTagged = artistTagged;
+			const emptied = key === prefillOwnerKey ? resetSharedPrefill() : {};
+			if (artistTagged && key === artistOwnerKey) dropLookupArtist();
+			// Kept for the panel, which draws it beside the artist sentence if the
+			// operator goes back to a new piece. resetSharedPrefill has lowered the
+			// latches that would drop it.
+			sharedCleared = emptied;
+			// One line for the whole removal: the panel is not rendered in this
+			// mode, so the live region is the only thing that says why the fields
+			// went blank, and a second say() would overwrite the first (4.1.3).
+			const line = clearedLine(emptied, {}) ?? '';
+			const artistLine =
+				artistWasTagged && !artistTagged ? m.admin_lookup_status_artist_moved() : '';
+			const said =
+				line && artistLine
+					? m.admin_lookup_partial_join({ first: line, second: artistLine })
+					: line || artistLine;
+			if (said) announcer.say(said);
 		}
 	}
 
@@ -611,7 +630,8 @@
 	let artistCleared = $state(false);
 	// The tile whose result selected the artist, read only while artistTagged
 	// is up. A parent file removed outside a new set re-derives nothing, so
-	// removeTile checks this to take that file's artist out.
+	// removeTile checks this to take that file's artist out, the way it checks
+	// prefillOwnerKey for the two fields.
 	let artistOwnerKey: number | null = null;
 	// What the New Artist dialog opens prefilled with, when a lookup opened it.
 	// `tileKey` is the tile whose result offered the handle, carried inside the
