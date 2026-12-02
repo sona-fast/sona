@@ -254,8 +254,9 @@ export function isConfident(match: Pick<LookupMatch, 'band' | 'creditedDids'>): 
 
 /** The strictest rating across the confident matches, with the sites carrying
  * it. The one implementation — `$lib/server/fuzzysearch` re-exports this rather
- * than restating it. Possible and unknown-distance matches are excluded: a
- * loose match must not suggest an NSFW flag. */
+ * than restating it. Unknown-distance matches are excluded, and so are
+ * possible ones other than the operator's own credited post (see
+ * `isConfident`): a stranger's loose match must not suggest an NSFW flag. */
 export function strictestRating(
 	matches: LookupMatch[]
 ): { rating: LookupRating; sites: LookupSite[] } | null {
