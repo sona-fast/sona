@@ -1464,7 +1464,8 @@ test.describe('with a key saved', () => {
 	}, testInfo) => {
 		await stubLookup(page, creditedKnownBody());
 		await oneDoneTile(page);
-		const select = page.locator('select[name="artistId"]');
+		// By its label: the pill beside it must not join the select's name.
+		const select = page.getByRole('combobox', { name: 'Artist', exact: true });
 		await expect(select).toHaveValue('');
 		await pill(page).click();
 
@@ -1473,6 +1474,7 @@ test.describe('with a key saved', () => {
 		);
 		await expect(select).toHaveValue('1');
 		await expect(page.locator('#artist-lookup-tag')).toHaveText('From lookup');
+		await expect(select).toHaveAccessibleDescription('From lookup');
 		await expect(panel(page)).toContainText(
 			'This is a possible match. Open the post to check that it shows this piece.'
 		);
@@ -1489,6 +1491,7 @@ test.describe('with a key saved', () => {
 		// go, and the button offers the artist again.
 		await select.selectOption('2');
 		await expect(page.locator('#artist-lookup-tag')).toHaveCount(0);
+		await expect(select).toHaveAccessibleDescription('');
 		await expect(panel(page)).not.toContainText('Sona set the artist');
 		await expect(panel(page).getByRole('button', { name: 'Use Test Artist' })).toBeVisible();
 	});
@@ -1517,13 +1520,17 @@ test.describe('with a key saved', () => {
 		await pill(page).click();
 		await expect(select).toHaveValue('1');
 		await expect(page.locator('#artist-lookup-tag')).toHaveText('From lookup');
+		// An exact match asks for no check: the possible-match sentence is only for
+		// a possible one.
+		await expect(panel(page)).toContainText('Sona set the artist to Test Artist.');
+		await expect(panel(page)).not.toContainText('This is a possible match.');
 
 		await stubLookup(page, matchedBody({ localArtists: [], nameMatches: [] }));
 		await pill(page).click();
 		await expect(select).toHaveValue('');
 		await expect(page.locator('#artist-lookup-tag')).toHaveCount(0);
 		await expect(panel(page)).toContainText(
-			'Sona cleared the artist the last lookup selected, because this lookup names no single artist in your list. You can pick one before you save.'
+			'Sona cleared the artist the last lookup selected. You can pick one before you save.'
 		);
 	});
 
@@ -1555,8 +1562,26 @@ test.describe('with a key saved', () => {
 		await expect(page.locator('#artist-lookup-tag')).toHaveCount(0);
 		// The no-match arm draws the sentence itself, since it has no status line.
 		await expect(panel(page)).toContainText(
-			'Sona cleared the artist the last lookup selected, because this lookup names no single artist in your list. You can pick one before you save.'
+			'Sona cleared the artist the last lookup selected. You can pick one before you save.'
 		);
+	});
+
+	// A failure has no answer about the artist, so the one the last result
+	// selected stays, still tagged as the lookup's.
+	test('a failed lookup after a selecting result leaves the artist as it was', async ({ page }) => {
+		await stubLookup(page, matchedBody());
+		await oneDoneTile(page);
+		const select = page.locator('select[name="artistId"]');
+		await pill(page).click();
+		await expect(select).toHaveValue('1');
+		await expect(page.locator('#artist-lookup-tag')).toHaveText('From lookup');
+
+		await stubLookup(page, { enabled: true, error: 'unavailable', forwarded: true }, 502);
+		await pill(page).click();
+		await expect(panel(page).getByRole('button', { name: 'Try again' })).toBeVisible();
+		await expect(select).toHaveValue('1');
+		await expect(page.locator('#artist-lookup-tag')).toHaveText('From lookup');
+		await expect(panel(page)).not.toContainText('Sona cleared the artist');
 	});
 
 	// The artist a lookup selected describes the file it read. With that file
@@ -3196,8 +3221,11 @@ test.describe('with a key saved', () => {
 		await pill(page).click();
 		await expect(panel(page)).toBeVisible();
 		// The result names Test Artist (id 1); the select is untouched until the
-		// operator says so.
+		// operator says so. Read once the result has landed, which the Use button
+		// marks, and the panel does not claim Sona set anything.
+		await expect(panel(page).getByRole('button', { name: 'Use Test Artist' })).toBeVisible();
 		await expect(select).toHaveValue('2');
+		await expect(page.locator('body')).not.toContainText('Sona set the artist');
 
 		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
 		await expect(select).toHaveValue('1');
@@ -4588,13 +4616,14 @@ test.describe('with a key saved', () => {
 		await expect(select).toHaveValue('');
 		await expect(page.locator('#artist-lookup-tag')).toHaveCount(0);
 		await expect(page.locator(LIVE_REGION)).toHaveText(
-			"Sona filled the shared fields from the parent image's result. Sona cleared the artist the last lookup selected, because this lookup names no single artist in your list. You can pick one before you save."
+			"Sona filled the shared fields from the parent image's result. Sona cleared the artist the last lookup selected. You can pick one before you save."
 		);
 	});
 
 	// Outside a new set, removing the parent file does not re-derive anything,
-	// and the tile the radio lands on has no result, so the round trip back used
-	// to return early with the removed file's artist still selected and tagged.
+	// so the removed file's artist stayed selected and tagged, and saved with
+	// the piece unless the operator went back to a new set first. The removal
+	// itself takes it out now, while the mode is still "existing".
 	test('an artist selected from a file removed outside a new set goes on the way back', async ({
 		page
 	}) => {
@@ -4604,16 +4633,23 @@ test.describe('with a key saved', () => {
 		await tileLookup(page).nth(0).click();
 		await expect(select).toHaveValue('1');
 
-		await page.getByRole('radio', { name: 'Add as variants of an existing piece' }).check();
+		const existing = page.getByRole('radio', { name: 'Add as variants of an existing piece' });
+		await existing.check();
 		await page.getByRole('button', { name: 'Remove front.png' }).click();
-		await page.getByRole('radio', { name: 'New piece' }).check();
 
-		await expect(select).toHaveValue('');
-		await expect(page.locator('#artist-lookup-tag')).toHaveCount(0);
+		// Still outside a new set: the panel is not rendered, so the live region
+		// is the only place that says why the select went empty.
 		const moved =
 			'Sona cleared the artist the last lookup selected. You can pick one before you save.';
-		await expect(panel(page)).toContainText(moved);
+		await expect(existing).toBeChecked();
+		await expect(select).toHaveValue('');
+		await expect(page.locator('#artist-lookup-tag')).toHaveCount(0);
 		await expect(page.locator(LIVE_REGION)).toHaveText(moved);
+
+		await page.getByRole('radio', { name: 'New piece' }).check();
+		await expect(select).toHaveValue('');
+		await expect(page.locator('#artist-lookup-tag')).toHaveCount(0);
+		await expect(panel(page)).toContainText(moved);
 	});
 
 	// The round trip can refill one field and leave the other blank, and the two
@@ -4705,7 +4741,7 @@ test.describe('with a key saved', () => {
 		// takes out the one the first lookup selected, said in the same line.
 		await expect(panel(page)).toContainText(sentence);
 		await expect(page.locator(LIVE_REGION)).toHaveText(
-			`${sentence} Sona cleared the artist the last lookup selected, because this lookup names no single artist in your list. You can pick one before you save.`
+			`${sentence} Sona cleared the artist the last lookup selected. You can pick one before you save.`
 		);
 		// Neither of them calls a field Sona just blanked "left empty", and
 		// neither blames a match with no link when Sona found one and declined it.
@@ -4747,6 +4783,35 @@ test.describe('with a key saved', () => {
 		await expect(page.locator('#source-lookup-tag')).toHaveCount(0);
 		await expect(page.locator('#commissioned-lookup-tag')).toHaveCount(0);
 		await expect(page.locator(LIVE_REGION)).not.toContainText('Sona filled the shared fields');
+	});
+
+	// The same typed-over fields, with a second result that names a different
+	// local artist. The round trip writes no field and changes only the artist,
+	// so the region holds the artist sentence and nothing joined to it.
+	test('a group-mode round trip that changes only the artist says only that', async ({ page }) => {
+		await stubLookup(page, matchedBody());
+		await oneDoneTile(page);
+		const select = page.locator('select[name="artistId"]');
+
+		await pill(page).click();
+		await expect(select).toHaveValue('1');
+		await sourceInput(page).fill('https://www.furaffinity.net/view/999999/');
+		await dateInput(page).fill('2026-05-06');
+
+		// Looked up again outside a new set, so the result lands on the tile.
+		await stubLookup(page, otherArtistBody());
+		await page.getByRole('radio', { name: 'Add as variants of an existing piece' }).check();
+		await tileLookup(page).nth(0).click();
+		await expect(tileLookup(page).nth(0)).toHaveAttribute('aria-busy', 'false');
+		await expect(select).toHaveValue('1');
+
+		await page.getByRole('radio', { name: 'New piece' }).check();
+		await expect(select).toHaveValue('2');
+		await expect(sourceInput(page)).toHaveValue('https://www.furaffinity.net/view/999999/');
+		await expect(dateInput(page)).toHaveValue('2026-05-06');
+		await expect(page.locator(LIVE_REGION)).toHaveText(
+			'Sona set the artist to Avatar Artist. You can change it before you save.'
+		);
 	});
 
 	// One field typed over, one still the lookup's. The round trip rewrites only

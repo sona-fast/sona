@@ -399,6 +399,15 @@
 			// to 'new' goes through returnToNewSet, which re-derives them there.
 			if (groupMode !== 'existing') pickParent(parentIndex);
 		}
+		// The artist a lookup selected describes the file that lookup read. The
+		// new-set mode takes it out through pickParent above. Outside a new set
+		// nothing is re-derived, so without this the removed file's artist stays
+		// selected and saves with the piece. Said out loud because the panel is
+		// not rendered in this mode. The source URL and date are left alone.
+		if (groupMode === 'existing' && artistTagged && key === artistOwnerKey) {
+			dropLookupArtist();
+			announcer.say(m.admin_lookup_status_artist_moved());
+		}
 	}
 
 	/** Remove driven from the tile's own button, which the removal destroys.
@@ -469,15 +478,7 @@
 		const seedKey = artistSeed?.tileKey ?? null;
 		const seedResult = artistSeed?.result ?? null;
 		const seedHandle = artistSeed?.handle ?? '';
-		// Not twice: a result that already named this artist may have carried the
-		// option in when it selected them.
-		if (!artistList.some((a) => a.id === artist.id)) {
-			artistList = [...artistList, artist].sort((a, b) => a.name.localeCompare(b.name));
-		}
-		// The option values are numbers, and the select binding compares with
-		// Object.is — a stringified id would match no option and select nothing.
-		selectedArtistId = artist.id;
-		appliedArtist = artist;
+		selectArtist(artist);
 		artistTagged = false;
 		artistCleared = false;
 		showNewArtist = false;
@@ -609,8 +610,8 @@
 	// panel can say why the select went back to empty.
 	let artistCleared = $state(false);
 	// The tile whose result selected the artist, read only while artistTagged
-	// is up. A parent file removed outside a new set re-derives nothing, so the
-	// round trip back checks this to take that file's artist out.
+	// is up. A parent file removed outside a new set re-derives nothing, so
+	// removeTile checks this to take that file's artist out.
 	let artistOwnerKey: number | null = null;
 	// What the New Artist dialog opens prefilled with, when a lookup opened it.
 	// `tileKey` is the tile whose result offered the handle, carried inside the
@@ -983,11 +984,7 @@
 		// An empty select blocks the save until somebody chooses. applyShared
 		// selects again when the tile the radio landed on has a result that
 		// names one artist. One the operator picked is not tagged and stays.
-		if (artistTagged) {
-			selectedArtistId = '';
-			artistTagged = false;
-			artistCleared = true;
-		}
+		if (artistTagged) dropLookupArtist();
 		return emptied;
 	}
 
@@ -1127,7 +1124,7 @@
 		sharedCleared = cleared;
 		if (wrote.sourcePostUrl || wrote.commissionedAt) prefillOwnerKey = parentKey;
 		else if (!sourceTagged && !dateTagged) prefillOwnerKey = null;
-		applyLookupArtist(next);
+		applyLookupArtist(next, parentKey);
 		return wrote;
 	}
 
@@ -1143,30 +1140,47 @@
 	 * Runs only for a result or a no-match that reached the fields. A failure
 	 * and a cancelled search leave the select as it is. A parent move or a
 	 * removed parent file is resetSharedPrefill's, which takes the artist out
-	 * before this runs for the tile the radio landed on.
+	 * before this runs for the tile the radio landed on. Outside a new set,
+	 * removeTile takes out the artist of the file it removes.
 	 *
 	 * Says nothing through the announcer. The panel's status region carries
 	 * the sentence for both moves, and a second line here would overwrite the one
 	 * a caller is about to say. */
-	function applyLookupArtist(next: LookupState) {
+	function applyLookupArtist(next: LookupState, parentKey: number | null) {
 		const artist = next.kind === 'results' ? autoSelectArtist(next.data) : null;
 		if (artist && (!selectedArtistId || artistTagged)) {
-			// Created in another tab since the page loaded: carried in, as
-			// useLookupArtist does, or the select would hold a value with no option.
-			if (!artistList.some((a) => a.id === artist.id)) {
-				artistList = [...artistList, artist].sort((a, b) => a.name.localeCompare(b.name));
-			}
-			selectedArtistId = artist.id;
-			appliedArtist = artist;
+			selectArtist(artist);
 			artistTagged = true;
 			artistCleared = false;
-			artistOwnerKey = tiles[parentIndex]?.key ?? null;
+			artistOwnerKey = parentKey;
 		} else if (artistTagged) {
-			selectedArtistId = '';
-			appliedArtist = null;
-			artistTagged = false;
-			artistCleared = true;
+			dropLookupArtist();
 		}
+	}
+
+	/** Put an artist in the select. The option is carried in first when it is
+	 * missing: an artist created in another tab since the page loaded has none,
+	 * and the select would hold a value with no option. Not twice: a result that
+	 * already named this artist may have carried it in when it selected them.
+	 * The option values are numbers, and the select binding compares with
+	 * Object.is, so a stringified id would match no option and select nothing.
+	 * Whose choice it is stays with the caller, which sets the two flags. */
+	function selectArtist(artist: { id: number; name: string }) {
+		if (!artistList.some((a) => a.id === artist.id)) {
+			artistList = [...artistList, artist].sort((a, b) => a.name.localeCompare(b.name));
+		}
+		selectedArtistId = artist.id;
+		appliedArtist = artist;
+	}
+
+	/** Take back an artist a lookup selected, and record that Sona did so for the
+	 * cleared sentence. Callers check `artistTagged` first: one the operator
+	 * picked is never taken back. */
+	function dropLookupArtist() {
+		selectedArtistId = '';
+		appliedArtist = null;
+		artistTagged = false;
+		artistCleared = true;
 	}
 
 	/** Back to a new set. Only re-derive when the parent tile still HAS a result:
@@ -1182,14 +1196,14 @@
 	function returnToNewSet() {
 		const parent = tiles[parentIndex]?.lookup;
 		const data = parent?.kind === 'results' ? parent.data : null;
-		if (!data) return dropOrphanedArtist();
+		if (!data) return;
 		// A result that left the last prefill alone has nothing to re-derive: the
 		// reset below would empty fields this result never refills. Left as they
 		// are, the way a failed lookup's are.
 		// Only while the fields are this tile's own: with the tile that filled
 		// them removed, they describe another file and go through the reset.
-		if (parent && resultKeepsLastPrefill(parent) && prefillOwnerKey === tiles[parentIndex]?.key)
-			return dropOrphanedArtist();
+		// The removal path already took out an artist selected for a removed file.
+		if (parent && resultKeepsLastPrefill(parent) && prefillOwnerKey === tiles[parentIndex]?.key) return;
 		// The site the panel's own sentence names, read the way the panel reads it
 		// so the two say the same post.
 		const site = pickPrefillMatch(data.matches)?.site ?? null;
@@ -1210,7 +1224,7 @@
 			artistTagged && appliedArtist && String(selectedArtistId) !== String(heldArtistId)
 				? m.admin_lookup_status_artist_set({ name: appliedArtist.name })
 				: heldTagged && artistCleared
-					? m.admin_lookup_status_artist_cleared()
+					? m.admin_lookup_status_artist_moved()
 					: '';
 		// Exactly one line. The round trip can refill one field and leave the
 		// other blank, and a say() per field would have the second overwrite the
@@ -1245,26 +1259,11 @@
 			line = clearedLine(cleared, {}) ?? '';
 		}
 		// The artist joins the same say(): a second one would overwrite the first.
-		if (line && artistLine) {
-			announcer.say(m.admin_lookup_announce_shared_with_artist({ shared: line, artist: artistLine }));
-		} else if (line || artistLine) {
-			announcer.say(line || artistLine);
-		}
-	}
-
-	/** The round trip's early returns re-derive nothing, so an artist a lookup
-	 * selected for a parent file removed outside a new set would stay selected
-	 * and tagged for a file its lookup never read. Taken out here, and said out
-	 * loud: the panel mounts together with this sentence, and a status region
-	 * inserted with its first content is commonly missed (4.1.3). The source URL
-	 * and date are left as these returns have always left them. */
-	function dropOrphanedArtist() {
-		if (!artistTagged || artistOwnerKey === (tiles[parentIndex]?.key ?? null)) return;
-		selectedArtistId = '';
-		appliedArtist = null;
-		artistTagged = false;
-		artistCleared = true;
-		announcer.say(m.admin_lookup_status_artist_moved());
+		const said =
+			line && artistLine
+				? m.admin_lookup_partial_join({ first: line, second: artistLine })
+				: line || artistLine;
+		if (said) announcer.say(said);
 	}
 
 	/** The parent moved: the shared fields describe whatever the parent is now.
@@ -1333,13 +1332,7 @@
 		// through the next lookup: an artist is a global record, so once it is known
 		// it belongs in the list, while a clash is one result's finding about this
 		// image.
-		if (!artistList.some((a) => a.id === artist.id)) {
-			artistList = [...artistList, artist].sort((a, b) => a.name.localeCompare(b.name));
-		}
-		// The option values are numbers, and the select binding compares with
-		// Object.is — a stringified id would match no option and select nothing.
-		selectedArtistId = artist.id;
-		appliedArtist = artist;
+		selectArtist(artist);
 		// The operator's own click: no later result may replace or clear it.
 		artistTagged = false;
 		artistCleared = false;

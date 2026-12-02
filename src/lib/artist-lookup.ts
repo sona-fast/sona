@@ -566,7 +566,8 @@ export function autoSelectArtist(data: LookupResponse): { id: number; name: stri
 	if (outcome !== 'credited') return null;
 	const picks = creditedPicks(data);
 	if (picks.some((pick) => pick.kind === 'artist' && pick.outside)) return null;
-	const pick = picks.find((p) => p.key === defaultCreditedPick(picks));
+	const defaultKey = defaultCreditedPick(picks);
+	const pick = picks.find((p) => p.key === defaultKey);
 	return pick?.kind === 'artist' ? { id: pick.id, name: pick.name } : null;
 }
 

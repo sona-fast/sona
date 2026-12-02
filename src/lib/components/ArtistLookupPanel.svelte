@@ -192,7 +192,7 @@
 		artistSelected && appliedArtist
 			? m.admin_lookup_status_artist_set({ name: appliedArtist.name })
 			: artistCleared
-				? m.admin_lookup_status_artist_cleared()
+				? m.admin_lookup_status_artist_moved()
 				: ''
 	);
 	// The same fields, said without a reason, for the searching arm: a move onto
@@ -386,7 +386,7 @@
 					<p class="lookup-status lookup-emptied">{statusText}</p>
 				{/if}
 				{#if artistCleared}
-					<p class="lookup-status lookup-emptied">{artistLine}</p>
+					<p class="lookup-status lookup-emptied">{m.admin_lookup_status_artist_moved()}</p>
 				{/if}
 				<p class="lookup-status">{m.admin_lookup_no_match_hint()}</p>
 			{:else if lookup.kind === 'failed'}
@@ -1011,6 +1011,17 @@
 	.lookup-lead + .lookup-emptied,
 	.searching-line + .lookup-emptied {
 		margin-top: 18px;
+	}
+	/* The idle arm draws its cleared sentences with nothing above them, and the
+	   10px every status line keeps from the one before would sit as an empty
+	   gap at the top of the card. Every other arm opens with an eyebrow. */
+	.lookup-body > .lookup-status:first-child {
+		margin-top: 0;
+	}
+	/* The one check a possible match asks of the operator outranks the muted
+	   lines under it. */
+	#lookup-possible-check {
+		color: var(--foreground);
 	}
 	/* The searching line carries the spinner, so it lines up with its text. */
 	.searching-line {
