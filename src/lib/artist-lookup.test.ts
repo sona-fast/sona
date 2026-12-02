@@ -1928,6 +1928,18 @@ describe('stateFromResponse', () => {
 					expect(defaultCreditedPick(creditedPicks(one))).toBe('artist:7');
 				});
 
+				// The pick list opens on the credited account, but another row names
+				// a different local artist, so the choice stays the operator's.
+				it('selects nobody when another row names an artist the post did not credit', () => {
+					const stranger: LookupMatch = { ...bluesky, siteId: `${DID}/other`, distance: 0, band: 'exact' };
+					const data = response({
+						matches: [several, stranger],
+						localArtists: [{ matchIndex: 1, artists: [{ id: 8, name: 'Poster' }] }],
+						creditedAccounts: accounts([{ id: 7, name: 'Drawer' }])
+					});
+					expect(autoSelectArtist(data)).toBeNull();
+				});
+
 				it('turns the added account into its artist once the operator creates it', () => {
 					const data = response({ matches: [several], creditedAccounts: accounts() });
 					const after = withCreatedArtist(data, { id: 9, name: 'Drawer' }, '@Drawer.example');
@@ -3300,5 +3312,32 @@ describe('runLookup', () => {
 			{ fetchFn: (() => Promise.reject(new Error('offline'))) as unknown as typeof fetch }
 		);
 		expect(state).toEqual({ kind: 'failed', reason: 'unavailable', sent: true });
+	});
+});
+
+describe('autoSelectArtist', () => {
+	it('selects nobody when two rows name two different local artists', () => {
+		const data = response({
+			matches: [match(), match({ site: 'e621', siteId: '99', handles: ['someone'] })],
+			localArtists: [
+				{ matchIndex: 0, artists: [{ id: 1, name: 'First' }] },
+				{ matchIndex: 1, artists: [{ id: 2, name: 'Second' }] }
+			]
+		});
+		expect(autoSelectArtist(data)).toBeNull();
+	});
+
+	it('selects nobody when the result names no local artist', () => {
+		// A poster to add as a new artist, and a result with no match at all.
+		expect(autoSelectArtist(response())).toBeNull();
+		expect(autoSelectArtist(response({ matches: [] }))).toBeNull();
+	});
+
+	it('selects the one local artist a strong match names', () => {
+		const data = response({
+			matches: [match({ distance: 2, band: 'strong' })],
+			localArtists: [{ matchIndex: 0, artists: [{ id: 3, name: 'Kuttoya' }] }]
+		});
+		expect(autoSelectArtist(data)).toEqual({ id: 3, name: 'Kuttoya' });
 	});
 });

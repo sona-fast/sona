@@ -608,6 +608,10 @@
 	// The last result took out the artist an earlier lookup selected, so the
 	// panel can say why the select went back to empty.
 	let artistCleared = $state(false);
+	// The tile whose result selected the artist, read only while artistTagged
+	// is up. A parent file removed outside a new set re-derives nothing, so the
+	// round trip back checks this to take that file's artist out.
+	let artistOwnerKey: number | null = null;
 	// What the New Artist dialog opens prefilled with, when a lookup opened it.
 	// `tileKey` is the tile whose result offered the handle, carried inside the
 	// seed so the two are cleared together and can never drift apart.
@@ -1156,6 +1160,7 @@
 			appliedArtist = artist;
 			artistTagged = true;
 			artistCleared = false;
+			artistOwnerKey = tiles[parentIndex]?.key ?? null;
 		} else if (artistTagged) {
 			selectedArtistId = '';
 			appliedArtist = null;
@@ -1177,13 +1182,14 @@
 	function returnToNewSet() {
 		const parent = tiles[parentIndex]?.lookup;
 		const data = parent?.kind === 'results' ? parent.data : null;
-		if (!data) return;
+		if (!data) return dropOrphanedArtist();
 		// A result that left the last prefill alone has nothing to re-derive: the
 		// reset below would empty fields this result never refills. Left as they
 		// are, the way a failed lookup's are.
 		// Only while the fields are this tile's own: with the tile that filled
 		// them removed, they describe another file and go through the reset.
-		if (parent && resultKeepsLastPrefill(parent) && prefillOwnerKey === tiles[parentIndex]?.key) return;
+		if (parent && resultKeepsLastPrefill(parent) && prefillOwnerKey === tiles[parentIndex]?.key)
+			return dropOrphanedArtist();
 		// The site the panel's own sentence names, read the way the panel reads it
 		// so the two say the same post.
 		const site = pickPrefillMatch(data.matches)?.site ?? null;
@@ -1193,8 +1199,19 @@
 		// still held that artist. Only this round trip restores it: the operator
 		// changing the select, or a new result, is a real reason to drop it.
 		const held = appliedArtist;
+		// What the select held going in, so the line below can name an artist
+		// this round trip selected or took out, and stay quiet when it put the
+		// same one back.
+		const heldArtistId = selectedArtistId;
+		const heldTagged = artistTagged;
 		const { wrote, cleared } = onParentChanged(parentIndex);
 		if (held && Number(selectedArtistId) === held.id) appliedArtist = held;
+		const artistLine =
+			artistTagged && appliedArtist && String(selectedArtistId) !== String(heldArtistId)
+				? m.admin_lookup_status_artist_set({ name: appliedArtist.name })
+				: heldTagged && artistCleared
+					? m.admin_lookup_status_artist_cleared()
+					: '';
 		// Exactly one line. The round trip can refill one field and leave the
 		// other blank, and a say() per field would have the second overwrite the
 		// first before a screen reader reached it — so the mixed case borrows the
@@ -1215,18 +1232,39 @@
 		const refilledOne =
 			(wrote.sourcePostUrl && cleared.commissionedAt) ||
 			(wrote.commissionedAt && cleared.sourcePostUrl);
+		let line: string;
 		if (refilledOne && mixed) {
-			announcer.say(mixed);
+			line = mixed;
 		} else if (wrote.sourcePostUrl && wrote.commissionedAt) {
-			announcer.say(m.admin_lookup_announce_shared_refilled());
+			line = m.admin_lookup_announce_shared_refilled();
 		} else if (wrote.sourcePostUrl) {
-			announcer.say(m.admin_lookup_announce_shared_refilled_source());
+			line = m.admin_lookup_announce_shared_refilled_source();
 		} else if (wrote.commissionedAt) {
-			announcer.say(m.admin_lookup_announce_shared_refilled_date());
+			line = m.admin_lookup_announce_shared_refilled_date();
 		} else {
-			const line = clearedLine(cleared, {});
-			if (line) announcer.say(line);
+			line = clearedLine(cleared, {}) ?? '';
 		}
+		// The artist joins the same say(): a second one would overwrite the first.
+		if (line && artistLine) {
+			announcer.say(m.admin_lookup_announce_shared_with_artist({ shared: line, artist: artistLine }));
+		} else if (line || artistLine) {
+			announcer.say(line || artistLine);
+		}
+	}
+
+	/** The round trip's early returns re-derive nothing, so an artist a lookup
+	 * selected for a parent file removed outside a new set would stay selected
+	 * and tagged for a file its lookup never read. Taken out here, and said out
+	 * loud: the panel mounts together with this sentence, and a status region
+	 * inserted with its first content is commonly missed (4.1.3). The source URL
+	 * and date are left as these returns have always left them. */
+	function dropOrphanedArtist() {
+		if (!artistTagged || artistOwnerKey === (tiles[parentIndex]?.key ?? null)) return;
+		selectedArtistId = '';
+		appliedArtist = null;
+		artistTagged = false;
+		artistCleared = true;
+		announcer.say(m.admin_lookup_status_artist_moved());
 	}
 
 	/** The parent moved: the shared fields describe whatever the parent is now.
