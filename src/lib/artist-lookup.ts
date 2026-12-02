@@ -240,15 +240,23 @@ export const RATING_ORDER: readonly LookupRating[] = ['general', 'mature', 'adul
 
 /** Whether a match is close enough to act on: exact or strong. The one copy of
  * the rule. A possible match, or one with no distance, is shown and decides
- * nothing: no prefill, no rating, no artist offered. */
-export function isConfident(match: Pick<LookupMatch, 'band'>): boolean {
-	return match.band === 'exact' || match.band === 'strong';
+ * nothing: no prefill, no rating, no artist offered.
+ *
+ * One exception: a possible match on the operator's own post that credits
+ * somebody. Bluesky re-encodes what it serves, so the operator's own copy of a
+ * piece often comes back a few bits off, and the credit is the operator's own
+ * word rather than a guess from who posted the picture. A stranger's post at
+ * the same distance still decides nothing. */
+export function isConfident(match: Pick<LookupMatch, 'band' | 'creditedDids'>): boolean {
+	if (match.band === 'exact' || match.band === 'strong') return true;
+	return match.band === 'possible' && isCredited(match);
 }
 
 /** The strictest rating across the confident matches, with the sites carrying
  * it. The one implementation — `$lib/server/fuzzysearch` re-exports this rather
- * than restating it. Possible and unknown-distance matches are excluded: a
- * loose match must not suggest an NSFW flag. */
+ * than restating it. Unknown-distance matches are excluded, and so are
+ * possible ones other than the operator's own credited post (see
+ * `isConfident`): a stranger's loose match must not suggest an NSFW flag. */
 export function strictestRating(
 	matches: LookupMatch[]
 ): { rating: LookupRating; sites: LookupSite[] } | null {
@@ -533,6 +541,57 @@ export function creditedPicks(data: LookupResponse): CreditedPick[] {
 export function defaultCreditedPick(picks: CreditedPick[]): string {
 	const known = picks.filter((pick) => pick.kind === 'artist' && !pick.outside);
 	return known.length === 1 ? known[0].key : '';
+}
+
+/**
+ * The artist the upload page selects without a click, or null when the choice
+ * is the operator's. One artist has to be the whole answer:
+ *
+ * - the 'existing' outcome, where every confident row that names a local artist
+ *   names the same one, or
+ * - the 'credited' outcome, when exactly one of the accounts the post mentions
+ *   is in the artist list and no other row names a different local artist.
+ *
+ * Never while two sites name different accounts: that warning asks the operator
+ * to look at both posts first. Never under a source clash either, where the
+ * piece is already in the gallery and the question is whether to add a variant.
+ */
+export function autoSelectArtist(data: LookupResponse): { id: number; name: string } | null {
+	if (data.sourceClash) return null;
+	if (differingAccounts(data)) return null;
+	const artist = namedArtist(data);
+	// Two of the operator's posts can come back together. A row that credits
+	// several accounts is left out of the candidates, so the artists it points
+	// at are checked here: when one of them is somebody else, the result names
+	// two artists and the choice is the operator's.
+	if (!artist || severalCreditAnother(data, artist.id)) return null;
+	return artist;
+}
+
+/** The one artist the outcome names, before the rows that credit several
+ * accounts are checked against it. */
+function namedArtist(data: LookupResponse): { id: number; name: string } | null {
+	const outcome = resolveOutcome(data);
+	if (outcome === 'existing') {
+		const [artist] = candidateArtists(data);
+		return artist ? { id: artist.id, name: artist.name } : null;
+	}
+	if (outcome !== 'credited') return null;
+	const picks = creditedPicks(data);
+	if (picks.some((pick) => pick.kind === 'artist' && pick.outside)) return null;
+	const defaultKey = defaultCreditedPick(picks);
+	const pick = picks.find((p) => p.key === defaultKey);
+	return pick?.kind === 'artist' ? { id: pick.id, name: pick.name } : null;
+}
+
+/** Whether a confident row that credits several accounts points at a local
+ * artist other than this one. */
+function severalCreditAnother(data: LookupResponse, artistId: number): boolean {
+	return (data.creditedAccounts ?? []).some((hit) => {
+		const match = data.matches[hit.matchIndex];
+		if (!match || !isConfident(match) || !creditsSeveral(match)) return false;
+		return hit.accounts.some((account) => account.artists.some((a) => a.id !== artistId));
+	});
 }
 
 export type LookupOutcome = 'existing' | 'ambiguous' | 'credited' | 'new' | 'unlinked' | 'none';

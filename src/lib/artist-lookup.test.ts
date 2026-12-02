@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+	autoSelectArtist,
 	LOOKUP_MAX_BYTES,
 	addOtherPosterSeed,
 	bandLabel,
@@ -1760,6 +1761,84 @@ describe('stateFromResponse', () => {
 				expect(resolveOutcome(data)).toBe('none');
 			});
 
+			// The reported case: Bluesky served the operator's own copy a few bits
+			// off, so the row came back "possible" and the panel offered nothing.
+			describe('when the post is only a possible match', () => {
+				const loose: LookupMatch = { ...credited, distance: 5, band: 'possible' };
+
+				it('still offers the credited account as a new artist, and fills the date', () => {
+					const data = response({ matches: [loose] });
+					expect(pickPrefillMatch(data.matches)).toBe(loose);
+					expect(resolveOutcome(data)).toBe('new');
+					expect(prefillForResult(data, { sourcePostUrl: '', commissionedAt: '' })).toEqual({
+						commissionedAt: '2026-10-03'
+					});
+				});
+
+				it('still offers the artist the credited account already is', () => {
+					const data = response({
+						matches: [loose],
+						localArtists: [{ matchIndex: 0, artists: [{ id: 7, name: 'Drawer' }] }]
+					});
+					expect(resolveOutcome(data)).toBe('existing');
+					expect(candidateArtists(data).map((a) => a.id)).toEqual([7]);
+				});
+
+				it('gives way to a confident match from another site', () => {
+					const fa = match({ distance: 2, band: 'strong' });
+					expect(pickPrefillMatch([fa, loose])).toBe(fa);
+				});
+
+				it('comes before a closer copy somebody else posted on Bluesky', () => {
+					const stranger: LookupMatch = { ...credited, creditedDids: undefined, distance: 2, band: 'strong' };
+					expect(pickPrefillMatch([stranger, loose])).toBe(loose);
+				});
+
+				it('selects the artist the credited account already is', () => {
+					const data = response({
+						matches: [loose],
+						localArtists: [{ matchIndex: 0, artists: [{ id: 7, name: 'Drawer' }] }]
+					});
+					expect(autoSelectArtist(data)).toEqual({ id: 7, name: 'Drawer' });
+				});
+
+				it('selects nobody when the piece is already in the gallery', () => {
+					const data = response({
+						matches: [loose],
+						localArtists: [{ matchIndex: 0, artists: [{ id: 7, name: 'Drawer' }] }],
+						sourceClash: {
+							imageId: 4,
+							title: 'Beach',
+							isVariant: false,
+							parentImageId: null,
+							variantCount: 0,
+							thumbnailUrl: null,
+							artistName: null,
+							uploadedAt: null,
+							width: null,
+							height: null
+						}
+					});
+					expect(autoSelectArtist(data)).toBeNull();
+				});
+
+				it('selects nobody while another site names a different account', () => {
+					const fa = match({ distance: 2, band: 'strong' });
+					const data = response({
+						matches: [fa, loose],
+						localArtists: [{ matchIndex: 1, artists: [{ id: 7, name: 'Drawer' }] }]
+					});
+					expect(differingAccounts(data)).not.toBeNull();
+					expect(autoSelectArtist(data)).toBeNull();
+				});
+
+				it('decides nothing when somebody else posted it, or the distance is unknown', () => {
+					const stranger: LookupMatch = { ...loose, creditedDids: undefined };
+					expect(resolveOutcome(response({ matches: [stranger] }))).toBe('none');
+					expect(resolveOutcome(response({ matches: [{ ...loose, band: null }] }))).toBe('none');
+				});
+			});
+
 			describe('when the post credits several accounts', () => {
 				const FRIEND = 'did:plc:dddddddddddddddddddddddd';
 				const several: LookupMatch = {
@@ -1787,6 +1866,15 @@ describe('stateFromResponse', () => {
 						{ kind: 'new', key: 'new:drawer.example', handle: 'drawer.example' }
 					]);
 					expect(defaultCreditedPick(creditedPicks(data))).toBe('');
+					expect(autoSelectArtist(data)).toBeNull();
+				});
+
+				it('selects nobody when both accounts are in the artist list', () => {
+					const data = response({
+						matches: [several],
+						creditedAccounts: accounts([{ id: 7, name: 'Drawer' }], [{ id: 8, name: 'Friend' }])
+					});
+					expect(autoSelectArtist(data)).toBeNull();
 				});
 
 				it('opens on the one account already in the artist list', () => {
@@ -1803,6 +1891,8 @@ describe('stateFromResponse', () => {
 					expect(defaultCreditedPick(picks)).toBe('artist:7');
 					// Not offered as the one artist the result names.
 					expect(candidateArtists(data)).toEqual([]);
+					// One of the two is in the list, so that one is selected.
+					expect(autoSelectArtist(data)).toEqual({ id: 7, name: 'Drawer' });
 				});
 
 				it('picks for the operator only when exactly one account is in the list', () => {
@@ -1836,6 +1926,41 @@ describe('stateFromResponse', () => {
 						creditedAccounts: accounts([{ id: 7, name: 'Drawer' }])
 					});
 					expect(defaultCreditedPick(creditedPicks(one))).toBe('artist:7');
+				});
+
+				// The pick list opens on the credited account, but another row names
+				// a different local artist, so the choice stays the operator's.
+				it('selects nobody when another row names an artist the post did not credit', () => {
+					const stranger: LookupMatch = { ...bluesky, siteId: `${DID}/other`, distance: 0, band: 'exact' };
+					const data = response({
+						matches: [several, stranger],
+						localArtists: [{ matchIndex: 1, artists: [{ id: 8, name: 'Poster' }] }],
+						creditedAccounts: accounts([{ id: 7, name: 'Drawer' }])
+					});
+					expect(autoSelectArtist(data)).toBeNull();
+				});
+
+				// Two of the operator's posts come back together: one credits the
+				// artist alone, the other credits two accounts.
+				it('selects nobody when a second post credits another artist in the list', () => {
+					const second: LookupMatch = { ...several, siteId: `${several.siteId}-second` };
+					const both = (friend: Array<{ id: number; name: string }>) =>
+						response({
+							matches: [credited, second],
+							localArtists: [{ matchIndex: 0, artists: [{ id: 7, name: 'Drawer' }] }],
+							creditedAccounts: [
+								{
+									matchIndex: 1,
+									accounts: [
+										{ did: FRIEND, handle: 'friend.example', artists: friend },
+										{ did: CREDITED, handle: 'drawer.example', artists: [{ id: 7, name: 'Drawer' }] }
+									]
+								}
+							]
+						});
+					expect(autoSelectArtist(both([{ id: 8, name: 'Friend' }]))).toBeNull();
+					// The second post naming only the same artist changes nothing.
+					expect(autoSelectArtist(both([]))).toEqual({ id: 7, name: 'Drawer' });
 				});
 
 				it('turns the added account into its artist once the operator creates it', () => {
@@ -2574,6 +2699,13 @@ describe('stateFromResponse', () => {
 			expect(isConfident(match({ band: null }))).toBe(false);
 		});
 
+		it('is true for a possible match on a post of the operator\'s that credits somebody', () => {
+			const did = 'did:plc:cccccccccccccccccccccccc';
+			expect(isConfident(match({ band: 'possible', creditedDids: [did] }))).toBe(true);
+			expect(isConfident(match({ band: 'possible', creditedDids: [] }))).toBe(false);
+			expect(isConfident(match({ band: null, creditedDids: [did] }))).toBe(false);
+		});
+
 		// The readers that act on a match all go through it: a possible match
 		// fills nothing, rates nothing and names no local artist.
 		it('is the gate on the prefill, the rating and the artist offer alike', () => {
@@ -3203,5 +3335,32 @@ describe('runLookup', () => {
 			{ fetchFn: (() => Promise.reject(new Error('offline'))) as unknown as typeof fetch }
 		);
 		expect(state).toEqual({ kind: 'failed', reason: 'unavailable', sent: true });
+	});
+});
+
+describe('autoSelectArtist', () => {
+	it('selects nobody when two rows name two different local artists', () => {
+		const data = response({
+			matches: [match(), match({ site: 'e621', siteId: '99', handles: ['someone'] })],
+			localArtists: [
+				{ matchIndex: 0, artists: [{ id: 1, name: 'First' }] },
+				{ matchIndex: 1, artists: [{ id: 2, name: 'Second' }] }
+			]
+		});
+		expect(autoSelectArtist(data)).toBeNull();
+	});
+
+	it('selects nobody when the result names no local artist', () => {
+		// A poster to add as a new artist, and a result with no match at all.
+		expect(autoSelectArtist(response())).toBeNull();
+		expect(autoSelectArtist(response({ matches: [] }))).toBeNull();
+	});
+
+	it('selects the one local artist a strong match names', () => {
+		const data = response({
+			matches: [match({ distance: 2, band: 'strong' })],
+			localArtists: [{ matchIndex: 0, artists: [{ id: 3, name: 'Kuttoya' }] }]
+		});
+		expect(autoSelectArtist(data)).toEqual({ id: 3, name: 'Kuttoya' });
 	});
 });
