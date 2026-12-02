@@ -1216,7 +1216,13 @@
 		// Only while the fields are this tile's own: with the tile that filled
 		// them removed, they describe another file and go through the reset.
 		// The removal path already took out an artist selected for a removed file.
-		if (parent && resultKeepsLastPrefill(parent) && prefillOwnerKey === tiles[parentIndex]?.key) return;
+		// The artist is this tile's own on the same terms. A lookup can select
+		// one while writing neither field, over text the operator typed, and then
+		// no prefill owner is recorded: without the second test the reset below
+		// would take that artist out and this result could not put it back.
+		const key = tiles[parentIndex]?.key;
+		const ownsArtist = prefillOwnerKey === null && artistTagged && artistOwnerKey === key;
+		if (parent && resultKeepsLastPrefill(parent) && (prefillOwnerKey === key || ownsArtist)) return;
 		// The site the panel's own sentence names, read the way the panel reads it
 		// so the two say the same post.
 		const site = pickPrefillMatch(data.matches)?.site ?? null;

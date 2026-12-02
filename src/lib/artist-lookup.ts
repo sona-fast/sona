@@ -559,6 +559,18 @@ export function defaultCreditedPick(picks: CreditedPick[]): string {
 export function autoSelectArtist(data: LookupResponse): { id: number; name: string } | null {
 	if (data.sourceClash) return null;
 	if (differingAccounts(data)) return null;
+	const artist = namedArtist(data);
+	// Two of the operator's posts can come back together. A row that credits
+	// several accounts is left out of the candidates, so the artists it points
+	// at are checked here: when one of them is somebody else, the result names
+	// two artists and the choice is the operator's.
+	if (!artist || severalCreditAnother(data, artist.id)) return null;
+	return artist;
+}
+
+/** The one artist the outcome names, before the rows that credit several
+ * accounts are checked against it. */
+function namedArtist(data: LookupResponse): { id: number; name: string } | null {
 	const outcome = resolveOutcome(data);
 	if (outcome === 'existing') {
 		const [artist] = candidateArtists(data);
@@ -570,6 +582,16 @@ export function autoSelectArtist(data: LookupResponse): { id: number; name: stri
 	const defaultKey = defaultCreditedPick(picks);
 	const pick = picks.find((p) => p.key === defaultKey);
 	return pick?.kind === 'artist' ? { id: pick.id, name: pick.name } : null;
+}
+
+/** Whether a confident row that credits several accounts points at a local
+ * artist other than this one. */
+function severalCreditAnother(data: LookupResponse, artistId: number): boolean {
+	return (data.creditedAccounts ?? []).some((hit) => {
+		const match = data.matches[hit.matchIndex];
+		if (!match || !isConfident(match) || !creditsSeveral(match)) return false;
+		return hit.accounts.some((account) => account.artists.some((a) => a.id !== artistId));
+	});
 }
 
 export type LookupOutcome = 'existing' | 'ambiguous' | 'credited' | 'new' | 'unlinked' | 'none';

@@ -1496,6 +1496,29 @@ test.describe('with a key saved', () => {
 		await expect(panel(page).getByRole('button', { name: 'Use Test Artist' })).toBeVisible();
 	});
 
+	// A strong match from another site fills the form, and the possible match
+	// on the operator's own post is what names the artist. The check is about
+	// the row behind the selection, so it still shows.
+	test('the possible-match check shows when the possible row names the selected artist', async ({
+		page
+	}) => {
+		const base = matchedBody();
+		await stubLookup(page, {
+			...base,
+			matches: [{ ...base.matches[0], handles: ['drawer'] }, CREDITED_POSSIBLE],
+			localArtists: [{ matchIndex: 1, artists: [{ id: 1, name: 'Test Artist' }] }],
+			nameMatches: []
+		});
+		await oneDoneTile(page);
+		await pill(page).click();
+
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('1');
+		await expect(sourceInput(page)).toHaveValue(POST_URL);
+		await expect(panel(page)).toContainText(
+			'This is a possible match. Open the post to check that it shows this piece.'
+		);
+	});
+
 	test('a lookup never replaces an artist the operator already picked', async ({ page }) => {
 		await stubLookup(page, creditedKnownBody());
 		await oneDoneTile(page);
@@ -4650,6 +4673,38 @@ test.describe('with a key saved', () => {
 		await expect(select).toHaveValue('');
 		await expect(page.locator('#artist-lookup-tag')).toHaveCount(0);
 		await expect(panel(page)).toContainText(moved);
+	});
+
+	// The operator typed both fields, so the lookup that selected the artist
+	// wrote neither and owns no prefill. A partial answer on the same file must
+	// not cost that artist on the way back.
+	test('a partial answer found outside a new set keeps the artist the same file selected', async ({
+		page
+	}) => {
+		await stubLookup(page, matchedBody());
+		await oneDoneTile(page);
+		await sourceInput(page).fill('https://example.com/mine');
+		await dateInput(page).fill('2026-01-02');
+		const select = page.locator('select[name="artistId"]');
+		await pill(page).click();
+		await expect(select).toHaveValue('1');
+		await expect(page.locator('#source-lookup-tag')).toHaveCount(0);
+
+		await page.getByRole('radio', { name: 'Add as variants of an existing piece' }).check();
+		await stubLookup(
+			page,
+			blueskyOnlyBody(
+				{ ...BLUESKY_EXACT, distance: 5, band: 'possible' },
+				{ fuzzysearchFailure: 'unavailable' }
+			)
+		);
+		await tileLookup(page).first().click();
+		await expect(tileLookup(page).first()).toHaveAttribute('aria-busy', 'false');
+
+		await page.getByRole('radio', { name: 'New piece' }).check();
+		await expect(panel(page)).toBeVisible();
+		await expect(select).toHaveValue('1');
+		await expect(page.locator('#artist-lookup-tag')).toBeVisible();
 	});
 
 	// A lookup run while adding variants of an existing piece lands on the tile,

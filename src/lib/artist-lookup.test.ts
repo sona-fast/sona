@@ -1940,6 +1940,29 @@ describe('stateFromResponse', () => {
 					expect(autoSelectArtist(data)).toBeNull();
 				});
 
+				// Two of the operator's posts come back together: one credits the
+				// artist alone, the other credits two accounts.
+				it('selects nobody when a second post credits another artist in the list', () => {
+					const second: LookupMatch = { ...several, siteId: `${several.siteId}-second` };
+					const both = (friend: Array<{ id: number; name: string }>) =>
+						response({
+							matches: [credited, second],
+							localArtists: [{ matchIndex: 0, artists: [{ id: 7, name: 'Drawer' }] }],
+							creditedAccounts: [
+								{
+									matchIndex: 1,
+									accounts: [
+										{ did: FRIEND, handle: 'friend.example', artists: friend },
+										{ did: CREDITED, handle: 'drawer.example', artists: [{ id: 7, name: 'Drawer' }] }
+									]
+								}
+							]
+						});
+					expect(autoSelectArtist(both([{ id: 8, name: 'Friend' }]))).toBeNull();
+					// The second post naming only the same artist changes nothing.
+					expect(autoSelectArtist(both([]))).toEqual({ id: 7, name: 'Drawer' });
+				});
+
 				it('turns the added account into its artist once the operator creates it', () => {
 					const data = response({ matches: [several], creditedAccounts: accounts() });
 					const after = withCreatedArtist(data, { id: 9, name: 'Drawer' }, '@Drawer.example');

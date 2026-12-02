@@ -23,6 +23,7 @@
 		existingArtistText,
 		failReasonHint,
 		isCrossSiteAmbiguity,
+		matchForArtist,
 		matchHandle,
 		matchHandles,
 		matchKey,
@@ -186,7 +187,13 @@
 	// post (see `isConfident`). The band sits in the row's small print, under a
 	// panel that has already filled a date and may have set the artist, so the
 	// one check that matters is said outright.
-	const possibleCheck = $derived(prefill?.band === 'possible');
+	// The row behind the one artist on offer counts too: a strong match from
+	// another site can fill the form while a possible match on the operator's
+	// own post is what names the artist.
+	const possibleCheck = $derived(
+		prefill?.band === 'possible' ||
+			(!!data && !!existing && matchForArtist(data, existing.id)?.band === 'possible')
+	);
 	// What the page did to the artist select when this result landed.
 	const artistLine = $derived(
 		artistSelected && appliedArtist
