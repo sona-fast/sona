@@ -13,6 +13,7 @@
 	import {
 		LOOKUP_RESULT_THREW,
 		clearedLine,
+		joinLines,
 		creditsSeveral,
 		matchHandle,
 		matchHandles,
@@ -1000,6 +1001,10 @@
 		// An empty select blocks the save until somebody chooses. applyShared
 		// selects again when the tile the radio landed on has a result that
 		// names one artist. One the operator picked is not tagged and stays.
+		// No artistOwnerKey check: only applyShared stamps it and prefillOwnerKey,
+		// both from the same parent, and only in a new set, where every parent
+		// move runs this reset first. Outside a new set nothing stamps either, so
+		// a tagged artist is always from the file the two fields describe.
 		if (artistTagged) dropLookupArtist();
 		return emptied;
 	}
@@ -1045,9 +1050,6 @@
 		// the value is kept until here rather than blanked when the search started.
 		const ownSource = sourceTagged ? '' : sourcePostUrl;
 		const ownDate = dateTagged ? '' : commissionedAt;
-		// Whether the operator's own URL is in that field, for the latch recompute
-		// just below.
-		const sourceHeld = ownSource.trim() !== '';
 		// Each latch is recomputed here, against THIS result, so it describes the
 		// operator's text relative to the record it speaks for. Raised once and
 		// left alone, a latch outlives the cleared record it belongs to: a lookup
@@ -1062,7 +1064,7 @@
 		// URL and deleted again, and then a failure leaves the latch down and the
 		// panel says Sona cleared the URL. That is the accepted trade — the move
 		// did clear it, and the sentence matches the empty field on screen.
-		sourceTypedIn = sourceHeld;
+		sourceTypedIn = ownSource.trim() !== '';
 		dateTypedIn = ownDate.trim() !== '';
 		// What a reset the caller ran took out of the fields, kept raw. A field
 		// the operator has typed into since is handled by the latch above feeding
@@ -1252,10 +1254,13 @@
 		const heldTagged = artistTagged;
 		const { wrote, cleared } = onParentChanged(parentIndex);
 		if (held && Number(selectedArtistId) === held.id) appliedArtist = held;
+		const artistSet =
+			artistTagged && !!appliedArtist && String(selectedArtistId) !== String(heldArtistId);
+		const artistMoved = !artistSet && heldTagged && artistCleared;
 		const artistLine =
-			artistTagged && appliedArtist && String(selectedArtistId) !== String(heldArtistId)
+			artistSet && appliedArtist
 				? m.admin_lookup_status_artist_set({ name: appliedArtist.name })
-				: heldTagged && artistCleared
+				: artistMoved
 					? m.admin_lookup_status_artist_moved()
 					: '';
 		// Exactly one line. The round trip can refill one field and leave the
@@ -1277,6 +1282,8 @@
 			(wrote.sourcePostUrl && cleared.commissionedAt) ||
 			(wrote.commissionedAt && cleared.sourcePostUrl);
 		let line: string;
+		// Whether `line` already names the artist this round trip took out.
+		let namesArtist = false;
 		if (refilledOne && mixed) {
 			line = mixed;
 		} else if (wrote.sourcePostUrl && wrote.commissionedAt) {
@@ -1286,13 +1293,12 @@
 		} else if (wrote.commissionedAt) {
 			line = m.admin_lookup_announce_shared_refilled_date();
 		} else {
-			line = clearedLine(cleared, {}) ?? '';
+			// The removal path's one sentence for the fields and the artist.
+			line = clearedLine(cleared, {}, { artist: artistMoved }) ?? '';
+			namesArtist = artistMoved;
 		}
 		// The artist joins the same say(): a second one would overwrite the first.
-		const said =
-			line && artistLine
-				? m.admin_lookup_partial_join({ first: line, second: artistLine })
-				: line || artistLine;
+		const said = joinLines(line, namesArtist ? '' : artistLine);
 		if (said) announcer.say(said);
 	}
 
@@ -1356,15 +1362,13 @@
 	/** Accept a possible match's offer on the parent tile: the click is the
 	 * operator's word that the post shows this piece, so the result counts as
 	 * confident from here and the two fields fill from it under the rules every
-	 * result follows. Nothing was filled when it arrived. Returns whether there
-	 * was an offer to accept. */
-	function confirmPossible(tile: Tile | null): boolean {
-		if (!tile || tile.lookup.kind !== 'results') return false;
+	 * result follows. Nothing was filled when it arrived. */
+	function confirmPossible(tile: Tile | null) {
+		if (!tile || tile.lookup.kind !== 'results') return;
 		const confirmed = withConfirmedPossible(tile.lookup.data);
-		if (confirmed === tile.lookup.data) return false;
+		if (confirmed === tile.lookup.data) return;
 		tile.lookup = { ...tile.lookup, data: confirmed };
 		if (isParent(tile.key)) applyShared(tile.lookup);
-		return true;
 	}
 
 	function useLookupArtist(artist: { id: number; name: string }) {
@@ -1465,7 +1469,7 @@
 	function unansweredTileLine(data: Parameters<typeof unansweredNotice>[0]): string | null {
 		const notice = unansweredNotice(data);
 		if (!notice) return null;
-		return notice.rest ? m.admin_lookup_partial_join({ first: notice.lead, second: notice.rest }) : notice.lead;
+		return joinLines(notice.lead, notice.rest);
 	}
 
 	/** Everything a variant tile shows from its own result. One guard and one

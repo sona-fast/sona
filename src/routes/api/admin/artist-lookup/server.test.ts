@@ -1564,6 +1564,44 @@ describe('artist-lookup — source-post clash', () => {
 	});
 });
 
+// The panel's possible offer names the artist off `localArtists`, so the
+// endpoint has to send the hit for a possible row without promoting it.
+describe('artist-lookup — a possible row by an artist in the list', () => {
+	it('sends the artist for the row and leaves its band alone', async () => {
+		const { sqlite, platform } = makeEnv({ FUZZYSEARCH_API_KEY: 'k' });
+		sqlite.exec(
+			`INSERT INTO artists (id, name, twitter_url, created_at)
+			 VALUES (7, 'Bird Artist', 'https://twitter.com/birdartist', '2026-01-01');`
+		);
+		searchImage.mockResolvedValue({
+			ok: true,
+			matches: [
+				{
+					...FA_EXACT,
+					site: 'Twitter' as const,
+					siteId: '99',
+					handles: ['birdartist'],
+					distance: 5,
+					band: 'possible' as const,
+					postUrl: 'https://twitter.com/birdartist/status/99'
+				}
+			]
+		});
+
+		const body = (await (await POST(multipartEvent(platform, pngFile()))).json()) as {
+			matches: Array<{ band: string | null }>;
+			localArtists: Array<{ matchIndex: number; artists: Array<{ id: number; name: string }> }>;
+			sourceClash: unknown;
+		};
+
+		expect(body.matches.map((x) => x.band)).toEqual(['possible']);
+		expect(body.localArtists).toEqual([
+			{ matchIndex: 0, artists: [{ id: 7, name: 'Bird Artist', pieces: 0 }] }
+		]);
+		expect(body.sourceClash).toBeNull();
+	});
+});
+
 // SONA-243: the same click searches Skyseek for Bluesky posts of the picture.
 // FuzzySearch keeps deciding the answer's status; Skyseek only ever adds rows.
 describe('artist-lookup — Bluesky posts from Skyseek', () => {

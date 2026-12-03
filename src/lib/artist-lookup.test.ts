@@ -785,8 +785,8 @@ describe('statusLineKind', () => {
 		);
 	});
 
-	// The clash sentence says the URL was left EMPTY, which stays true however
-	// the date is edited — but an edited date is no longer Sona's to claim.
+	// The clash sentence claims the date alone, and an edited date is no longer
+	// Sona's to claim, so nothing is left for it to say.
 	it('drops the clash sentence once the date it names is typed over', () => {
 		expect(
 			statusLineKind({ commissionedAt: 'd' }, { clash: true, edited: { commissionedAt: true } })
@@ -1116,9 +1116,12 @@ describe('statusLineKind', () => {
 		expect(clashStatusLine('none', 'FurAffinity', { selected: 'Kuttoya' })).toBe(
 			m.admin_lookup_status_artist_set({ name: 'Kuttoya' })
 		);
-		// A cleared URL is never dropped for the artist: the two join.
+		// A cleared URL is never dropped for the artist: one sentence names both.
 		expect(clashStatusLine('clash_date_url_emptied', 'FurAffinity', { selected: 'Kuttoya' })).toBe(
-			`${statusSentence('clash_date_url_emptied', 'FurAffinity')} ${m.admin_lookup_status_artist_set({ name: 'Kuttoya' })}`
+			'Sona set the artist to Kuttoya, filled the commissioned date, and cleared the source post URL the last lookup filled. You can change the artist and date.'
+		);
+		expect(clashStatusLine('clash_emptied', 'FurAffinity', { selected: 'Kuttoya' })).toBe(
+			'Sona cleared the source post URL the last lookup filled and set the artist to Kuttoya. You can change the artist.'
 		);
 		// The URL and the artist this result took out, as one sentence.
 		expect(clashStatusLine('clash_emptied', 'FurAffinity', { cleared: true })).toBe(
@@ -1126,7 +1129,15 @@ describe('statusLineKind', () => {
 		);
 		// An artist this result took out, beside a date it filled.
 		expect(clashStatusLine('clash', 'FurAffinity', { cleared: true })).toBe(
-			`Sona filled the commissioned date. You can change it. ${m.admin_lookup_status_artist_moved()}`
+			'Sona filled the commissioned date and cleared the artist the last lookup selected. You can change the date.'
+		);
+		expect(clashStatusLine('clash_date_url_emptied', 'FurAffinity', { cleared: true })).toBe(
+			'Sona filled the commissioned date and cleared the source post URL and artist the last lookup set. You can change the date and pick an artist.'
+		);
+		// The kinds that report only an emptied field keep their own sentence, and
+		// the artist's joins it.
+		expect(clashStatusLine('date_emptied', 'FurAffinity', { cleared: true })).toBe(
+			`${m.admin_lookup_status_date_emptied()} ${m.admin_lookup_status_artist_moved()}`
 		);
 		// Nothing happened, nothing said.
 		expect(clashStatusLine('none', 'FurAffinity')).toBe('');
@@ -1221,12 +1232,9 @@ describe('statusLineKind — the truth table', () => {
 	}
 
 	/** The claims a field in this state would contradict, whichever kind the row
-	 * lands on. A field holding the operator's text is not empty; a field this
-	 * result blanked was not left as it was. */
+	 * lands on. A field this result blanked was not left as it was. */
 	function forbidden(row: Row): string[] {
 		const out: string[] = [];
-		if (row.url === 'theirs' || row.url === 'held' || row.url === 'typed_over')
-			out.push('left the source post URL empty');
 		if (row.url === 'emptied' || row.url === 'typed_over')
 			out.push('left the source post URL as it was', 'left your source post URL as it was');
 		if (row.date === 'emptied' || row.date === 'typed_over')
@@ -1237,8 +1245,7 @@ describe('statusLineKind — the truth table', () => {
 		if (row.date === 'typed_over') out.push('filled the commissioned date');
 		// `theirs` covers a field they refilled and one they typed into, emptied
 		// and typed into again, so the sentence has to be honest about both: it
-		// may not call the field empty, and it may not claim the clearing they did
-		// last. "As it was" stays allowed — Sona did leave the field as they left
+		// may not claim the clearing they did last. "As it was" stays allowed — Sona did leave the field as they left
 		// it.
 		if (row.url === 'theirs') out.push('cleared the source post URL');
 		if (row.date === 'theirs') out.push('cleared the commissioned date');
@@ -3532,6 +3539,39 @@ describe('possibleOffer', () => {
 		// The confident 'unlinked' outcome asks nothing about a name either.
 		const weasyl = response({ matches: [{ ...moth, site: 'Weasyl' }], nameMatches });
 		expect(possibleOffer(weasyl)?.nameMatches).toEqual([]);
+	});
+
+	// The name hits are read by the offered row's own index. An unnamed possible
+	// row ahead of it carries a decoy hit that must not be read in its place.
+	it('reads the name match off the offered row, not the first row', () => {
+		const unnamed = { ...loose, site: 'FurAffinity' as const, siteId: '1', handles: [] };
+		const moth = { ...loose, handles: ['moth'] };
+		const offer = possibleOffer(
+			response({
+				matches: [unnamed, moth],
+				nameMatches: [
+					{ matchIndex: 0, artists: [{ id: 99, name: 'Decoy' }] },
+					{ matchIndex: 1, artists: [{ id: 7, name: 'Moth' }] }
+				]
+			})
+		);
+		expect(offer?.seed).toEqual({ handle: 'moth', site: 'Twitter', linkable: true });
+		expect(offer?.nameMatches).toEqual([{ id: 7, name: 'Moth' }]);
+	});
+
+	// The row the offer is about is the row the form fills from once it is
+	// accepted. Compared by key: accepting clones the rows.
+	it('offers the row that accepting it makes the prefill match', () => {
+		const fa = { ...loose, site: 'FurAffinity' as const, siteId: '888', handles: ['MossFern-Art'] };
+		const sky = { ...loose, site: 'Bluesky' as const, siteId: 'did:plc:x/1', handles: ['mossfern_art'] };
+		const unnamed = { ...loose, siteId: '2', handles: [] };
+		for (const matches of [[loose], [sky, loose], [unnamed, fa, loose], [sky]]) {
+			const data = response({ matches });
+			const offered = possibleOfferMatch(data.matches);
+			const prefill = pickPrefillMatch(withConfirmedPossible(data).matches);
+			expect(offered).not.toBeNull();
+			expect(prefill && matchKey(prefill)).toBe(offered && matchKey(offered));
+		}
 	});
 
 	it('selects nobody and fills nothing when the result arrives', () => {

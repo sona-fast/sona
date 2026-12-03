@@ -710,9 +710,10 @@
 								announcer.say(m.admin_lookup_announce_form_already_open());
 							// Nothing landed in the name field, and both sentences above tell the
 							// operator to type it — so that is where focus goes. Accepting an
-							// offer goes there too: the result now reads as confident, which
-							// swaps the button the operator clicked for another, and focus
-							// would otherwise drop to <body> (2.4.3).
+							// offer goes there too: the result now reads as confident, so the
+							// action row re-renders in another branch and the button the
+							// operator clicked is destroyed, and focus would otherwise drop
+							// to <body> (2.4.3).
 							if (artistName.trim() === '' || accepted) {
 								await tick();
 								artistNameInput?.focus();

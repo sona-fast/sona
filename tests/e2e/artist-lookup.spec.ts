@@ -1570,6 +1570,10 @@ test.describe('with a key saved', () => {
 		);
 		await expect(panel(page).locator('#lookup-possible-check')).toHaveText(POSSIBLE_CHECK);
 		await expect(footerButtons(page)).toHaveText(['Use Test Artist', 'Close']);
+		// The button carries the check, for an operator who tabs straight to it.
+		await expect(panel(page).getByRole('button', { name: 'Use Test Artist' })).toHaveAccessibleDescription(
+			POSSIBLE_CHECK
+		);
 		// The offer is all the result did.
 		await expectNothingFilled(page);
 		await expect(panel(page).locator('p.lookup-status')).toHaveText([POSSIBLE_CHECK]);
@@ -1600,6 +1604,40 @@ test.describe('with a key saved', () => {
 		});
 	});
 
+	// The row's small print wraps between its parts on a phone. Broken inside
+	// the date, it read "Posted 2022-" on one line and "06-21" on the next.
+	test('the row meta never breaks inside the date', async ({ page }, testInfo) => {
+		await stubLookup(page, possibleBody('mossfern_art', [{ id: 1, name: 'Test Artist' }]));
+		await oneDoneTile(page);
+		await pill(page).click();
+		const meta = panel(page).locator('.match-meta').first();
+		await expect(meta).toHaveText('Possible match · Posted 2022-06-21 · General');
+		/** The distinct line tops "Posted 2022-06-21" is drawn on. */
+		const dateLines = () =>
+			meta.evaluate((el) => {
+				const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+				for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+					const text = node.textContent ?? '';
+					const start = text.indexOf('Posted');
+					if (start === -1) continue;
+					const range = document.createRange();
+					range.setStart(node, start);
+					range.setEnd(node, text.indexOf('2022-06-21') + '2022-06-21'.length);
+					return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+				}
+				return 0;
+			});
+		for (let width = 320; width <= 480; width += 10) {
+			await page.setViewportSize({ width, height: 900 });
+			expect(await dateLines(), `the date at ${width}px`).toBe(1);
+		}
+		await page.setViewportSize({ width: 390, height: 900 });
+		await testInfo.attach('possible-row-meta-390', {
+			body: await panel(page).screenshot(),
+			contentType: 'image/png'
+		});
+	});
+
 	test('a possible match by an unknown account offers it as a new artist, and fills once it is saved', async ({
 		page
 	}, testInfo) => {
@@ -1622,6 +1660,9 @@ test.describe('with a key saved', () => {
 		);
 		await expect(panel(page).locator('#lookup-possible-check')).toHaveText(POSSIBLE_CHECK);
 		await expect(footerButtons(page)).toHaveText(['Add inkpaw_art as a new artist', 'Close']);
+		await expect(
+			panel(page).getByRole('button', { name: 'Add inkpaw_art as a new artist' })
+		).toHaveAccessibleDescription(POSSIBLE_CHECK);
 		await expectNothingFilled(page);
 		await testInfo.attach('possible-new-artist', {
 			body: await panel(page).screenshot(),
@@ -1695,6 +1736,29 @@ test.describe('with a key saved', () => {
 		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toBeFocused();
 	});
 
+	test('the edit page fills no source link when it accepts a possible match on a post in the gallery', async ({
+		page
+	}) => {
+		await stubLookup(
+			page,
+			possibleBody('mossfern_art', [{ id: 1, name: 'Test Artist' }], {
+				possibleClash: sourceClash(1, 'Test Image')
+			})
+		);
+		await gotoEditHydrated(page);
+		await pill(page).click();
+		await expect(panel(page).locator('.lookup-eyebrow')).toHaveText('Found on 1 site');
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveText(POSSIBLE_CHECK);
+
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+
+		await expect(panel(page).locator('.lookup-eyebrow')).toHaveText('Source already in your gallery');
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('1');
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(dateInput(page)).toHaveValue('2022-06-21');
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveCount(0);
+	});
+
 	test('possible matches by two different accounts stay a list, as does one beside a confident match', async ({
 		page
 	}) => {
@@ -1739,6 +1803,12 @@ test.describe('with a key saved', () => {
 		await pill(page).click();
 		await expect(panel(page).locator('#lookup-possible-check')).toHaveText(POSSIBLE_CHECK);
 		await expect(footerButtons(page)).toHaveText(['Use Test Artist', 'Close']);
+		// The edit page says what the click does, as it does for a confident
+		// match, and the button carries that and the check.
+		await expect(panel(page).locator('#lookup-artist-hint')).toHaveText('Sets the artist to Test Artist.');
+		await expect(panel(page).getByRole('button', { name: 'Use Test Artist' })).toHaveAccessibleDescription(
+			`Sets the artist to Test Artist. ${POSSIBLE_CHECK}`
+		);
 		await expect(select).toHaveValue('2');
 		await expect(sourceInput(page)).toHaveValue('');
 		await expect(dateInput(page)).toHaveValue('');
@@ -1815,6 +1885,14 @@ test.describe('with a key saved', () => {
 			'Add as a new artist instead',
 			'Close'
 		]);
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveText(POSSIBLE_CHECK);
+		// Both buttons accept the possible match, so both carry the check.
+		await expect(panel(page).getByRole('button', { name: 'Use Test Artist' })).toHaveAccessibleDescription(
+			POSSIBLE_CHECK
+		);
+		await expect(
+			panel(page).getByRole('button', { name: 'Add as a new artist instead' })
+		).toHaveAccessibleDescription(POSSIBLE_CHECK);
 		await expectNothingFilled(page);
 
 		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
@@ -1823,6 +1901,34 @@ test.describe('with a key saved', () => {
 		await expect(sourceInput(page)).toHaveValue(POSSIBLE_POST);
 		await expect(page.locator('#source-lookup-tag')).toHaveText('From lookup');
 		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toBeFocused();
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveCount(0);
+	});
+
+	test('the edit page uses a possible name match too', async ({ page }) => {
+		await stubLookup(
+			page,
+			possibleBody('mossfern_art', [], {
+				nameMatches: [{ matchIndex: 0, artists: [{ id: 1, name: 'Test Artist' }] }]
+			})
+		);
+		await gotoEditHydrated(page);
+		const select = page.locator('select[name="artistId"]');
+		await expect(select).toHaveValue('2');
+		await pill(page).click();
+
+		await expect(panel(page).locator('.callout')).toHaveText(
+			'mossfern_art may already be in your list as Test Artist.'
+		);
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveText(POSSIBLE_CHECK);
+
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+
+		await expect(select).toHaveValue('1');
+		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toBeFocused();
+		await expect(sourceInput(page)).toHaveValue(POSSIBLE_POST);
+		await expect(dateInput(page)).toHaveValue('2022-06-21');
+		await expect(page.locator('#source-lookup-tag')).toHaveText('From lookup');
+		await expect(page.locator('#commissioned-lookup-tag')).toHaveText('From lookup');
 		await expect(panel(page).locator('#lookup-possible-check')).toHaveCount(0);
 	});
 
@@ -2269,6 +2375,8 @@ test.describe('with a key saved', () => {
 		const rows = panel(page).locator('.match-list > li');
 		await expect(rows).toHaveCount(2);
 		await expect(rows.nth(0)).toContainText('Test Image');
+		// A screen reader hears which row is the piece and which is the post.
+		await expect(rows.nth(0)).toContainText('In your gallery: Test Image');
 		await expect(rows.nth(0).locator('.match-meta')).toHaveText(
 			'Test Artist · 1200 × 900 · 2 variants'
 		);
@@ -2844,11 +2952,10 @@ test.describe('with a key saved', () => {
 		await stubLookup(page, { ...xMatchBody(), sourceClash: sourceClash(9001, 'Clash Piece') });
 		await pill(page).click();
 
-		await expect(panel(page)).toContainText(
-			'Sona filled the commissioned date and cleared the source post URL the last lookup filled. You can change the date.'
+		await expect(panel(page).locator('#lookup-clash-status')).toHaveText(
+			'Sona set the artist to Test Artist, filled the commissioned date, and cleared the source post URL the last lookup filled. You can change the artist and date.'
 		);
 		await expect(panel(page)).not.toContainText('left your source post URL as it was');
-		await expect(panel(page)).not.toContainText('left the source post URL empty');
 		// And drawn as a report of what just happened to the field, like every
 		// other sentence that says one went blank, rather than in the muted colour
 		// the advice lines use.
@@ -2869,7 +2976,6 @@ test.describe('with a key saved', () => {
 		await expect(panel(page).locator('#lookup-clash-status')).toHaveText(
 			'Sona set the artist to Test Artist and filled the commissioned date. You can change both.'
 		);
-		await expect(panel(page)).not.toContainText('left the source post URL empty');
 		await expect(panel(page)).not.toContainText('cleared the source post URL');
 		await expect(sourceInput(page)).toHaveValue('https://www.furaffinity.net/view/999999/');
 	});
@@ -3101,10 +3207,15 @@ test.describe('with a key saved', () => {
 		await aRefilledUrlIsStillSonas(page, goesBackToBeingSonas);
 	});
 
+	// The upload page selected the artist the clash names, so its one line says
+	// that as well.
 	test('and a clash after one does not say it left their URL as it was', async ({ page }) => {
 		await stubLookup(page, xMatchBody());
 		await oneDoneTile(page);
-		await aRefilledUrlIsStillSonas(page, isNotLeftAsItWasByAClash);
+		await aRefilledUrlIsStillSonas(page, {
+			...isNotLeftAsItWasByAClash,
+			says: 'Sona set the artist to Test Artist, filled the commissioned date, and cleared the source post URL the last lookup filled. You can change the artist and date.'
+		});
 	});
 
 	test('the edit page does not say it either', async ({ page }) => {
@@ -3670,7 +3781,6 @@ test.describe('with a key saved', () => {
 		// A field the lookup left alone gets no sentence: the line is the date.
 		const status = panel(page).locator('#lookup-clash-status');
 		await expect(status).toHaveText('Sona filled the commissioned date. You can change it.');
-		await expect(panel(page)).not.toContainText('left the source post URL empty');
 
 		// The sentence describes what the lookup did, once. Clearing the field now
 		// is the operator's doing, and the panel must not restate it as Sona's.
@@ -5183,6 +5293,43 @@ test.describe('with a key saved', () => {
 		);
 	});
 
+	// A round trip that empties both fields, takes the artist out and fills
+	// nothing back says so in the one sentence the removal path says.
+	test('returning to a new set names the fields and artist it cleared in one sentence', async ({
+		page
+	}) => {
+		await stubLookup(page, matchedBody());
+		await oneDoneTile(page);
+		const select = page.locator('select[name="artistId"]');
+		await pill(page).click();
+		await expect(select).toHaveValue('1');
+		await expect(sourceInput(page)).toHaveValue(POST_URL);
+
+		// Looked up again outside a new set: the post is another piece's source,
+		// it carries no date, and it names no local artist, so the way back puts
+		// nothing in place of what the first lookup filled.
+		const base = matchedBody();
+		await stubLookup(
+			page,
+			matchedBody({
+				matches: [{ ...base.matches[0], postedAt: null }],
+				localArtists: [],
+				sourceClash: sourceClash(9001, 'Clash Piece')
+			})
+		);
+		await page.getByRole('radio', { name: 'Add as variants of an existing piece' }).check();
+		await tileLookup(page).nth(0).click();
+		await expect(tileLookup(page).nth(0)).toHaveAttribute('aria-busy', 'false');
+
+		await page.getByRole('radio', { name: 'New piece' }).check();
+		await expect(select).toHaveValue('');
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(dateInput(page)).toHaveValue('');
+		await expect(page.locator(LIVE_REGION)).toHaveText(
+			'Sona cleared the source post URL and commissioned date the last lookup filled, and the artist it selected.'
+		);
+	});
+
 	// Outside a new set, removing the parent file does not re-derive anything,
 	// so the removed file's artist stayed selected and tagged, and saved with
 	// the piece unless the operator went back to a new set first. The removal
@@ -5363,17 +5510,18 @@ test.describe('with a key saved', () => {
 		await expect(dateInput(page)).toHaveValue('2026-03-04');
 		const sentence =
 			'Sona filled the commissioned date and cleared the source post URL the last lookup filled. You can change the date.';
-		// One sentence, in both places: the panel renders it and the region says
-		// it, off the same mapping. The clash names the artist the first lookup
-		// selected, so the round trip puts the same one back and the line says
-		// nothing about the select.
-		await expect(panel(page)).toContainText(sentence);
+		// The region says what the round trip did to the fields, off the same
+		// mapping the panel reads. The clash names the artist the first lookup
+		// selected, so the round trip puts the same one back and the region says
+		// nothing about the select. The panel's one clash line names that artist
+		// too, in the sentence that covers both.
 		await expect(page.locator(LIVE_REGION)).toHaveText(sentence);
+		await expect(panel(page).locator('#lookup-clash-status')).toHaveText(
+			'Sona set the artist to Test Artist, filled the commissioned date, and cleared the source post URL the last lookup filled. You can change the artist and date.'
+		);
 		await expect(page.locator('select[name="artistId"]')).toHaveValue('1');
 		await expect(page.locator('#artist-lookup-tag')).toHaveText('From lookup');
-		// Neither of them calls a field Sona just blanked "left empty", and
-		// neither blames a match with no link when Sona found one and declined it.
-		await expect(panel(page)).not.toContainText('left the source post URL empty');
+		// Neither blames a match with no link when Sona found one and declined it.
 		await expect(page.locator(LIVE_REGION)).not.toContainText('no link to put there');
 		// The date it filled is not the subject: the field that went blank is, so
 		// the line is drawn as a report rather than as advice.

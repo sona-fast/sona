@@ -239,10 +239,12 @@
 	// The "Sets the artist to {name}." sentence and the button it
 	// names render on the same condition, so the button can describe itself with
 	// it — an operator who tabs straight to the action row otherwise hears only
-	// "Use {name}", with nothing saying what pressing it does.
-	const artistHintShown = $derived(
-		editMode && outcome === 'existing' && !appliedArtist && !!candidates[0]
+	// "Use {name}", with nothing saying what pressing it does. The one candidate,
+	// or the known artist a possible match offers.
+	const hintArtist = $derived(
+		outcome === 'existing' ? (candidates[0] ?? null) : (possible?.artist ?? null)
 	);
+	const artistHintShown = $derived(editMode && !appliedArtist && !!hintArtist);
 	// "{artist} · {w} x {h} · {n} variants", with any part dropped when the row
 	// has no answer for it rather than spelled out as a blank. A piece with no
 	// variants says nothing about them.
@@ -314,7 +316,8 @@
 	});
 
 	/** The metadata line under a result row, with unknown segments dropped
-	 * rather than spelled out as blanks. */
+	 * rather than spelled out as blanks. Each part is drawn unbroken, so a
+	 * narrow row wraps between parts and never inside the date. */
 	function metaFor(match: Pick<LookupMatch, 'band' | 'postedAt' | 'rating'>) {
 		const parts: string[] = [];
 		const band = bandLabel(match.band);
@@ -322,7 +325,7 @@
 		const date = postDateToInput(match.postedAt);
 		if (date) parts.push(m.admin_lookup_posted({ date }));
 		if (match.rating) parts.push(ratingLabel(match.rating));
-		return parts.join(' · ');
+		return parts;
 	}
 </script>
 
@@ -493,13 +496,16 @@
 						     one edge. The thumbnail is decorative: the title beside it names
 						     the piece, and the title is the link that opens it. A new tab,
 						     like the post links: this page holds unsaved work. -->
-						<li class="match-row clash-piece">
+						<li class="match-row">
 							{#if clash.thumbnailUrl}
 								<img class="clash-thumb" src={clash.thumbnailUrl} alt="" />
 							{:else}
 								<span class="clash-thumb" aria-hidden="true"></span>
 							{/if}
 							<span class="match-id">
+								<!-- Heard before the title, so the piece is not taken for
+								     another post. -->
+								<span class="sr-only">{m.admin_lookup_clash_piece_sr()}{' '}</span>
 								<a
 									class="clash-title"
 									href="/admin/images/{clash.imageId}/edit"
@@ -542,10 +548,14 @@
 								{:else}
 									<span class="match-who muted">{m.admin_lookup_match_unknown({ site: siteLabel(match.site) })}</span>
 								{/if}
-								<span class="match-meta">{metaFor(match)}</span>
+								<span class="match-meta"
+									>{#each metaFor(match) as part, i}{#if i}{' · '}{/if}<span class="meta-part"
+											>{part}</span
+										>{/each}</span
+								>
 							</span>
 							<a class="match-link" href={match.postUrl} target="_blank" rel="noopener noreferrer">
-								{m.admin_lookup_view_post()}<span class="sr-only"
+								{m.admin_lookup_view_post()}<ExternalLink size={12} aria-hidden="true" /><span class="sr-only"
 									>{m.admin_lookup_view_post_site({ site: siteLabel(match.site) })}</span
 								>
 							</a>
@@ -735,9 +745,9 @@
 				     above it disappeared whenever that sentence did, and the sentence goes
 				     away as soon as the operator edits the field the lookup filled — which
 				     has nothing to do with whether the artist is still unapplied. -->
-				{#if artistHintShown && candidates[0]}
+				{#if artistHintShown && hintArtist}
 					<p class="lookup-status" id="lookup-artist-hint">
-						{m.admin_lookup_status_artist_hint({ name: candidates[0].name })}
+						{m.admin_lookup_status_artist_hint({ name: hintArtist.name })}
 					</p>
 				{/if}
 
@@ -788,7 +798,13 @@
 			     unapplied whatever the state, so clicking it moved the select and the
 			     live region while the button itself never changed — a sighted
 			     operator had nothing saying it applied. -->
-			{#snippet useArtistAction(artist: { id: number; name: string }, primary: boolean)}
+			<!-- `describedby` names a line under the result the button also answers
+			     to: a possible offer's check. -->
+			{#snippet useArtistAction(
+				artist: { id: number; name: string },
+				primary: boolean,
+				describedby?: string
+			)}
 				{#if appliedArtist && appliedArtist.id === artist.id}
 					<!-- Named so a page can land focus here: creating the artist from the
 					     lookup's dialog destroys the "Add {handle} as a new artist"
@@ -807,7 +823,9 @@
 					<button
 						type="button"
 						class="btn {primary ? 'btn-primary' : 'btn-secondary'}"
-						aria-describedby={artistHintShown ? 'lookup-artist-hint' : undefined}
+						aria-describedby={[artistHintShown ? 'lookup-artist-hint' : '', describedby ?? '']
+							.filter(Boolean)
+							.join(' ') || undefined}
 						onclick={async () => {
 							onuseartist(artist);
 							// Applying swaps this button for the "Using {name}" one above,
@@ -1006,19 +1024,30 @@
 						{m.admin_lookup_add_new({ handle })}
 					</button>
 				{:else if possible?.artist}
-					{@render useArtistAction(possible.artist, true)}
+					<!-- Every button that accepts a possible offer carries its check. -->
+					{@render useArtistAction(possible.artist, true, 'lookup-possible-check')}
 				{:else if possible?.seed}
 					{@const seed = possible.seed}
 					{#if possible.nameMatches.length}
 						<!-- The 'new' outcome's name-match pair: Use the artist the name
 						     matches, or add the account instead. Use accepts the offer
 						     the way it does for a known artist. -->
-						{@render useArtistAction(possible.nameMatches[0], true)}
-						<button type="button" class="btn btn-secondary" onclick={() => onaddnew(seed)}>
+						{@render useArtistAction(possible.nameMatches[0], true, 'lookup-possible-check')}
+						<button
+							type="button"
+							class="btn btn-secondary"
+							aria-describedby="lookup-possible-check"
+							onclick={() => onaddnew(seed)}
+						>
 							{m.admin_lookup_add_instead()}
 						</button>
 					{:else}
-						<button type="button" class="btn btn-primary" onclick={() => onaddnew(seed)}>
+						<button
+							type="button"
+							class="btn btn-primary"
+							aria-describedby="lookup-possible-check"
+							onclick={() => onaddnew(seed)}
+						>
 							{m.admin_lookup_add_new({ handle: seed.handle })}
 						</button>
 					{/if}
@@ -1174,9 +1203,10 @@
 		color: var(--link);
 		overflow-wrap: anywhere;
 	}
-	/* The mark follows the last word of the title rather than sitting on a line
-	   of its own. */
-	.clash-title :global(svg) {
+	/* The mark follows the last word of the title, or of "View post", rather
+	   than sitting on a line of its own. */
+	.clash-title :global(svg),
+	.match-link :global(svg) {
 		display: inline;
 		margin-left: 4px;
 		vertical-align: -1px;
@@ -1237,6 +1267,10 @@
 		font-size: 12px;
 		color: var(--muted-foreground);
 	}
+	/* A narrow row breaks between parts, never inside "Posted 2022-06-21". */
+	.meta-part {
+		white-space: nowrap;
+	}
 	.match-link {
 		font-size: 13px;
 		color: var(--link);
@@ -1259,6 +1293,10 @@
 	.outcome :global(svg) {
 		flex: none;
 		margin-top: calc((1.5em - 14px) / 2);
+	}
+	/* The outcome is a sentence about the rows, not another row. */
+	.match-list + .outcome {
+		margin-top: 10px;
 	}
 	.callout {
 		font-size: 13px;

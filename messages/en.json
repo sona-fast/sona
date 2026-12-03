@@ -2135,6 +2135,7 @@
 	"admin_lookup_unlinked_bluesky": "{handle} posted this on Bluesky and isn't in your artist list. Check the post before you credit them, because the poster isn't always the artist.",
 	"admin_lookup_clash_eyebrow": "Source already in your gallery",
 	"admin_lookup_clash_body": "If this is a new version, add it as a variant.",
+	"admin_lookup_clash_piece_sr": "In your gallery:",
 	"admin_lookup_variants": [
 		{
 			"declarations": [
@@ -2159,6 +2160,10 @@
 	"admin_lookup_status_clash": "Sona filled the commissioned date. You can change it.",
 	"admin_lookup_status_clash_date_url_emptied": "Sona filled the commissioned date and cleared the source post URL the last lookup filled. You can change the date.",
 	"admin_lookup_status_clash_artist_date": "Sona set the artist to {name} and filled the commissioned date. You can change both.",
+	"admin_lookup_status_clash_date_artist_cleared": "Sona filled the commissioned date and cleared the artist the last lookup selected. You can change the date.",
+	"admin_lookup_status_clash_artist_date_url_emptied": "Sona set the artist to {name}, filled the commissioned date, and cleared the source post URL the last lookup filled. You can change the artist and date.",
+	"admin_lookup_status_clash_url_emptied_artist_set": "Sona cleared the source post URL the last lookup filled and set the artist to {name}. You can change the artist.",
+	"admin_lookup_status_clash_date_url_artist_cleared": "Sona filled the commissioned date and cleared the source post URL and artist the last lookup set. You can change the date and pick an artist.",
 	"admin_lookup_status_url_kept": "Sona filled the source post URL from the {site} post. You can change it before you save.",
 	"admin_lookup_status_date_kept": "Sona filled the commissioned date from the {site} post. You can change it before you save.",
 	"admin_lookup_status_kept": "Sona filled the commissioned date from the {site} post and left your source post URL as it was. You can change the date before you save.",

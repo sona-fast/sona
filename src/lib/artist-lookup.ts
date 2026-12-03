@@ -445,6 +445,11 @@ export function differentArtistMatch(data: LookupResponse, sharedId: number): Lo
 export function nameMatchArtists(data: LookupResponse): Array<{ id: number; name: string }> {
 	const match = pickPrefillMatch(data.matches);
 	if (!match) return [];
+	return nameMatchesAt(data, match);
+}
+
+/** The artists a name collision turned up for one row, read by its index. */
+function nameMatchesAt(data: LookupResponse, match: LookupMatch): Array<{ id: number; name: string }> {
 	const index = data.matches.indexOf(match);
 	return data.nameMatches.find((h) => h.matchIndex === index)?.artists ?? [];
 }
@@ -674,10 +679,7 @@ export function possibleOffer(data: LookupResponse): PossibleOffer | null {
 	// Read by the row's own index: `nameMatchArtists` goes through the prefill
 	// match, and a possible row is not one until the operator accepts it. Only
 	// where the seed is linkable, as the confident 'unlinked' outcome asks nothing.
-	const index = data.matches.indexOf(match);
-	const nameMatches = linkable
-		? (data.nameMatches.find((h) => h.matchIndex === index)?.artists ?? [])
-		: [];
+	const nameMatches = linkable ? nameMatchesAt(data, match) : [];
 	return { match, artist: null, seed: { handle, site: match.site, linkable }, nameMatches };
 }
 
@@ -1040,9 +1042,7 @@ export function unansweredNotice(data: UnansweredInput): { lead: string; rest: s
 		missing.service === 'fuzzysearch'
 			? [upstreamReasonBody(missing.reason), partialReasonHint(missing.reason)]
 			: [skyseekReasonBody(missing.reason)];
-	const rest = parts
-		.filter(Boolean)
-		.reduce((first, second) => (first ? m.admin_lookup_partial_join({ first, second }) : second), '');
+	const rest = parts.reduce(joinLines, '');
 	return { lead, rest };
 }
 
@@ -1436,30 +1436,38 @@ export function statusSentence(
  * `selected` is the artist the page selected itself when the result landed,
  * and `cleared` says the result took out one an earlier lookup selected.
  *
- * The common case, an artist selected and a date filled, has a sentence of its
- * own, and so does a cleared URL beside a cleared artist. Every other pair is
- * the two existing sentences joined into the one line.
+ * Each clash kind beside an artist set or cleared has a sentence of its own.
+ * The kinds that report only an emptied field join the artist's sentence to
+ * their own.
  */
 export function clashStatusLine(
 	kind: StatusLineKind,
 	site: LookupSite | null,
 	artist: { selected?: string | null; cleared?: boolean } = {}
 ): string {
-	if (artist.selected && site && kind === 'clash') {
-		return m.admin_lookup_status_clash_artist_date({ name: artist.selected });
-	}
-	if (!artist.selected && artist.cleared && site && kind === 'clash_emptied') {
-		return m.admin_lookup_announce_shared_cleared_source_artist();
+	const name = artist.selected;
+	if (name && site) {
+		if (kind === 'clash') return m.admin_lookup_status_clash_artist_date({ name });
+		if (kind === 'clash_date_url_emptied') return m.admin_lookup_status_clash_artist_date_url_emptied({ name });
+		if (kind === 'clash_emptied') return m.admin_lookup_status_clash_url_emptied_artist_set({ name });
+	} else if (artist.cleared && site) {
+		if (kind === 'clash') return m.admin_lookup_status_clash_date_artist_cleared();
+		if (kind === 'clash_date_url_emptied') return m.admin_lookup_status_clash_date_url_artist_cleared();
+		if (kind === 'clash_emptied') return m.admin_lookup_announce_shared_cleared_source_artist();
 	}
 	const fields = statusSentence(kind, site);
-	const artistLine = artist.selected
-		? m.admin_lookup_status_artist_set({ name: artist.selected })
+	const artistLine = name
+		? m.admin_lookup_status_artist_set({ name })
 		: artist.cleared
 			? m.admin_lookup_status_artist_moved()
 			: '';
-	return fields && artistLine
-		? m.admin_lookup_partial_join({ first: fields, second: artistLine })
-		: fields || artistLine;
+	return joinLines(fields, artistLine);
+}
+
+/** Two sentences as one line, or whichever of them is not empty. Through a
+ * message, because Japanese puts no space after "。". */
+export function joinLines(first: string, second: string): string {
+	return first && second ? m.admin_lookup_partial_join({ first, second }) : first || second;
 }
 
 /**
