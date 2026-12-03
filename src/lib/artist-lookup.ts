@@ -84,6 +84,11 @@ export interface LookupResponse {
 	 * apart because nothing is filled until the operator accepts the offer.
 	 * `withConfirmedPossible` moves it into `sourceClash` then. */
 	possibleClash?: SourceClash | null;
+	/** False when the endpoint could not read the gallery for that post, so
+	 * `possibleClash` is null without saying the post is free. The panel then
+	 * makes no offer. True or absent otherwise: a response from before the
+	 * endpoint sent it was checked whenever it made an offer. */
+	possibleClashChecked?: boolean;
 	/** Whether Skyseek answered, so Bluesky was searched along with the sites
 	 * FuzzySearch covers. The no-match sentence reads it, because "nothing
 	 * matched" must not name a site nobody looked at, and so does the results
@@ -610,9 +615,24 @@ function severalCreditAnother(data: LookupResponse, artistId: number): boolean {
 	});
 }
 
-/** A possible row that names somebody and is still only a lead. */
-function namesPossibleAccount(match: LookupMatch): boolean {
-	return match.band === 'possible' && !isConfident(match) && looseHandles(match).length > 0;
+/** A possible row that names somebody and is still only a lead. A Bluesky row
+ * with no handle resolved names the local artist its DID points at, as a
+ * confident one does (see `differingAccounts`). */
+function namesPossibleAccount(match: LookupMatch, hasHit: boolean): boolean {
+	return match.band === 'possible' && !isConfident(match) && (looseHandles(match).length > 0 || hasHit);
+}
+
+/** Whether the row at this index points at a local artist. */
+function hitAt(localArtists: ArtistHit[], index: number): boolean {
+	return Boolean(localArtists.find((h) => h.matchIndex === index)?.artists.length);
+}
+
+/** A handle as one site spells it, for telling that site's accounts apart:
+ * only the case and a leading '@' are dropped. */
+function siteHandles(match: LookupMatch): string[] {
+	return match.handles
+		.filter((h) => looseHandle(match.site, h))
+		.map((h) => h.trim().replace(/^@+/, '').toLowerCase());
 }
 
 /**
@@ -624,19 +644,32 @@ function namesPossibleAccount(match: LookupMatch): boolean {
  * - the possible rows that name anybody name one account between them, read
  *   the way `differingAccounts` reads two sites' spellings of one person. A row
  *   with two handles, or two rows with different ones, is a choice this offer
- *   does not ask for. Two Bluesky rows from two DIDs are two accounts however
- *   alike their handles read; two posts by one DID are still one.
+ *   does not ask for. Within one site the handles are compared as that site
+ *   spells them: Twitter tells "sample_artist" and "sampleartist" apart. Two
+ *   Bluesky rows from two DIDs are two accounts however alike their handles
+ *   read; two posts by one DID are still one.
+ * - a Bluesky row with no handle is that account only through its DID or the
+ *   local artist it names: beside a row from another site that names no local
+ *   artist, there is nothing to tell whether the two are one person.
  *
  * The row returned is the one the form would fill from once the offer is
  * accepted, picked the way `pickPrefillMatch` picks among confident rows.
  */
-export function possibleOfferMatch(matches: LookupMatch[]): LookupMatch | null {
+export function possibleOfferMatch(matches: LookupMatch[], localArtists: ArtistHit[]): LookupMatch | null {
 	if (matches.some(isConfident)) return null;
-	const named = matches.filter(namesPossibleAccount);
-	if (new Set(named.flatMap(looseHandles)).size !== 1) return null;
+	const named = matches.filter((x, index) => namesPossibleAccount(x, hitAt(localArtists, index)));
+	if (named.length === 0 || new Set(named.flatMap(looseHandles)).size > 1) return null;
+	for (const site of new Set(named.map((x) => x.site))) {
+		if (site === 'Bluesky') continue;
+		if (new Set(named.filter((x) => x.site === site).flatMap(siteHandles)).size > 1) return null;
+	}
 	// A Bluesky siteId is "{did}/{rkey}".
 	const dids = new Set(named.filter((x) => x.site === 'Bluesky').map((x) => x.siteId.split('/')[0]));
 	if (dids.size > 1) return null;
+	if (named.some((x) => looseHandles(x).length === 0)) {
+		const tied = (x: LookupMatch) => x.site === 'Bluesky' || hitAt(localArtists, matches.indexOf(x));
+		if (!named.every(tied)) return null;
+	}
 	return named.find((x) => x.site !== 'Bluesky') ?? named[0];
 }
 
@@ -669,11 +702,11 @@ export function possibleOfferPick(
 	| { match: LookupMatch; artist: ArtistChoice }
 	| { match: LookupMatch; artist: null; handle: string }
 	| null {
-	const match = possibleOfferMatch(matches);
+	const match = possibleOfferMatch(matches, localArtists);
 	if (!match) return null;
 	const artists = new Map<number, ArtistChoice>();
 	matches.forEach((x, index) => {
-		if (!namesPossibleAccount(x)) return;
+		if (!namesPossibleAccount(x, hitAt(localArtists, index))) return;
 		const hit = localArtists.find((h) => h.matchIndex === index);
 		for (const artist of hit?.artists ?? []) {
 			if (!artists.has(artist.id)) artists.set(artist.id, { ...artist, site: x.site });
@@ -696,9 +729,12 @@ export function possibleOfferPick(
  *
  * An account that is two artists in the list offers nobody, because choosing
  * between them needs a pick list. An unknown Bluesky poster offers nobody
- * either, on any band (see `canAddPosterAsArtist`).
+ * either, on any band (see `canAddPosterAsArtist`). Nor does a post the
+ * endpoint could not check against the gallery: accepting it could point two
+ * pieces at one post.
  */
 export function possibleOffer(data: LookupResponse): PossibleOffer | null {
+	if (data.possibleClashChecked === false) return null;
 	const pick = possibleOfferPick(data.matches, data.localArtists);
 	if (!pick) return null;
 	if (pick.artist) return { match: pick.match, artist: pick.artist, seed: null, nameMatches: [] };
@@ -712,17 +748,34 @@ export function possibleOffer(data: LookupResponse): PossibleOffer | null {
 }
 
 /**
- * The result once the operator has accepted its possible offer: the rows that
- * named the account count as confident from here on, so the form fills from
- * the post and the panel reads it like any other result. A clash the endpoint
- * found on that post applies now too. Returns the same object when there is no
- * offer to accept, read by the rule `possibleOffer` and the endpoint use.
+ * The result once the operator has accepted its possible offer: the post the
+ * offer named counts as confident from here on, so the form fills from it and
+ * the panel reads it like any other result. Only that post: another post by
+ * the same account is still a lead, and its rating says nothing about this
+ * piece. When the artist was named on another row, the hit is recorded on the
+ * accepted post too, so the result still names that artist. A clash the
+ * endpoint found on that post applies now too. Returns the same object when
+ * there is no offer to accept, read by the same rule `possibleOffer` uses.
  */
 export function withConfirmedPossible(data: LookupResponse): LookupResponse {
-	if (!possibleOfferPick(data.matches, data.localArtists)) return data;
+	if (data.possibleClashChecked === false) return data;
+	const pick = possibleOfferPick(data.matches, data.localArtists);
+	if (!pick) return data;
+	const index = data.matches.indexOf(pick.match);
+	const localArtists =
+		pick.artist && !hitAt(data.localArtists, index)
+			? [
+					...data.localArtists.filter((h) => h.matchIndex !== index),
+					{
+						matchIndex: index,
+						artists: [{ id: pick.artist.id, name: pick.artist.name, pieces: pick.artist.pieces }]
+					}
+				]
+			: data.localArtists;
 	return {
 		...data,
-		matches: data.matches.map((x) => (namesPossibleAccount(x) ? { ...x, confirmed: true } : x)),
+		matches: data.matches.map((x, i) => (i === index ? { ...x, confirmed: true } : x)),
+		localArtists,
 		sourceClash: data.possibleClash ?? data.sourceClash
 	};
 }
@@ -1784,6 +1837,7 @@ export async function stateFromResponse(res: Response): Promise<LookupState> {
 			creditedAccounts: remapCredited(data.creditedAccounts, indexMap),
 			sourceClash: data.sourceClash ?? null,
 			possibleClash: data.possibleClash ?? null,
+			possibleClashChecked: data.possibleClashChecked !== false,
 			blueskySearched: data.blueskySearched === true,
 			fuzzysearchFailure,
 			skyseekFailure

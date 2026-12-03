@@ -1544,6 +1544,22 @@ describe('artist-lookup — source-post clash', () => {
 
 	it('reports no possible clash beside a confident match, or on a post nothing shares', async () => {
 		const { platform } = clashSetup();
+		// A possible row on a post the gallery holds (image 3), by the account the
+		// confident row names. Alone it would be offered, and its clash reported.
+		const possibleInGallery = {
+			...FA_EXACT,
+			siteId: '999',
+			distance: 5,
+			band: 'possible' as const,
+			postUrl: 'https://www.furaffinity.net/view/999/'
+		};
+		searchImage.mockResolvedValue({ ok: true, matches: [possibleInGallery] });
+		const alone = await POST(multipartEvent(platform, pngFile()));
+		expect(((await alone.json()) as { possibleClash: { imageId: number } | null }).possibleClash?.imageId).toBe(
+			3
+		);
+		// Beside a confident row, the confident row decides and nothing is offered.
+		searchImage.mockResolvedValue({ ok: true, matches: [FA_EXACT, possibleInGallery] });
 		const confident = await POST(multipartEvent(platform, pngFile()));
 		expect(((await confident.json()) as { possibleClash: unknown }).possibleClash).toBeNull();
 
@@ -1582,6 +1598,51 @@ describe('artist-lookup — source-post clash', () => {
 		};
 		expect(body.localArtists[0]?.artists).toHaveLength(2);
 		expect(body.possibleClash).toBeNull();
+	});
+
+	// The gallery read for the possible post is the only thing that failed. The
+	// rows and the notices still come back as they did before that check
+	// existed; the response says the check did not run, and the panel then
+	// offers nothing on that post.
+	it('keeps the rows and notices when only the possible-clash read fails', async () => {
+		const { platform } = clashSetup();
+		const d1 = platform.env.DB as unknown as { prepare: (sql: string) => unknown };
+		const realPrepare = d1.prepare.bind(d1);
+		d1.prepare = (sql: string) => {
+			if (/source_post_url/i.test(sql)) throw new Error('D1_ERROR: database is locked');
+			return realPrepare(sql);
+		};
+		searchImage.mockResolvedValue({
+			ok: true,
+			matches: [{ ...FA_EXACT, distance: 5, band: 'possible' }]
+		});
+		searchSkyseek.mockResolvedValue({ ok: false, reason: 'rate_limited' });
+
+		const res = await POST(multipartEvent(platform, pngFile()));
+		const body = (await res.json()) as {
+			matches: Array<{ siteId: string }>;
+			possibleClash: unknown;
+			possibleClashChecked: boolean;
+			skyseekFailure: string | null;
+		};
+
+		expect(res.status).toBe(200);
+		expect(body.matches.map((x) => x.siteId)).toEqual(['12345']);
+		expect(body.skyseekFailure).toBe('rate_limited');
+		expect(body.possibleClash).toBeNull();
+		expect(body.possibleClashChecked).toBe(false);
+	});
+
+	it('says the possible-clash check ran when it did', async () => {
+		const { platform } = clashSetup();
+		searchImage.mockResolvedValue({
+			ok: true,
+			matches: [{ ...FA_EXACT, distance: 5, band: 'possible' }]
+		});
+		const body = (await (await POST(multipartEvent(platform, pngFile()))).json()) as {
+			possibleClashChecked: boolean;
+		};
+		expect(body.possibleClashChecked).toBe(true);
 	});
 });
 
@@ -2232,6 +2293,31 @@ describe('artist-lookup — Bluesky posts from Skyseek', () => {
 		expect(body.localArtists).toEqual([
 			{ matchIndex: 0, artists: [{ id: 1, name: 'Sky Artist', pieces: 0 }] }
 		]);
+	});
+
+	// The same artist on a possible row with no handle: the panel offers them,
+	// so the post they would fill from is checked against the gallery.
+	it('checks a possible post for a clash when only its DID names the artist', async () => {
+		const { sqlite, platform } = makeEnv({ FUZZYSEARCH_API_KEY: 'k' });
+		sqlite.exec(
+			`INSERT INTO artists (id, name, bluesky_url, created_at)
+			 VALUES (1, 'Sky Artist', 'https://bsky.app/profile/${ARTIST_DID}', '2026-01-01');
+			 INSERT INTO images (id, title, slug, image_url, source_post_url, parent_image_id, created_at)
+			 VALUES (40, 'Sky piece', 'sky', 'https://cdn/40.png',
+				 '${blueskyPostUrl(ARTIST_DID, 'loose')}', NULL, '2026-01-01');`
+		);
+		searchSkyseek.mockResolvedValue({ ok: true, matches: [post(ARTIST_DID, 'loose', null, 5)] });
+
+		const body = (await (await POST(multipartEvent(platform, pngFile()))).json()) as Body & {
+			possibleClash: { imageId: number } | null;
+		};
+
+		expect(body.matches).toEqual([expect.objectContaining({ handles: [], band: 'possible' })]);
+		expect(body.localArtists).toEqual([
+			{ matchIndex: 0, artists: [{ id: 1, name: 'Sky Artist', pieces: 0 }] }
+		]);
+		expect(body.sourceClash).toBeNull();
+		expect(body.possibleClash?.imageId).toBe(40);
 	});
 
 	// The settings page's "your key stopped working" does not depend on whether

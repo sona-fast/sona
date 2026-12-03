@@ -686,7 +686,7 @@
 						     check under it is what tells the two apart. -->
 						<p class="outcome">
 							<Check size={14} aria-hidden="true" />
-							{possible.match.handles.length > 1
+							{possible.match.handles.length > 1 || !matchHandle(possible.match)
 								? m.admin_lookup_existing_no_handle({ name: possible.artist.name })
 								: m.admin_lookup_existing({
 										handle: matchHandle(possible.match),

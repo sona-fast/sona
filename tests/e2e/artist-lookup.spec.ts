@@ -1604,6 +1604,47 @@ test.describe('with a key saved', () => {
 		});
 	});
 
+	// A Bluesky post whose handle did not resolve, by an artist saved by DID.
+	// The offer names the artist alone: there is no handle to put in the line.
+	test('a possible Bluesky match with no handle offers the artist its DID names', async ({ page }, testInfo) => {
+		const did = 'did:plc:aaaaaaaaaaaaaaaaaaaaaaaa';
+		await stubLookup(
+			page,
+			matchedBody({
+				matches: [
+					{
+						site: 'Bluesky',
+						siteId: `${did}/3possible`,
+						handles: [],
+						distance: 5,
+						band: 'possible',
+						postedAt: '2022-06-21T08:00:00Z',
+						rating: null,
+						postUrl: `https://bsky.app/profile/${did}/post/3possible`
+					}
+				],
+				localArtists: [{ matchIndex: 0, artists: [{ id: 1, name: 'Test Artist' }] }]
+			})
+		);
+		await oneDoneTile(page);
+		await pill(page).click();
+
+		await expect(panel(page).locator('.outcome')).toHaveText(
+			'This poster is already in your artist list as Test Artist.'
+		);
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveText(POSSIBLE_CHECK);
+		await expect(footerButtons(page)).toHaveText(['Use Test Artist', 'Close']);
+		await expectNothingFilled(page);
+		await testInfo.attach('possible-did-only-artist', {
+			body: await panel(page).screenshot(),
+			contentType: 'image/png'
+		});
+
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('1');
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveCount(0);
+	});
+
 	// The row's small print wraps between its parts on a phone. Broken inside
 	// the date, it read "Posted 2022-" on one line and "06-21" on the next.
 	test('the row meta never breaks inside the date', async ({ page }, testInfo) => {

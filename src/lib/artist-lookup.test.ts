@@ -1455,6 +1455,19 @@ describe('stateFromResponse', () => {
 		expect(state.data.sourceClash).toBeNull();
 	});
 
+	// False only when the endpoint says so: a body from before it sent the field
+	// was checked whenever it made an offer.
+	it('reads the possible-clash check as done unless the endpoint says it was not', async () => {
+		const read = async (over: Partial<LookupResponse>) => {
+			const state = await stateFromResponse(jsonResponse(response(over)));
+			if (state.kind !== 'results') throw new Error('expected results');
+			return state.data.possibleClashChecked;
+		};
+		expect(await read({ possibleClashChecked: false })).toBe(false);
+		expect(await read({ possibleClashChecked: true })).toBe(true);
+		expect(await read({})).toBe(true);
+	});
+
 	// The endpoint builds every post URL, so anything that is not an https link
 	// came from something that is not the endpoint — and both the panel row and
 	// the upload tile render it as an anchor the operator clicks.
@@ -3595,6 +3608,11 @@ describe('possibleOffer', () => {
 			const accepted = withConfirmedPossible(data);
 			expect(pickPrefillMatch(accepted.matches)?.postUrl).toBe(post.postUrl);
 			expect(prefillForResult(accepted, empty).sourcePostUrl).toBe(post.postUrl);
+			// Only the offered post is confirmed, and it still names the artist the
+			// offer did, though the hit came from another row.
+			expect(accepted.matches.filter((x) => x.confirmed)).toEqual([{ ...post, confirmed: true }]);
+			expect(resolveOutcome(accepted)).toBe('existing');
+			expect(candidateArtists(accepted).map((a) => a.id)).toEqual([7]);
 		}
 	});
 
@@ -3689,7 +3707,7 @@ describe('possibleOffer', () => {
 			localArtists: [{ matchIndex: 1, artists: [{ id: 7, name: 'Moth' }] }]
 		});
 		expect(possibleOffer(data)).toBeNull();
-		expect(possibleOfferMatch(data.matches)).toBeNull();
+		expect(possibleOfferMatch(data.matches, data.localArtists)).toBeNull();
 		// And the confident row reads as it always did.
 		expect(resolveOutcome(data)).toBe('unlinked');
 		expect(pickPrefillMatch(data.matches)).toBe(sure);
@@ -3742,6 +3760,88 @@ describe('possibleOffer', () => {
 	it('offers nobody from a row with no distance or no handle', () => {
 		expect(possibleOffer(response({ matches: [{ ...loose, distance: null, band: null }] }))).toBeNull();
 		expect(possibleOffer(response({ matches: [{ ...loose, handles: [] }] }))).toBeNull();
+	});
+
+	// A Bluesky row whose handle did not resolve is still the account its DID
+	// is. The endpoint names a local artist by the DID stored on them, and a
+	// confident row like it names that artist, so the possible row offers them.
+	it('offers the artist a Bluesky DID names when no handle resolved', () => {
+		const sky: LookupMatch = {
+			...loose,
+			site: 'Bluesky',
+			siteId: 'did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/1',
+			handles: [],
+			postUrl: 'https://bsky.app/profile/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/post/1'
+		};
+		const moth = { id: 7, name: 'Moth' };
+		const data = response({ matches: [sky], localArtists: [{ matchIndex: 0, artists: [moth] }] });
+		const offer = possibleOffer(data);
+		expect(offer?.artist).toMatchObject(moth);
+		expect(offer?.match).toBe(data.matches[0]);
+		const accepted = withConfirmedPossible(data);
+		expect(resolveOutcome(accepted)).toBe('existing');
+		expect(candidateArtists(accepted).map((a) => a.id)).toEqual([7]);
+		// No handle and no artist: nobody to offer.
+		expect(possibleOffer(response({ matches: [sky] }))).toBeNull();
+		// Beside a Twitter account nothing ties to that artist, the two rows may be
+		// two people, and the offer does not choose between them.
+		const apart = response({ matches: [loose, sky], localArtists: [{ matchIndex: 1, artists: [moth] }] });
+		expect(possibleOffer(apart)).toBeNull();
+		expect(withConfirmedPossible(apart)).toBe(apart);
+		// Beside a row that names the same artist, it is that artist.
+		const together = response({
+			matches: [loose, sky],
+			localArtists: [
+				{ matchIndex: 0, artists: [moth] },
+				{ matchIndex: 1, artists: [moth] }
+			]
+		});
+		expect(possibleOffer(together)?.artist).toMatchObject(moth);
+	});
+
+	// Twitter tells "sample_artist" and "sampleartist" apart, so two posts by
+	// them are two accounts. Only two different sites' spellings are read loosely.
+	it('reads two handles on one site that differ by an underscore as two accounts', () => {
+		const a = { ...loose, handles: ['sample_artist'] };
+		const b = { ...loose, siteId: '778', handles: ['sampleartist'], postUrl: 'https://twitter.com/sampleartist/status/778' };
+		const data = response({ matches: [a, b], localArtists: [{ matchIndex: 1, artists: [{ id: 7, name: 'Moth' }] }] });
+		expect(possibleOffer(data)).toBeNull();
+		expect(withConfirmedPossible(data)).toBe(data);
+		expect(possibleOffer(response({ matches: [{ ...loose, handles: ['sample_artist', 'sampleartist'] }] }))).toBeNull();
+		// Case and a leading @ are not part of the name.
+		const same = response({ matches: [a, { ...b, handles: ['@Sample_Artist'] }] });
+		expect(possibleOffer(same)?.seed?.handle).toBe('sample_artist');
+	});
+
+	// Accepting is the operator's word about the one post the offer named.
+	// Another post by the same account is still only a lead, so its rating
+	// says nothing about this piece.
+	it('counts only the accepted post, not every post by the account', () => {
+		const general = { ...loose, rating: 'general' as const };
+		const adult = {
+			...loose,
+			siteId: '778',
+			rating: 'adult' as const,
+			postUrl: 'https://twitter.com/mossfern_art/status/778'
+		};
+		const data = response({
+			matches: [general, adult],
+			localArtists: [{ matchIndex: 0, artists: [{ id: 7, name: 'Moth' }] }]
+		});
+		expect(possibleOffer(data)?.match).toBe(data.matches[0]);
+		const accepted = withConfirmedPossible(data);
+		expect(strictestRating(accepted.matches)).toEqual({ rating: 'general', sites: ['Twitter'] });
+		expect(accepted.matches[1].confirmed).toBeUndefined();
+	});
+
+	// The endpoint could not read the gallery for the post, so nobody knows
+	// whether accepting would point two pieces at one post. The rows stay a list.
+	it('offers nobody when the endpoint could not check the post against the gallery', () => {
+		const unchecked = response({ ...known, possibleClashChecked: false });
+		expect(possibleOffer(unchecked)).toBeNull();
+		expect(withConfirmedPossible(unchecked)).toBe(unchecked);
+		// A response from before the endpoint sent the field reads as checked.
+		expect(possibleOffer(known)?.artist).toMatchObject({ id: 7 });
 	});
 
 	describe('once the operator accepts it', () => {

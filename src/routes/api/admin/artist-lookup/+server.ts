@@ -794,14 +794,22 @@ export const POST: RequestHandler = async ({ request, platform, fetch }) => {
 	// the panel must not open as a clash over a match it has not vouched for.
 	// Read only when the panel makes an offer (an account that is two local
 	// artists, or a poster it cannot add, makes none), which needs localArtists
-	// and so waits for them. Its own try for the reason the one above has.
+	// and so waits for them. A failed read does not cost the operator the rows
+	// and notices above, which showed before this check existed: the answer
+	// says the check did not run, and the panel then makes no offer, so a null
+	// clash is never read as a post that is free to fill.
 	let possibleClash: Awaited<ReturnType<typeof findSourceClash>> = null;
+	let possibleClashChecked = true;
 	const possible = possibleOfferPick(matches, localArtists);
 	if (possible) {
 		try {
 			possibleClash = await findSourceClash(db, possible.match, selfImage, posterHandles);
-		} catch {
-			return failure('unavailable', true);
+		} catch (e) {
+			possibleClashChecked = false;
+			console.warn(
+				'artist-lookup: possible-clash read failed',
+				e instanceof Error ? e.message : 'non-Error value'
+			);
 		}
 	}
 
@@ -813,6 +821,7 @@ export const POST: RequestHandler = async ({ request, platform, fetch }) => {
 		creditedAccounts,
 		sourceClash,
 		possibleClash,
+		possibleClashChecked,
 		// False is "Skyseek did not answer". An empty list is an answer.
 		blueskySearched: bluesky.ok,
 		// Why it did not, so the panel offers Try again only where a second send
