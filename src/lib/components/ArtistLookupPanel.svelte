@@ -814,9 +814,13 @@
 							// and the two branches compile to separate fragments: the
 							// button the operator is standing on is destroyed, so without
 							// this focus lands on <body> and the next Tab restarts at the
-							// top of the page (2.4.3). Both pages get it from here.
+							// top of the page (2.4.3). Both pages get it from here. Close
+							// when a row has no applied button to land on.
 							await tick();
-							document.getElementById('lookup-applied-artist')?.focus();
+							(
+								document.getElementById('lookup-applied-artist') ??
+								panelEl?.querySelector<HTMLButtonElement>('[data-lookup-close]')
+							)?.focus();
 						}}
 					>
 						{m.admin_lookup_use_artist({ name: artist.name })}
@@ -949,6 +953,13 @@
 						     click does, and the upload page's dialog falls back to the
 						     select. -->
 						{@render useArtistAction(candidates[0], false)}
+					{:else if outcome === 'new' && nameHits[0] && appliedArtist?.id === nameHits[0].id}
+						<!-- A possible name match the operator just used, whose post turned
+						     out to be in the gallery: the click made this the clash panel,
+						     which has no other place for the "Using {name}" button that
+						     replaces the one clicked. Applied only: the clash body draws
+						     no name-match callout to explain an offer here. -->
+						{@render useArtistAction(nameHits[0], false)}
 					{/if}
 				{:else if outcome === 'existing' && candidates[0]}
 					{@render useArtistAction(candidates[0], true)}

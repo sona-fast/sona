@@ -1826,6 +1826,147 @@ test.describe('with a key saved', () => {
 		await expect(panel(page).locator('#lookup-possible-check')).toHaveCount(0);
 	});
 
+	// The pair's other button: the account is added, and the post fills the form
+	// once the artist is saved, as the plain "Add {handle}" offer does.
+	test('a possible name match adds the account instead when asked', async ({ page }) => {
+		let creates = 0;
+		await page.route('**/api/artists', (route) => {
+			if (route.request().method() !== 'POST') return route.continue();
+			creates += 1;
+			return route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({ id: 79, name: 'mossfern_art' })
+			});
+		});
+		await stubLookup(
+			page,
+			possibleBody('mossfern_art', [], {
+				nameMatches: [{ matchIndex: 0, artists: [{ id: 1, name: 'Test Artist' }] }]
+			})
+		);
+		await oneDoneTile(page);
+		await pill(page).click();
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveText(POSSIBLE_CHECK);
+
+		await panel(page).getByRole('button', { name: 'Add as a new artist instead' }).click();
+		await expect(page.locator('#new-artist-name')).toHaveValue('mossfern_art');
+		await page.getByRole('button', { name: 'Create Artist' }).click();
+
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('79');
+		await expect(sourceInput(page)).toHaveValue(POSSIBLE_POST);
+		await expect(page.locator('#source-lookup-tag')).toHaveText('From lookup');
+		await expect(dateInput(page)).toHaveValue('2022-06-21');
+		await expect(page.locator('#commissioned-lookup-tag')).toHaveText('From lookup');
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveCount(0);
+		expect(creates).toBe(1);
+	});
+
+	test('the edit page adds a possible name match as a new artist too', async ({ page }) => {
+		await stubLookup(
+			page,
+			possibleBody('mossfern_art', [], {
+				nameMatches: [{ matchIndex: 0, artists: [{ id: 1, name: 'Test Artist' }] }]
+			})
+		);
+		await gotoEditHydrated(page);
+		await pill(page).click();
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveText(POSSIBLE_CHECK);
+
+		await panel(page).getByRole('button', { name: 'Add as a new artist instead' }).click();
+
+		await expect(page.locator('input[name="artistName"]')).toHaveValue('mossfern_art');
+		await expect(page.locator('input[name="artistName"]')).toBeFocused();
+		await expect(page.locator('#new-artist-twitter')).toHaveValue('https://twitter.com/mossfern_art');
+		await expect(page.locator('#twitter-lookup-tag')).toHaveText('From lookup');
+		await expect(sourceInput(page)).toHaveValue(POSSIBLE_POST);
+		await expect(dateInput(page)).toHaveValue('2022-06-21');
+		await expect(page.locator('#source-lookup-tag')).toHaveText('From lookup');
+		await expect(page.locator('#commissioned-lookup-tag')).toHaveText('From lookup');
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveCount(0);
+	});
+
+	// A name match on a post already in the gallery. Use turns the panel into the
+	// clash panel, whose row drew no button for a name-matched artist: the one
+	// clicked went, focus fell to <body>, and nothing said the artist applied.
+	function possibleNameClashBody(imageId: number, title: string) {
+		return possibleBody('mossfern_art', [], {
+			nameMatches: [{ matchIndex: 0, artists: [{ id: 1, name: 'Test Artist' }] }],
+			possibleClash: sourceClash(imageId, title)
+		});
+	}
+
+	test('a possible name match on a post in the gallery keeps Using in the clash row', async ({
+		page
+	}) => {
+		await stubLookup(page, possibleNameClashBody(1, 'Test Image'));
+		await oneDoneTile(page);
+		await pill(page).click();
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveText(POSSIBLE_CHECK);
+
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+
+		await expect(panel(page).locator('.lookup-eyebrow')).toHaveText('Source already in your gallery');
+		await expect(footerButtons(page)).toHaveText(['Add as a variant', 'Using Test Artist', 'Close']);
+		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toBeFocused();
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('1');
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(dateInput(page)).toHaveValue('2022-06-21');
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveCount(0);
+	});
+
+	test('the edit page keeps Using in the clash row after a possible name match', async ({
+		page
+	}) => {
+		await stubLookup(page, possibleNameClashBody(1, 'Test Image'));
+		await gotoEditHydrated(page);
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('2');
+		await pill(page).click();
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveText(POSSIBLE_CHECK);
+
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+
+		await expect(panel(page).locator('.lookup-eyebrow')).toHaveText('Source already in your gallery');
+		await expect(footerButtons(page)).toHaveText(['Add as a variant', 'Using Test Artist', 'Close']);
+		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toBeFocused();
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('1');
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(dateInput(page)).toHaveValue('2022-06-21');
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveCount(0);
+
+		// Image 1 already has a variant, so its row has no variant offer, and the
+		// applied button is all that stands before Close.
+		await stubLookup(page, possibleNameClashBody(10, 'Lookup Edit Target'));
+		await gotoEditHydrated(page, '/admin/images/1/edit');
+		await pill(page).click();
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+
+		await expect(panel(page)).toContainText(
+			"The image you're editing already has variants of its own"
+		);
+		await expect(footerButtons(page)).toHaveText(['Using Test Artist', 'Close']);
+		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toBeFocused();
+	});
+
+	// A confident name match under a clash still offers no Use: the clash body
+	// draws no name-match callout to explain one.
+	test('a confident name match under a clash offers only the variant and Close', async ({
+		page
+	}) => {
+		await stubLookup(
+			page,
+			matchedBody({
+				localArtists: [],
+				nameMatches: [{ matchIndex: 0, artists: [{ id: 1, name: 'Test Artist' }] }],
+				sourceClash: sourceClash(1, 'Test Image')
+			})
+		);
+		await oneDoneTile(page);
+		await pill(page).click();
+		await expect(panel(page).locator('.lookup-eyebrow')).toHaveText('Source already in your gallery');
+		await expect(footerButtons(page)).toHaveText(['Add as a variant', 'Close']);
+	});
+
 	test('a lookup never replaces an artist the operator already picked', async ({ page }) => {
 		await stubLookup(page, creditedKnownBody());
 		await oneDoneTile(page);
