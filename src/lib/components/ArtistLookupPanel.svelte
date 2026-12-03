@@ -34,6 +34,7 @@
 		noMatchCanRetry,
 		pickPrefillMatch,
 		possibleOffer,
+		possibleOfferUnchecked,
 		postDateToInput,
 		ratingLabel,
 		resolveOutcome,
@@ -146,6 +147,9 @@
 	// anybody. The button is all it does: the pages fill the form from that post
 	// only once the operator clicks, and the result then reads as confident.
 	const possible = $derived(data ? possibleOffer(data) : null);
+	// The offer the endpoint could not check against the gallery, and so the
+	// panel does not make. Said in the partial notice, with Try again.
+	const unchecked = $derived(data ? possibleOfferUnchecked(data) : false);
 	// A result one of the two services did not contribute to. The rows are real
 	// and everything below works on them; the notice says which sites they do not
 	// cover, so a short list is not read as the whole search.
@@ -478,11 +482,16 @@
 				<!-- Only the first sentence is the warning. The reason and the advice
 				     under it read in the body style, and both stay inside the status
 				     region with it. -->
-				{#if unansweredText}
+				{#if unansweredText || unchecked}
 					<div class="lookup-partial">
-						<p class="lookup-partial-lead">{unansweredText.lead}</p>
-						{#if unansweredText.rest}
-							<p class="lookup-partial-rest">{unansweredText.rest}</p>
+						{#if unansweredText}
+							<p class="lookup-partial-lead">{unansweredText.lead}</p>
+							{#if unansweredText.rest}
+								<p class="lookup-partial-rest">{unansweredText.rest}</p>
+							{/if}
+						{/if}
+						{#if unchecked}
+							<p class="lookup-partial-lead">{m.admin_lookup_possible_unchecked()}</p>
 						{/if}
 					</div>
 				{/if}
@@ -712,8 +721,14 @@
 					{/if}
 				{/if}
 
+				<!-- With posts on more than one site listed, the offer's check names
+				     the site of the post it fills from, so the operator opens that one. -->
 				{#if possibleCheck}
-					<p class="lookup-status" id="lookup-possible-check">{m.admin_lookup_possible_check()}</p>
+					<p class="lookup-status" id="lookup-possible-check">
+						{possible && siteCount > 1
+							? m.admin_lookup_possible_check_site({ site: siteLabel(possible.match.site) })
+							: m.admin_lookup_possible_check()}
+					</p>
 				{/if}
 				{#if clash}
 					<!-- One line under a clash, where the other states draw the artist
@@ -1060,13 +1075,13 @@
 				     come back different, and a refused key is fixed in Settings
 				     first: the same routes the failed arm offers, beside whatever the
 				     rows that did come back allow. -->
-				{#if unanswered}
-					{#if unanswered.service === 'fuzzysearch' && unanswered.reason === 'key_refused'}
-						{@render openSettings()}
-					{/if}
-					{#if unansweredRetry}
-						<button type="button" class="btn btn-secondary" onclick={retry}>{m.admin_lookup_try_again()}</button>
-					{/if}
+				<!-- An offer the gallery check missed can come back on a second send
+				     too, through the same one Try again. -->
+				{#if unanswered?.service === 'fuzzysearch' && unanswered.reason === 'key_refused'}
+					{@render openSettings()}
+				{/if}
+				{#if unansweredRetry || unchecked}
+					<button type="button" class="btn btn-secondary" onclick={retry}>{m.admin_lookup_try_again()}</button>
 				{/if}
 				<button type="button" class="btn btn-secondary" data-lookup-close onclick={() => onclose()}>{m.admin_lookup_close()}</button>
 			{/if}

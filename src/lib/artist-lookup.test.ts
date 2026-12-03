@@ -4,6 +4,7 @@ import {
 	clashStatusLine,
 	possibleOffer,
 	possibleOfferMatch,
+	possibleOfferUnchecked,
 	withConfirmedPossible,
 	LOOKUP_MAX_BYTES,
 	addOtherPosterSeed,
@@ -102,6 +103,8 @@ function response(over: Partial<LookupResponse> = {}): LookupResponse {
 		localArtists: [],
 		nameMatches: [],
 		sourceClash: null,
+		// The endpoint sends it on every result, and a possible offer needs it.
+		possibleClashChecked: true,
 		...over
 	};
 }
@@ -1455,9 +1458,10 @@ describe('stateFromResponse', () => {
 		expect(state.data.sourceClash).toBeNull();
 	});
 
-	// False only when the endpoint says so: a body from before it sent the field
-	// was checked whenever it made an offer.
-	it('reads the possible-clash check as done unless the endpoint says it was not', async () => {
+	// True only when the endpoint says so. A body without the field comes from
+	// an endpoint that never checked the possible post (a rollback), and a page
+	// that reads it as checked could offer a post already in the gallery.
+	it('reads the possible-clash check as done only when the endpoint says it was', async () => {
 		const read = async (over: Partial<LookupResponse>) => {
 			const state = await stateFromResponse(jsonResponse(response(over)));
 			if (state.kind !== 'results') throw new Error('expected results');
@@ -1465,7 +1469,8 @@ describe('stateFromResponse', () => {
 		};
 		expect(await read({ possibleClashChecked: false })).toBe(false);
 		expect(await read({ possibleClashChecked: true })).toBe(true);
-		expect(await read({})).toBe(true);
+		expect(await read({ possibleClashChecked: undefined })).toBe(false);
+		expect(await read({ possibleClashChecked: 'true' as unknown as boolean })).toBe(false);
 	});
 
 	// The endpoint builds every post URL, so anything that is not an https link
@@ -3638,13 +3643,17 @@ describe('possibleOffer', () => {
 			expect(withConfirmedPossible(data)).toBe(data);
 			expect(prefillForResult(withConfirmedPossible(data), empty)).toEqual({});
 		}
-		// An account to add as a new artist is an offer, and accepting it stands.
-		expect(withConfirmedPossible(unknown)).not.toBe(unknown);
+		// An account to add as a new artist is an offer, and accepting it fills the
+		// form from the offered post.
+		expect(prefillForResult(withConfirmedPossible(unknown), empty)).toEqual({
+			sourcePostUrl: 'https://twitter.com/mossfern_art/status/777',
+			commissionedAt: '2022-06-21'
+		});
 	});
 
-	// Two Bluesky rows from two DIDs are two accounts, however alike the handles
-	// read: one of them being a local artist says nothing about the other.
-	it('reads two Bluesky accounts as two, and two posts by one as one', () => {
+	// Two Bluesky rows are two posts on one site, by two DIDs or by one: the
+	// offer would fill from one of them, and nothing tells the operator which.
+	it('offers nobody from two Bluesky posts, by two accounts or by one', () => {
 		const a = {
 			...loose,
 			site: 'Bluesky' as const,
@@ -3667,7 +3676,30 @@ describe('possibleOffer', () => {
 			matches: [a, { ...a, siteId: 'did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/2', handles: ['inkpaw.bsky.social'] }],
 			localArtists: hit
 		});
-		expect(possibleOffer(same)?.artist).toMatchObject({ id: 7, name: 'Moth' });
+		expect(possibleOffer(same)).toBeNull();
+		expect(withConfirmedPossible(same)).toBe(same);
+	});
+
+	// The check line says "Open the post", and the offer fills from one post. Two
+	// posts on one site by the same account leave the operator unable to tell
+	// which one that is, so they stay a list. One post per site is still one
+	// offer, about the post the form fills from.
+	it('offers nobody when one account has two posts on one site', () => {
+		const other = { ...loose, siteId: '778', postUrl: 'https://twitter.com/mossfern_art/status/778' };
+		const hit = [{ matchIndex: 0, artists: [{ id: 7, name: 'Moth' }] }];
+		for (const data of [
+			response({ matches: [loose, other], localArtists: hit }),
+			response({ matches: [loose, other] })
+		]) {
+			expect(possibleOfferMatch(data.matches, data.localArtists)).toBeNull();
+			expect(possibleOffer(data)).toBeNull();
+			expect(withConfirmedPossible(data)).toBe(data);
+		}
+		// Beside a post on another site the two still stay a list.
+		const fa = { ...loose, site: 'FurAffinity' as const, siteId: '888', postUrl: 'https://www.furaffinity.net/view/888/' };
+		expect(possibleOffer(response({ matches: [loose, other, fa], localArtists: hit }))).toBeNull();
+		// One post on each of two sites is one offer.
+		expect(possibleOffer(response({ matches: [loose, fa], localArtists: hit }))?.match.postUrl).toBe(loose.postUrl);
 	});
 
 	it('selects nobody and fills nothing when the result arrives', () => {
@@ -3809,7 +3841,7 @@ describe('possibleOffer', () => {
 		expect(withConfirmedPossible(data)).toBe(data);
 		expect(possibleOffer(response({ matches: [{ ...loose, handles: ['sample_artist', 'sampleartist'] }] }))).toBeNull();
 		// Case and a leading @ are not part of the name.
-		const same = response({ matches: [a, { ...b, handles: ['@Sample_Artist'] }] });
+		const same = response({ matches: [{ ...loose, handles: ['sample_artist', '@Sample_Artist'] }] });
 		expect(possibleOffer(same)?.seed?.handle).toBe('sample_artist');
 	});
 
@@ -3820,9 +3852,10 @@ describe('possibleOffer', () => {
 		const general = { ...loose, rating: 'general' as const };
 		const adult = {
 			...loose,
+			site: 'FurAffinity' as const,
 			siteId: '778',
 			rating: 'adult' as const,
-			postUrl: 'https://twitter.com/mossfern_art/status/778'
+			postUrl: 'https://www.furaffinity.net/view/778/'
 		};
 		const data = response({
 			matches: [general, adult],
@@ -3840,8 +3873,28 @@ describe('possibleOffer', () => {
 		const unchecked = response({ ...known, possibleClashChecked: false });
 		expect(possibleOffer(unchecked)).toBeNull();
 		expect(withConfirmedPossible(unchecked)).toBe(unchecked);
-		// A response from before the endpoint sent the field reads as checked.
+		// A response without the field never had the post checked either: an
+		// endpoint from before the check (a rollback) sends none.
+		const absent = { ...known, possibleClashChecked: undefined };
+		expect(possibleOffer(absent)).toBeNull();
+		expect(withConfirmedPossible(absent)).toBe(absent);
 		expect(possibleOffer(known)?.artist).toMatchObject({ id: 7 });
+	});
+
+	// The panel says why the offer is missing, and offers Try again, only where
+	// there would have been one: a result that offers nobody has nothing to
+	// explain.
+	it('says the offer is missing only where an unchecked post would have made one', () => {
+		expect(possibleOfferUnchecked(response({ ...known, possibleClashChecked: false }))).toBe(true);
+		expect(possibleOfferUnchecked({ ...unknown, possibleClashChecked: undefined })).toBe(true);
+		expect(possibleOfferUnchecked(known)).toBe(false);
+		const twoArtists = response({
+			matches: [loose],
+			localArtists: [{ matchIndex: 0, artists: [{ id: 7, name: 'Moth' }, { id: 8, name: 'Moth Studio' }] }],
+			possibleClashChecked: false
+		});
+		expect(possibleOfferUnchecked(twoArtists)).toBe(false);
+		expect(possibleOfferUnchecked(response({ possibleClashChecked: false }))).toBe(false);
 	});
 
 	describe('once the operator accepts it', () => {

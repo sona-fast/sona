@@ -47,6 +47,9 @@ function matchedBody(over: Record<string, unknown> = {}) {
 		// Both services answered, as the endpoint says on every whole result. A
 		// body without it reads as "Bluesky was not searched" and draws that notice.
 		blueskySearched: true,
+		// The endpoint sends it on every result. A body without it reads as a
+		// possible post nobody checked against the gallery, and offers nothing.
+		possibleClashChecked: true,
 		...over
 	};
 }
@@ -82,6 +85,7 @@ function blueskyOnlyBody(match: Record<string, unknown>, over: Record<string, un
 		nameMatches: [],
 		sourceClash: null,
 		blueskySearched: true,
+		possibleClashChecked: true,
 		...over
 	};
 }
@@ -1852,6 +1856,127 @@ test.describe('with a key saved', () => {
 		await stubLookup(page, matchedBody({ localArtists: [] }));
 		await gotoEditHydrated(page);
 		await acceptingADatelessPossibleKeepsTheDateItCleared(page);
+	});
+
+	/** The same accept, with a date typed into the field the lookup cleared and
+	 * deleted again before the click. The empty field is the operator's own from
+	 * then on, so accepting the same result must not say Sona cleared it. */
+	async function acceptingAfterTheOperatorEmptiedTheDate(page: Page) {
+		await pill(page).click();
+		await expect(dateInput(page)).toHaveValue('2026-03-04');
+
+		const artists = [{ id: 1, name: 'Test Artist' }];
+		const [row] = possibleBody('mossfern_art', artists).matches;
+		await stubLookup(
+			page,
+			possibleBody('mossfern_art', artists, { matches: [{ ...row, postedAt: null }] })
+		);
+		await pill(page).click();
+		await expect(dateInput(page)).toHaveValue('');
+		await expect(panel(page)).toContainText(
+			'Sona cleared the source post URL and commissioned date the last lookup filled'
+		);
+		await dateInput(page).fill('2020-01-02');
+		await dateInput(page).fill('');
+		await expect(panel(page)).not.toContainText('commissioned date the last lookup filled');
+
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+
+		await expect(sourceInput(page)).toHaveValue(POSSIBLE_POST);
+		await expect(dateInput(page)).toHaveValue('');
+		await expect(
+			panel(page).locator('p.lookup-status').filter({ hasText: 'source post URL' })
+		).toHaveText('Sona filled the source post URL from the Twitter post. You can change it before you save.');
+		await expect(panel(page)).not.toContainText('cleared the commissioned date');
+	}
+
+	test('accepting a possible match keeps a date the operator emptied as theirs', async ({ page }) => {
+		await stubLookup(page, matchedBody({ localArtists: [] }));
+		await oneDoneTile(page);
+		await acceptingAfterTheOperatorEmptiedTheDate(page);
+	});
+
+	test('the edit page keeps a date the operator emptied as theirs after accepting a possible match', async ({
+		page
+	}) => {
+		await stubLookup(page, matchedBody({ localArtists: [] }));
+		await gotoEditHydrated(page);
+		await acceptingAfterTheOperatorEmptiedTheDate(page);
+	});
+
+	// The gallery read for the possible post failed, so the panel cannot offer
+	// the artist. It says why rather than hiding the offer, and Try again asks
+	// again.
+	test('a possible match the gallery check missed says so, and Try again asks again', async ({
+		page
+	}, testInfo) => {
+		const artists = [{ id: 1, name: 'Test Artist' }];
+		await stubLookup(page, possibleBody('mossfern_art', artists, { possibleClashChecked: false }));
+		await oneDoneTile(page);
+		await pill(page).click();
+
+		await expect(panel(page).locator('.lookup-partial-lead')).toHaveText(
+			"Sona couldn't check this post against your gallery, so it can't offer the artist. Try again."
+		);
+		await expect(footerButtons(page)).toHaveText(['Try again', 'Close']);
+		await expect(panel(page).locator('.outcome')).toHaveCount(0);
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveCount(0);
+		await expectNothingFilled(page);
+		await testInfo.attach('possible-unchecked', {
+			body: await panel(page).screenshot(),
+			contentType: 'image/png'
+		});
+
+		await stubLookup(page, possibleBody('mossfern_art', artists));
+		await panel(page).getByRole('button', { name: 'Try again' }).click();
+		await expect(footerButtons(page)).toHaveText(['Use Test Artist', 'Close']);
+		await expect(panel(page).locator('.lookup-partial-lead')).toHaveCount(0);
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveText(POSSIBLE_CHECK);
+	});
+
+	// The offer fills from one post. With the account's posts on two sites, the
+	// check names the site of that post. Two posts on one site would leave the
+	// operator unable to tell which one, so they stay a list.
+	test('a possible offer names the site to check, and two posts on one site stay a list', async ({
+		page
+	}, testInfo) => {
+		const artists = [{ id: 1, name: 'Test Artist' }];
+		const twoSites = possibleBody('mossfern_art', artists);
+		twoSites.matches.push({
+			...twoSites.matches[0],
+			site: 'FurAffinity',
+			siteId: '424242',
+			postUrl: 'https://www.furaffinity.net/view/424242/'
+		});
+		await stubLookup(page, twoSites);
+		await oneDoneTile(page);
+		await pill(page).click();
+
+		const siteCheck = 'This is a possible match. Open the Twitter post to check that it shows this piece.';
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveText(siteCheck);
+		await expect(footerButtons(page)).toHaveText(['Use Test Artist', 'Close']);
+		await expect(panel(page).getByRole('button', { name: 'Use Test Artist' })).toHaveAccessibleDescription(
+			siteCheck
+		);
+		await testInfo.attach('possible-check-site', {
+			body: await panel(page).screenshot(),
+			contentType: 'image/png'
+		});
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+		await expect(sourceInput(page)).toHaveValue(POSSIBLE_POST);
+
+		const twoPosts = possibleBody('mossfern_art', artists);
+		twoPosts.matches.push({
+			...twoPosts.matches[0],
+			siteId: '1540000000000000002',
+			postUrl: 'https://twitter.com/mossfern_art/status/1540000000000000002'
+		});
+		await stubLookup(page, twoPosts);
+		await pill(page).click();
+		await expect(panel(page).locator('.match-list > li')).toHaveCount(2);
+		await expect(footerButtons(page)).toHaveText(['Close']);
+		await expect(panel(page).locator('.outcome')).toHaveCount(0);
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveCount(0);
 	});
 
 	// The same loss under a clash: the click fills the date back but never the
@@ -6424,6 +6549,9 @@ test.describe('with a key saved', () => {
 		const answered = page.waitForResponse('**/api/admin/artist-lookup');
 		await tileLookup(page).nth(1).click();
 		await answered;
+		// Applied, not only answered: the fields below must come from the way back
+		// to a new set, not from a lookup that lands after the switch.
+		await expect(page.locator('.tile-result')).toBeVisible();
 		await expect(sourceInput(page)).toHaveValue(POST_URL);
 
 		await expect(async () => {
@@ -6440,6 +6568,41 @@ test.describe('with a key saved', () => {
 		await expect(sourceInput(page)).toHaveValue(X_POST_2);
 		await expect(dateInput(page)).toHaveValue('2026-03-05');
 		await expect(page.locator('#source-lookup-tag')).toHaveText('From lookup');
+	});
+
+	// The removal emptied both fields, and the remaining file's post has a URL
+	// but no date. The way back fills the URL, and the date is still one the
+	// removal cleared: the panel must not say it was left as it was.
+	test("the way back to a new set still says the removal cleared a date the remaining file's post lacks", async ({
+		page
+	}) => {
+		await stubLookup(page, matchedBody());
+		await twoDoneTiles(page);
+		await tileLookup(page).nth(0).click();
+		await expect(dateInput(page)).toHaveValue('2026-03-04');
+
+		await page.unroute('**/api/admin/artist-lookup');
+		await stubLookup(page, xMatchBody({ ...SECOND_POST, postedAt: null }));
+		await tileLookup(page).nth(1).click();
+		await expect(page.locator('.tile-result')).toBeVisible();
+
+		await expect(async () => {
+			await page.getByRole('radio', { name: 'Add as variants of an existing piece' }).check();
+		}).toPass({ timeout: 10_000 });
+		await expect(page.getByRole('combobox', { name: 'Variant of' })).toBeVisible();
+		await page.getByRole('button', { name: 'Remove front.png' }).click();
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(dateInput(page)).toHaveValue('');
+
+		await expect(async () => {
+			await page.getByRole('radio', { name: 'New piece' }).check();
+		}).toPass({ timeout: 10_000 });
+		await expect(sourceInput(page)).toHaveValue(X_POST_2);
+		await expect(dateInput(page)).toHaveValue('');
+		await expect(panel(page)).toContainText(
+			'Sona filled the source post URL from the Twitter post and cleared the commissioned date the last lookup filled, because that post has no date.'
+		);
+		await expect(panel(page)).not.toContainText('left the commissioned date as it was');
 	});
 
 	// The declined-duplicate path used to drop the tile with a bare array filter,

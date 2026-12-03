@@ -84,10 +84,10 @@ export interface LookupResponse {
 	 * apart because nothing is filled until the operator accepts the offer.
 	 * `withConfirmedPossible` moves it into `sourceClash` then. */
 	possibleClash?: SourceClash | null;
-	/** False when the endpoint could not read the gallery for that post, so
-	 * `possibleClash` is null without saying the post is free. The panel then
-	 * makes no offer. True or absent otherwise: a response from before the
-	 * endpoint sent it was checked whenever it made an offer. */
+	/** True when the endpoint read the gallery for that post, so a null
+	 * `possibleClash` says the post is free. False when that read failed. Absent
+	 * on a response from an endpoint that never checked the post, which reads as
+	 * false. The panel makes no offer unless it is true. */
 	possibleClashChecked?: boolean;
 	/** Whether Skyseek answered, so Bluesky was searched along with the sites
 	 * FuzzySearch covers. The no-match sentence reads it, because "nothing
@@ -645,9 +645,10 @@ function siteHandles(match: LookupMatch): string[] {
  *   the way `differingAccounts` reads two sites' spellings of one person. A row
  *   with two handles, or two rows with different ones, is a choice this offer
  *   does not ask for. Within one site the handles are compared as that site
- *   spells them: Twitter tells "sample_artist" and "sampleartist" apart. Two
- *   Bluesky rows from two DIDs are two accounts however alike their handles
- *   read; two posts by one DID are still one.
+ *   spells them: Twitter tells "sample_artist" and "sampleartist" apart.
+ * - those rows hold one post per site. Two posts on one site, by one account
+ *   or two, leave the operator unable to tell which post the offer fills
+ *   from, so they stay a list.
  * - a Bluesky row with no handle is that account only through its DID or the
  *   local artist it names: beside a row from another site that names no local
  *   artist, there is nothing to tell whether the two are one person.
@@ -660,12 +661,11 @@ export function possibleOfferMatch(matches: LookupMatch[], localArtists: ArtistH
 	const named = matches.filter((x, index) => namesPossibleAccount(x, hitAt(localArtists, index)));
 	if (named.length === 0 || new Set(named.flatMap(looseHandles)).size > 1) return null;
 	for (const site of new Set(named.map((x) => x.site))) {
+		const rows = named.filter((x) => x.site === site);
+		if (new Set(rows.map((x) => x.siteId)).size > 1) return null;
 		if (site === 'Bluesky') continue;
-		if (new Set(named.filter((x) => x.site === site).flatMap(siteHandles)).size > 1) return null;
+		if (new Set(rows.flatMap(siteHandles)).size > 1) return null;
 	}
-	// A Bluesky siteId is "{did}/{rkey}".
-	const dids = new Set(named.filter((x) => x.site === 'Bluesky').map((x) => x.siteId.split('/')[0]));
-	if (dids.size > 1) return null;
 	if (named.some((x) => looseHandles(x).length === 0)) {
 		const tied = (x: LookupMatch) => x.site === 'Bluesky' || hitAt(localArtists, matches.indexOf(x));
 		if (!named.every(tied)) return null;
@@ -734,7 +734,7 @@ export function possibleOfferPick(
  * pieces at one post.
  */
 export function possibleOffer(data: LookupResponse): PossibleOffer | null {
-	if (data.possibleClashChecked === false) return null;
+	if (data.possibleClashChecked !== true) return null;
 	const pick = possibleOfferPick(data.matches, data.localArtists);
 	if (!pick) return null;
 	if (pick.artist) return { match: pick.match, artist: pick.artist, seed: null, nameMatches: [] };
@@ -745,6 +745,13 @@ export function possibleOffer(data: LookupResponse): PossibleOffer | null {
 	// where the seed is linkable, as the confident 'unlinked' outcome asks nothing.
 	const nameMatches = linkable ? nameMatchesAt(data, match) : [];
 	return { match, artist: null, seed: { handle, site: match.site, linkable }, nameMatches };
+}
+
+/** Whether `possibleOffer` makes no offer only because the endpoint did not
+ * check the post against the gallery. The panel then says so and offers Try
+ * again, where it would otherwise hide the offer without a word. */
+export function possibleOfferUnchecked(data: LookupResponse): boolean {
+	return data.possibleClashChecked !== true && possibleOfferPick(data.matches, data.localArtists) !== null;
 }
 
 /**
@@ -758,7 +765,7 @@ export function possibleOffer(data: LookupResponse): PossibleOffer | null {
  * there is no offer to accept, read by the same rule `possibleOffer` uses.
  */
 export function withConfirmedPossible(data: LookupResponse): LookupResponse {
-	if (data.possibleClashChecked === false) return data;
+	if (data.possibleClashChecked !== true) return data;
 	const pick = possibleOfferPick(data.matches, data.localArtists);
 	if (!pick) return data;
 	const index = data.matches.indexOf(pick.match);
@@ -1837,7 +1844,7 @@ export async function stateFromResponse(res: Response): Promise<LookupState> {
 			creditedAccounts: remapCredited(data.creditedAccounts, indexMap),
 			sourceClash: data.sourceClash ?? null,
 			possibleClash: data.possibleClash ?? null,
-			possibleClashChecked: data.possibleClashChecked !== false,
+			possibleClashChecked: data.possibleClashChecked === true,
 			blueskySearched: data.blueskySearched === true,
 			fuzzysearchFailure,
 			skyseekFailure

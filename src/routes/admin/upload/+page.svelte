@@ -1257,7 +1257,11 @@
 		// same one back.
 		const heldArtistId = selectedArtistId;
 		const heldTagged = artistTagged;
-		const { wrote, cleared } = onParentChanged(parentIndex);
+		// What a removal outside the new set already emptied rides into the
+		// re-derivation. The reset in it finds those fields empty and untagged, so
+		// without this a result that refills only the URL reads as having left the
+		// date as it was. applyShared drops a flag for a field it refills.
+		const { wrote, cleared } = onParentChanged(parentIndex, sharedCleared);
 		if (held && Number(selectedArtistId) === held.id) appliedArtist = held;
 		const artistSet =
 			artistTagged && !!appliedArtist && String(selectedArtistId) !== String(heldArtistId);
@@ -1314,12 +1318,15 @@
 	 * caller gets the record and picks the one sentence for it. A tile that is
 	 * gone is read as idle: the fields empty with no result on its way, which is
 	 * what applyShared does with a lookup that never ran. */
-	function onParentChanged(index: number): {
+	function onParentChanged(
+		index: number,
+		carried: LookupCleared = {}
+	): {
 		wrote: { sourcePostUrl: boolean; commissionedAt: boolean };
 		cleared: LookupCleared;
 	} {
 		parentIndex = index;
-		const emptied = resetSharedPrefill();
+		const emptied = { ...carried, ...resetSharedPrefill() };
 		const tile = tiles[parentIndex];
 		// A move onto a tile still searching has a result on its way, and that
 		// result calls applyShared again knowing nothing about this move. Held
@@ -1376,7 +1383,15 @@
 		const confirmed = withConfirmedPossible(tile.lookup.data);
 		if (confirmed === tile.lookup.data) return;
 		tile.lookup = { ...tile.lookup, data: confirmed };
-		if (isParent(tile.key)) applyShared(tile.lookup, sharedCleared);
+		if (!isParent(tile.key)) return;
+		// The same result, accepted: applyShared recomputes each edit latch from the
+		// field, so a date the operator typed and deleted since the result landed
+		// would read as one Sona cleared. A field the accepted post refills is the
+		// lookup's again; any other keeps the latch it had.
+		const typed = { sourcePostUrl: sourceTypedIn, commissionedAt: dateTypedIn };
+		const wrote = applyShared(tile.lookup, sharedCleared);
+		if (!wrote.sourcePostUrl && typed.sourcePostUrl) sourceTypedIn = true;
+		if (!wrote.commissionedAt && typed.commissionedAt) dateTypedIn = true;
 	}
 
 	function useLookupArtist(artist: { id: number; name: string }) {

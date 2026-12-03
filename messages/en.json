@@ -2176,6 +2176,8 @@
 	"admin_lookup_status_artist_set": "Sona set the artist to {name}. You can change it before you save.",
 	"admin_lookup_status_artist_moved": "Sona cleared the artist the last lookup selected. You can pick one before you save.",
 	"admin_lookup_possible_check": "This is a possible match. Open the post to check that it shows this piece.",
+	"admin_lookup_possible_check_site": "This is a possible match. Open the {site} post to check that it shows this piece.",
+	"admin_lookup_possible_unchecked": "Sona couldn't check this post against your gallery, so it can't offer the artist. Try again.",
 	"admin_lookup_status_seed_both": "Sona filled the new artist's name and {site} link. They're a guess until you check them, and you're the one publishing them.",
 	"admin_lookup_status_seed_name": "Sona filled the new artist's name. It's a guess until you check it, and you're the one publishing it.",
 	"admin_lookup_status_seed_link": "Sona filled the new artist's {site} link. It's a guess until you check it, and you're the one publishing it.",
