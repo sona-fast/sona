@@ -1376,7 +1376,6 @@ describe('artist-lookup — source-post clash', () => {
 			// No thumbnail column on the seeded row, so the full image stands in.
 			thumbnailUrl: 'https://cdn/1.png',
 			artistName: null,
-			uploadedAt: '2026-01-01',
 			// The seeded row has no size columns, so the meta line drops that part.
 			width: null,
 			height: null,
@@ -1387,8 +1386,8 @@ describe('artist-lookup — source-post clash', () => {
 	});
 
 	// The warning shows the operator the piece itself, so the row carries what it
-	// takes to recognize one: its thumbnail, who drew it, and when it landed.
-	it('carries the clashing piece thumbnail, artist, upload date and size', async () => {
+	// takes to recognize one: its thumbnail, who drew it, and its size.
+	it('carries the clashing piece thumbnail, artist and size', async () => {
 		const env = makeEnv({ FUZZYSEARCH_API_KEY: 'k' });
 		env.sqlite.exec(
 			`INSERT INTO artists (id, name, created_at) VALUES (7, 'Kuttoya', '2026-01-01');
@@ -1406,7 +1405,6 @@ describe('artist-lookup — source-post clash', () => {
 			imageId: 1,
 			thumbnailUrl: 'https://cdn/1-thumb.png',
 			artistName: 'Kuttoya',
-			uploadedAt: '2026-02-09',
 			width: 1600,
 			height: 900
 		});
@@ -1433,7 +1431,6 @@ describe('artist-lookup — source-post clash', () => {
 			title: 'Sparky at the beach',
 			thumbnailUrl: 'https://cdn/10.png',
 			artistName: null,
-			uploadedAt: '2026-01-01',
 			width: null,
 			height: null,
 			isVariant: true,

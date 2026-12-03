@@ -864,7 +864,7 @@ async function findSourceClash(
 	const rootId = first.parentImageId ?? first.id;
 	// Always re-read the root row: the scan above only selected what the equality
 	// check needed, and the warning shows the operator the piece itself — its
-	// thumbnail, who drew it, and when it was uploaded.
+	// thumbnail, who drew it, and its size.
 	const root = await db
 		.select({
 			title: images.title,
@@ -872,7 +872,6 @@ async function findSourceClash(
 			imageUrl: images.imageUrl,
 			width: images.width,
 			height: images.height,
-			createdAt: images.createdAt,
 			artistName: artists.name
 		})
 		.from(images)
@@ -887,7 +886,6 @@ async function findSourceClash(
 		// row saved before thumbnails existed still gets a picture.
 		thumbnailUrl: root?.thumbnailUrl ?? root?.imageUrl ?? null,
 		artistName: root?.artistName ?? null,
-		uploadedAt: root?.createdAt ?? null,
 		width: root?.width ?? null,
 		height: root?.height ?? null,
 		isVariant: first.parentImageId !== null,

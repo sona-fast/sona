@@ -361,7 +361,6 @@ describe('resolveOutcome', () => {
 				variantCount: 0,
 				thumbnailUrl: null,
 				artistName: null,
-				uploadedAt: null,
 				width: null,
 				height: null
 			}
@@ -563,7 +562,6 @@ describe('prefillForResult', () => {
 				variantCount: 0,
 				thumbnailUrl: null,
 				artistName: null,
-				uploadedAt: null,
 				width: null,
 				height: null
 			}
@@ -801,18 +799,14 @@ describe('statusLineKind', () => {
 	});
 
 	// prefillForResult skips the source URL on ANY clash, whatever the field
-	// holds, so "left the source post URL empty" is a false claim to an operator
-	// who pasted one first or to an edit-page image that already has one.
-	it('does not call the source URL empty when the field holds one', () => {
+	// holds. The clash sentence claims only the date, so an operator who pasted a
+	// URL first, or an edit-page image that already has one, gets the same one.
+	it('says the same clash sentence whatever the source URL field holds', () => {
 		const filled = { commissionedAt: 'd' };
-		expect(statusLineKind(filled, { clash: true, urlHeld: true })).toBe('clash_kept');
-		expect(statusLineKind(filled, { clash: true, urlHeld: false })).toBe('clash');
-		// An edited date is still nobody's to claim, held URL or not.
-		expect(
-			statusLineKind(filled, { clash: true, urlHeld: true, edited: { commissionedAt: true } })
-		).toBe('none');
-		// And urlHeld says nothing outside a clash, where the URL is fillable.
-		expect(statusLineKind({ sourcePostUrl: 'u' }, { urlHeld: true })).toBe('url_only');
+		expect(statusLineKind(filled, { clash: true })).toBe('clash');
+		expect(statusLineKind(filled, { clash: true, edited: { sourcePostUrl: true } })).toBe('clash');
+		// An edited date is still nobody's to claim.
+		expect(statusLineKind(filled, { clash: true, edited: { commissionedAt: true } })).toBe('none');
 	});
 
 	// A second lookup keeps the fields the first one filled until its own result
@@ -908,15 +902,14 @@ describe('statusLineKind', () => {
 				{ cleared: { sourcePostUrl: true }, edited: { sourcePostUrl: true } }
 			)
 		).toBe('date_kept');
-		// And the clash pair, where the emptied URL is what picks the sentence: the
-		// plain clash says the URL was left EMPTY, which the operator's own text in
-		// the field contradicts, so the kept one answers instead.
+		// And under a clash: the URL is the operator's again, so the sentence
+		// claims the date alone and says nothing about the URL.
 		expect(
 			statusLineKind(
 				{ commissionedAt: 'd' },
 				{ clash: true, cleared: { sourcePostUrl: true }, edited: { sourcePostUrl: true } }
 			)
-		).toBe('clash_kept');
+		).toBe('clash');
 		expect(
 			statusLineKind(
 				{},
@@ -929,16 +922,16 @@ describe('statusLineKind', () => {
 		).toBe('url_emptied');
 	});
 
-	// The clash sentence says the URL was "left empty", which is true of a field
-	// that WAS empty and a false report of one the result just blanked under the
-	// operator — so a dated clash over an emptied URL gets its own sentence.
+	// The clash sentence claims the date alone, which leaves out a URL the result
+	// just blanked under the operator — so a dated clash over an emptied URL gets
+	// its own sentence.
 	// (The truth table below is the whole of this rule; this block keeps the
 	// sentences themselves beside the kind they belong to.)
 	it('says a dated clash emptied the URL rather than leaving it empty', () => {
 		expect(
 			statusLineKind({ commissionedAt: 'd' }, { clash: true, cleared: { sourcePostUrl: true } })
 		).toBe('clash_date_url_emptied');
-		// A clash whose URL was empty all along keeps the sentence that says so.
+		// A clash whose URL was empty all along keeps the date-only sentence.
 		expect(statusLineKind({ commissionedAt: 'd' }, { clash: true })).toBe('clash');
 		// A clash that carries no date either: the clash sentence claims a date it
 		// did not fill, so the emptied one is what is left to say.
@@ -1005,6 +998,30 @@ describe('statusLineKind', () => {
 		).toBe(null);
 	});
 
+	// A removal outside a new set can take out the fields and the artist at
+	// once, and the live region speaks one sentence for it, not two joined.
+	it('names the artist in the same sentence as the fields it cleared', () => {
+		const artist = { artist: true };
+		expect(clearedLine({ sourcePostUrl: true, commissionedAt: true }, {}, artist)).toBe(
+			'Sona cleared the source post URL and commissioned date the last lookup filled, and the artist it selected.'
+		);
+		expect(clearedLine({ sourcePostUrl: true }, {}, artist)).toBe(
+			'Sona cleared the source post URL the last lookup filled, and the artist it selected.'
+		);
+		expect(clearedLine({ commissionedAt: true }, {}, artist)).toBe(
+			'Sona cleared the commissioned date the last lookup filled, and the artist it selected.'
+		);
+		// Off the same screen-side flags: a field typed into since is not named.
+		expect(
+			clearedLine({ sourcePostUrl: true, commissionedAt: true }, { sourcePostUrl: true }, artist)
+		).toBe('Sona cleared the commissioned date the last lookup filled, and the artist it selected.');
+		// No field left to name: the artist sentence alone.
+		expect(clearedLine({}, {}, artist)).toBe(m.admin_lookup_status_artist_moved());
+		expect(clearedLine({ sourcePostUrl: true }, { sourcePostUrl: true }, artist)).toBe(
+			m.admin_lookup_status_artist_moved()
+		);
+	});
+
 	it('answers which kinds name no post', () => {
 		expect(namesNoSite('both_emptied')).toBe(true);
 		expect(namesNoSite('url_emptied')).toBe(true);
@@ -1018,7 +1035,6 @@ describe('statusLineKind', () => {
 			'url_kept',
 			'date_kept',
 			'clash',
-			'clash_kept',
 			'clash_emptied',
 			'clash_date_url_emptied',
 			'url_and_date_emptied',
@@ -1071,10 +1087,9 @@ describe('statusLineKind', () => {
 		expect(statusSentence('date_only', 'FurAffinity')).toBe(
 			m.admin_lookup_status_date_only({ site: 'FurAffinity' })
 		);
-		// The one pair that shares a sentence. Under a clash the source post URL
-		// is never filled, and a field the lookup left alone, empty or holding the
-		// operator's own URL, needs no sentence: both kinds say only the date.
-		expect(statusSentence('clash_kept', 'FurAffinity')).toBe(statusSentence('clash', 'FurAffinity'));
+		// Under a clash the source post URL is never filled, and a field the
+		// lookup left alone, empty or holding the operator's own URL, needs no
+		// sentence: the clash kind says only the date.
 		expect(statusSentence('clash', 'FurAffinity')).toBe(
 			'Sona filled the commissioned date. You can change it.'
 		);
@@ -1089,13 +1104,10 @@ describe('statusLineKind', () => {
 
 	// The clash panel draws the artist and the fields as one line.
 	it('says what a clash did to the artist and the fields in one line', () => {
-		// The common case has a sentence of its own, whichever way the URL was
-		// left alone.
-		for (const kind of ['clash', 'clash_kept'] as const) {
-			expect(clashStatusLine(kind, 'FurAffinity', { selected: 'Kuttoya' })).toBe(
-				'Sona set the artist to Kuttoya and filled the commissioned date. You can change both.'
-			);
-		}
+		// The common case has a sentence of its own.
+		expect(clashStatusLine('clash', 'FurAffinity', { selected: 'Kuttoya' })).toBe(
+			'Sona set the artist to Kuttoya and filled the commissioned date. You can change both.'
+		);
 		// Date filled, and the artist is the operator's or nobody's.
 		expect(clashStatusLine('clash', 'FurAffinity')).toBe(
 			'Sona filled the commissioned date. You can change it.'
@@ -1108,8 +1120,9 @@ describe('statusLineKind', () => {
 		expect(clashStatusLine('clash_date_url_emptied', 'FurAffinity', { selected: 'Kuttoya' })).toBe(
 			`${statusSentence('clash_date_url_emptied', 'FurAffinity')} ${m.admin_lookup_status_artist_set({ name: 'Kuttoya' })}`
 		);
+		// The URL and the artist this result took out, as one sentence.
 		expect(clashStatusLine('clash_emptied', 'FurAffinity', { cleared: true })).toBe(
-			`Sona cleared the source post URL the last lookup filled. ${m.admin_lookup_status_artist_moved()}`
+			'Sona cleared the source post URL the last lookup filled, and the artist it selected.'
 		);
 		// An artist this result took out, beside a date it filled.
 		expect(clashStatusLine('clash', 'FurAffinity', { cleared: true })).toBe(
@@ -1169,7 +1182,7 @@ describe('statusLineKind', () => {
  *   may not say it filled it, and it may not say it was left as it was either,
  *   because it did change it (SONA-220).
  * - `held`: the operator's own text was already in it when the result landed,
- *   so no prefill touched it. This is the state `urlHeld` snapshots.
+ *   so no prefill touched it.
  *
  * A clash never fills the URL — `prefillForResult` skips it whatever the field
  * holds — so `url: 'filled'` and `url: 'typed_over'` have no clash rows.
@@ -1204,7 +1217,7 @@ describe('statusLineKind — the truth table', () => {
 			edited.sourcePostUrl = true;
 		if (row.date === 'theirs' || row.date === 'typed_over' || row.date === 'held')
 			edited.commissionedAt = true;
-		return [filled, { clash: row.clash, edited, urlHeld: row.url === 'held', cleared }];
+		return [filled, { clash: row.clash, edited, cleared }];
 	}
 
 	/** The claims a field in this state would contradict, whichever kind the row
@@ -1350,8 +1363,8 @@ describe('statusLineKind — the truth table', () => {
 			url: 'theirs',
 			date: 'filled',
 			clash: true,
-			kind: 'clash_kept',
-			why: 'clash would say the URL was left empty, and their URL is in it'
+			kind: 'clash',
+			why: 'the clash sentence claims only the date, and says nothing about their URL'
 		},
 		{
 			url: 'emptied',
@@ -1392,8 +1405,8 @@ describe('statusLineKind — the truth table', () => {
 			url: 'held',
 			date: 'filled',
 			clash: true,
-			kind: 'clash_kept',
-			why: 'their URL was never empty'
+			kind: 'clash',
+			why: 'the clash sentence claims only the date, and their URL was left alone'
 		},
 		{
 			url: 'held',
@@ -1862,7 +1875,6 @@ describe('stateFromResponse', () => {
 							variantCount: 0,
 							thumbnailUrl: null,
 							artistName: null,
-							uploadedAt: null,
 							width: null,
 							height: null
 						}
@@ -3424,7 +3436,6 @@ describe('autoSelectArtist', () => {
 			variantCount: 0,
 			thumbnailUrl: null,
 			artistName: null,
-			uploadedAt: null,
 			width: null,
 			height: null
 		};
@@ -3503,6 +3514,24 @@ describe('possibleOffer', () => {
 		// A site Sona holds no profile column for seeds a name only.
 		const weasyl = response({ matches: [{ ...loose, site: 'Weasyl', handles: ['inkpaw_art'] }] });
 		expect(possibleOffer(weasyl)?.seed).toEqual({ handle: 'inkpaw_art', site: 'Weasyl', linkable: false });
+	});
+
+	// The confident 'new' outcome asks "may already be in your list as {name}"
+	// when the handle matches an artist's name, and the possible offer asks the
+	// same: the server sends the name hit for the possible row too.
+	it('carries the artists a name match turned up for the account it would add', () => {
+		const moth = { ...loose, handles: ['moth'] };
+		const nameMatches = [{ matchIndex: 0, artists: [{ id: 7, name: 'Moth' }] }];
+		const offer = possibleOffer(response({ matches: [moth], nameMatches }));
+		expect(offer?.seed).toEqual({ handle: 'moth', site: 'Twitter', linkable: true });
+		expect(offer?.nameMatches).toEqual([{ id: 7, name: 'Moth' }]);
+		// None sent, none carried.
+		expect(possibleOffer(response({ matches: [moth] }))?.nameMatches).toEqual([]);
+		// A known artist is the offer itself, so there is no name to ask about.
+		expect(possibleOffer({ ...known, nameMatches })?.nameMatches).toEqual([]);
+		// The confident 'unlinked' outcome asks nothing about a name either.
+		const weasyl = response({ matches: [{ ...moth, site: 'Weasyl' }], nameMatches });
+		expect(possibleOffer(weasyl)?.nameMatches).toEqual([]);
 	});
 
 	it('selects nobody and fills nothing when the result arrives', () => {
@@ -3627,7 +3656,6 @@ describe('possibleOffer', () => {
 				variantCount: 0,
 				thumbnailUrl: null,
 				artistName: null,
-				uploadedAt: null,
 				width: null,
 				height: null
 			};

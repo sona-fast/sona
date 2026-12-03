@@ -410,22 +410,19 @@
 		// is theirs and stays.
 		if (groupMode === 'existing') {
 			const artistWasTagged = artistTagged;
-			const emptied = key === prefillOwnerKey ? resetSharedPrefill() : {};
+			const ownsPrefill = key === prefillOwnerKey;
+			const emptied = ownsPrefill ? resetSharedPrefill() : {};
 			if (artistTagged && key === artistOwnerKey) dropLookupArtist();
 			// Kept for the panel, which draws it beside the artist sentence if the
 			// operator goes back to a new piece. resetSharedPrefill has lowered the
-			// latches that would drop it.
-			sharedCleared = emptied;
-			// One line for the whole removal: the panel is not rendered in this
+			// latches that would drop it. Only when this file's lookup filled the
+			// fields: any other removal emptied nothing, and the record of an
+			// earlier removal that did is still the panel's to draw.
+			if (ownsPrefill) sharedCleared = emptied;
+			// One sentence for the whole removal: the panel is not rendered in this
 			// mode, so the live region is the only thing that says why the fields
 			// went blank, and a second say() would overwrite the first (4.1.3).
-			const line = clearedLine(emptied, {}) ?? '';
-			const artistLine =
-				artistWasTagged && !artistTagged ? m.admin_lookup_status_artist_moved() : '';
-			const said =
-				line && artistLine
-					? m.admin_lookup_partial_join({ first: line, second: artistLine })
-					: line || artistLine;
+			const said = clearedLine(emptied, {}, { artist: artistWasTagged && !artistTagged }) ?? '';
 			if (said) announcer.say(said);
 		}
 	}
@@ -589,11 +586,6 @@
 	// that keeps the last prefill may only keep its own tile's: another tile's
 	// URL and date describe another file.
 	let prefillOwnerKey: number | null = null;
-	// Held-ness of the source post URL at the moment the prefill ran, beside the
-	// record of what it wrote. Read live, the clash sentence flips as the
-	// operator types: clearing a pasted URL afterwards would make the panel say
-	// Sona left the field empty, which the operator did, not Sona.
-	let sharedUrlHeld = $state(false);
 	// The other half of that record: which of the two fields this result EMPTIED,
 	// because the last lookup filled it and this one has no post or no date to
 	// put back (SONA-220). Without it the status line says a field was left as it
@@ -997,7 +989,6 @@
 		dateTagged = false;
 		prefillOwnerKey = null;
 		sharedFilled = {};
-		sharedUrlHeld = false;
 		sharedCleared = {};
 		sourceTypedIn = false;
 		dateTypedIn = false;
@@ -1054,10 +1045,8 @@
 		// the value is kept until here rather than blanked when the search started.
 		const ownSource = sourceTagged ? '' : sourcePostUrl;
 		const ownDate = dateTagged ? '' : commissionedAt;
-		// One answer to "is the operator's own URL in that field", read by the
-		// latch recompute just below and by `sharedUrlHeld`, the clash sentence's
-		// snapshot: computed twice, the two could disagree about whose text the
-		// field holds.
+		// Whether the operator's own URL is in that field, for the latch recompute
+		// just below.
 		const sourceHeld = ownSource.trim() !== '';
 		// Each latch is recomputed here, against THIS result, so it describes the
 		// operator's text relative to the record it speaks for. Raised once and
@@ -1107,7 +1096,6 @@
 			sharedCleared = { ...emptied };
 			return wrote;
 		}
-		sharedUrlHeld = sourceHeld;
 		const fields: LookupFields =
 			next.kind === 'results'
 				? prefillForResult(next.data, { sourcePostUrl: ownSource, commissionedAt: ownDate })
@@ -1281,7 +1269,6 @@
 			statusLineKind(sharedFilled, {
 				clash: !!data.sourceClash,
 				edited: sharedEdited,
-				urlHeld: sharedUrlHeld,
 				cleared
 			}),
 			site
@@ -2030,7 +2017,6 @@
 				filled={sharedFilled}
 				edited={sharedEdited}
 				cleared={sharedCleared}
-				sourceUrlHeld={sharedUrlHeld}
 				{appliedArtist}
 				artistSelected={artistTagged}
 				{artistCleared}

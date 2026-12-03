@@ -63,7 +63,6 @@ export interface SourceClash {
 	 * where the row carries none. */
 	thumbnailUrl: string | null;
 	artistName: string | null;
-	uploadedAt: string | null;
 	/** Pixel size of the piece, for the row's meta line. Null on a row saved
 	 * before the columns were filled. */
 	width: number | null;
@@ -634,11 +633,14 @@ export function possibleOfferMatch(matches: LookupMatch[]): LookupMatch | null {
 }
 
 /** What the panel offers from a possible match on somebody else's post: the
- * one artist in the list that account is, or the account as a new artist. */
+ * one artist in the list that account is, or the account as a new artist.
+ * `nameMatches` are the artists whose name matches the handle it would add,
+ * which the panel asks about the way the confident 'new' outcome does. */
 export interface PossibleOffer {
 	match: LookupMatch;
 	artist: ArtistChoice | null;
 	seed: { handle: string; site: LookupSite; linkable: boolean } | null;
+	nameMatches: Array<{ id: number; name: string }>;
 }
 
 /**
@@ -664,11 +666,19 @@ export function possibleOffer(data: LookupResponse): PossibleOffer | null {
 	});
 	if (artists.size > 1) return null;
 	const [known] = artists.values();
-	if (known) return { match: known.match, artist: known.artist, seed: null };
+	if (known) return { match: known.match, artist: known.artist, seed: null, nameMatches: [] };
 	if (!canAddPosterAsArtist(match)) return null;
 	const handle = usableHandle(match);
 	if (!handle) return null;
-	return { match, artist: null, seed: { handle, site: match.site, linkable: LINKABLE_SITES.includes(match.site) } };
+	const linkable = LINKABLE_SITES.includes(match.site);
+	// Read by the row's own index: `nameMatchArtists` goes through the prefill
+	// match, and a possible row is not one until the operator accepts it. Only
+	// where the seed is linkable, as the confident 'unlinked' outcome asks nothing.
+	const index = data.matches.indexOf(match);
+	const nameMatches = linkable
+		? (data.nameMatches.find((h) => h.matchIndex === index)?.artists ?? [])
+		: [];
+	return { match, artist: null, seed: { handle, site: match.site, linkable }, nameMatches };
 }
 
 /**
@@ -1215,9 +1225,23 @@ function clearedOnScreen(held: LookupCleared, edited: LookupEdited): LookupClear
  * move emptied, and the sentence must not claim their own text. Required, not
  * defaulted: a caller with nothing to pass says so with `{}` rather than
  * forgetting the argument exists.
+ *
+ * `artist` says the same move took out the artist a lookup selected. The
+ * sentence then names it beside the fields, as one sentence, and is the artist
+ * sentence alone when no field is left to name.
  */
-export function clearedLine(cleared: LookupCleared, edited: LookupEdited): string | null {
+export function clearedLine(
+	cleared: LookupCleared,
+	edited: LookupEdited,
+	options: { artist?: boolean } = {}
+): string | null {
 	const now = clearedOnScreen(cleared, edited);
+	if (options.artist) {
+		if (now.sourcePostUrl && now.commissionedAt) return m.admin_lookup_announce_shared_cleared_artist();
+		if (now.sourcePostUrl) return m.admin_lookup_announce_shared_cleared_source_artist();
+		if (now.commissionedAt) return m.admin_lookup_announce_shared_cleared_date_artist();
+		return m.admin_lookup_status_artist_moved();
+	}
 	if (now.sourcePostUrl && now.commissionedAt) return m.admin_lookup_announce_shared_cleared();
 	if (now.sourcePostUrl) return m.admin_lookup_announce_shared_cleared_source();
 	if (now.commissionedAt) return m.admin_lookup_announce_shared_cleared_date();
@@ -1232,7 +1256,6 @@ export type StatusLineKind =
 	| 'url_kept'
 	| 'date_kept'
 	| 'clash'
-	| 'clash_kept'
 	| 'clash_emptied'
 	| 'clash_date_url_emptied'
 	| 'url_and_date_emptied'
@@ -1263,12 +1286,10 @@ export type StatusLineKind =
  * too: the field is theirs again, but "left as it was" is still a false report
  * of a field they watched go blank.
  *
- * The clash pair follows the same rule for the URL. `prefillForResult` skips the
- * URL on any clash, whatever the field holds, so "left the source post URL
- * empty" is true only of a field that WAS empty. `urlHeld` says it is not, and
- * picks `clash_kept`, which claims the date and says the URL was not filled
- * without claiming it is empty. A URL this result emptied and the operator has
- * typed back in is not empty either, so it picks `clash_kept` as well.
+ * The clash kinds follow the same rule for the URL. `prefillForResult` skips the
+ * URL on any clash, whatever the field holds, so `clash` claims the date alone
+ * and says nothing about a URL the lookup left alone, empty or the operator's
+ * own. A URL this result CLEARED is still said, by the two emptied clash kinds.
  *
  * `cleared` is the other half of the same honesty. A second lookup keeps the
  * fields the first one filled until its own result lands, so a result with no
@@ -1281,7 +1302,6 @@ export function statusLineKind(
 	options: {
 		clash?: boolean;
 		edited?: LookupEdited;
-		urlHeld?: boolean;
 		cleared?: LookupCleared;
 	} = {}
 ): StatusLineKind {
@@ -1305,15 +1325,12 @@ export function statusLineKind(
 	const url = urlFilled && !edited.sourcePostUrl;
 	const date = dateFilled && !edited.commissionedAt;
 	if (options.clash) {
-		// The clash sentence says the URL was "left empty", which is true of a
-		// field that WAS empty and a false report of one this result just blanked
-		// — the operator watched it go, and only the emptied kind names it.
+		// The clash sentence claims the date alone, which leaves out a URL this
+		// result just blanked — the operator watched it go, and only the emptied
+		// kind names it.
 		if (date) {
 			if (cleared.sourcePostUrl) return 'clash_date_url_emptied';
-			// The snapshot is taken when the prefill runs, so it still says "empty"
-			// about a URL the operator has typed in since — and the field they are
-			// looking at is not empty. The raw emptied flag answers for them.
-			return options.urlHeld || urlWasEmptied ? 'clash_kept' : 'clash';
+			return 'clash';
 		}
 		// A clash with no date to report either. The plain url_emptied sentence
 		// gives "this lookup filled nothing in its place" as the reason, which
@@ -1396,11 +1413,9 @@ export function statusSentence(
 			return m.admin_lookup_status_date_and_url_emptied({ site: label });
 		// The clash sentences are short: the panel's eyebrow says the post is
 		// already a source, and the row above names the post. A source post URL
-		// the lookup left alone, empty or the operator's own, needs no sentence,
-		// so the two kinds that differ only in that say the same thing. One it
-		// CLEARED is still said.
+		// the lookup left alone, empty or the operator's own, needs no sentence.
+		// One it CLEARED is still said.
 		case 'clash':
-		case 'clash_kept':
 			return m.admin_lookup_status_clash();
 		case 'clash_emptied':
 			return m.admin_lookup_announce_shared_cleared_source();
@@ -1422,15 +1437,19 @@ export function statusSentence(
  * and `cleared` says the result took out one an earlier lookup selected.
  *
  * The common case, an artist selected and a date filled, has a sentence of its
- * own. Every other pair is the two existing sentences joined into the one line.
+ * own, and so does a cleared URL beside a cleared artist. Every other pair is
+ * the two existing sentences joined into the one line.
  */
 export function clashStatusLine(
 	kind: StatusLineKind,
 	site: LookupSite | null,
 	artist: { selected?: string | null; cleared?: boolean } = {}
 ): string {
-	if (artist.selected && site && (kind === 'clash' || kind === 'clash_kept')) {
+	if (artist.selected && site && kind === 'clash') {
 		return m.admin_lookup_status_clash_artist_date({ name: artist.selected });
+	}
+	if (!artist.selected && artist.cleared && site && kind === 'clash_emptied') {
+		return m.admin_lookup_announce_shared_cleared_source_artist();
 	}
 	const fields = statusSentence(kind, site);
 	const artistLine = artist.selected

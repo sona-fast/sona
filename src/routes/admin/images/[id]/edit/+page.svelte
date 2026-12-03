@@ -79,11 +79,6 @@
 	// value, and the artist only changes on an explicit click.
 	let lookup = $state<LookupState>({ kind: 'idle' });
 	let lookupFilled = $state<LookupFields>({});
-	// Held-ness of the source post URL at the moment the prefill ran, beside the
-	// record of what it wrote. Read live, the clash sentence flips as the operator
-	// types: clearing a pasted URL afterwards would make the panel say Sona left
-	// the field empty, which the operator did, not Sona.
-	let lookupUrlHeld = $state(false);
 	// The other half of that record: which of the two fields a result EMPTIED,
 	// because the last lookup filled it and this one has no post or no date to
 	// put back (SONA-220). Without it the status line says a field was left as it
@@ -218,7 +213,6 @@
 		twitterTagged = false;
 		furaffinityTagged = false;
 		blueskyTagged = false;
-		lookupUrlHeld = false;
 		lookupCleared = {};
 		sourceTypedIn = false;
 		dateTypedIn = false;
@@ -294,7 +288,6 @@
 		blueskyTagged = false;
 		lookupFilled = {};
 		lookupSeeded = {};
-		lookupUrlHeld = false;
 		lookupCleared = {};
 		sourceTypedIn = false;
 		dateTypedIn = false;
@@ -390,12 +383,9 @@
 		// A field the LAST prefill wrote and the operator has not typed over since
 		// is still the lookup's to replace, so this result reads it as empty and
 		// fills it. Only the tag can tell the two apart, which is why the value is
-		// kept until here rather than blanked when the search started — and why the
-		// clash sentence reads a still-tagged value as nobody's rather than as the
-		// operator's.
+		// kept until here rather than blanked when the search started.
 		const ownSource = sourceTagged ? '' : sourcePostUrl;
 		const ownDate = dateTagged ? '' : commissionedAt;
-		lookupUrlHeld = ownSource.trim() !== '';
 		const fields: LookupFields =
 			next.kind === 'results'
 				? prefillForResult(next.data, { sourcePostUrl: ownSource, commissionedAt: ownDate })
@@ -469,17 +459,21 @@
 		return seed;
 	}
 
+	/** "Use {name}" or "Add {handle} as a new artist" on a possible match is the
+	 * operator's word that the post shows this piece: the result counts as
+	 * confident from here, and the empty fields fill from it the way they do when
+	 * a confident one arrives. Returns whether there was an offer to accept. */
+	function confirmPossible(): boolean {
+		if (lookup.kind !== 'results') return false;
+		const confirmed = withConfirmedPossible(lookup.data);
+		if (confirmed === lookup.data) return false;
+		lookup = { ...lookup, data: confirmed };
+		applyPrefill(lookup);
+		return true;
+	}
+
 	function useLookupArtist(artist: { id: number; name: string }) {
-		// "Use {name}" on a possible match is the operator's word that the post
-		// shows this piece: the result counts as confident from here, and the
-		// empty fields fill from it the way they do when a confident one arrives.
-		if (lookup.kind === 'results') {
-			const confirmed = withConfirmedPossible(lookup.data);
-			if (confirmed !== lookup.data) {
-				lookup = { ...lookup, data: confirmed };
-				applyPrefill(lookup);
-			}
-		}
+		confirmPossible();
 		artistMode = 'existing';
 		// The options were built when the page loaded. An artist created in another
 		// tab since then comes back as a candidate with no option of their own, so
@@ -673,7 +667,6 @@
 						cleared={lookupCleared}
 						seeded={artistMode === 'new' ? lookupSeeded : {}}
 						seedEdited={lookupSeedEdited}
-						sourceUrlHeld={lookupUrlHeld}
 						appliedArtist={artistMode === 'existing' ? appliedArtist : null}
 						editMode
 						variantBlocked={data.hasVariants}
@@ -688,6 +681,9 @@
 							// switched — say it only when this click is what did.
 							const wasExisting = artistMode === 'existing';
 							artistMode = 'new';
+							// Before the seed: the prefill this runs starts a new seed record,
+							// and would drop what the seed below writes.
+							const accepted = confirmPossible();
 							const wrote = seedNewArtist(seed.handle, seed.site, seed.linkable);
 							// A seed that wrote something is announced by the panel's own status
 							// line. An empty handle (the no_match action) writes nothing, so the
@@ -713,8 +709,11 @@
 							else if (seededNothing && artistName.trim() !== '')
 								announcer.say(m.admin_lookup_announce_form_already_open());
 							// Nothing landed in the name field, and both sentences above tell the
-							// operator to type it — so that is where focus goes.
-							if (artistName.trim() === '') {
+							// operator to type it — so that is where focus goes. Accepting an
+							// offer goes there too: the result now reads as confident, which
+							// swaps the button the operator clicked for another, and focus
+							// would otherwise drop to <body> (2.4.3).
+							if (artistName.trim() === '' || accepted) {
 								await tick();
 								artistNameInput?.focus();
 							}

@@ -82,13 +82,6 @@
 		cleared?: LookupCleared;
 		/** `edited`, for the seeded fields — same rule, same reason. */
 		seedEdited?: SeedEdited;
-		/** Whether the source post URL field held anything when the prefill ran.
-		 * Under a clash the prefill skips that field whatever it holds, so this is
-		 * what tells "left it empty" from "left what was already there alone". A
-		 * snapshot, like `filled`, not a live read: the sentence describes what the
-		 * lookup did once, and typing into the field afterwards must not rewrite
-		 * it. */
-		sourceUrlHeld?: boolean;
 		/** The artist currently applied from this result, if any. */
 		appliedArtist?: { id: number; name: string } | null;
 		/** The page selected that artist itself when the result landed, with no
@@ -121,7 +114,6 @@
 		cleared = {},
 		seeded = {},
 		seedEdited = {},
-		sourceUrlHeld = false,
 		appliedArtist = null,
 		artistSelected = false,
 		artistCleared = false,
@@ -176,7 +168,7 @@
 	const otherPoster = $derived(data ? addOtherPosterSeed(data) : null);
 	const siteCount = $derived(data ? new Set(data.matches.map((x) => x.site)).size : 0);
 	const statusKind = $derived(
-		statusLineKind(filled, { clash: !!clash, edited, urlHeld: sourceUrlHeld, cleared })
+		statusLineKind(filled, { clash: !!clash, edited, cleared })
 	);
 	// The one sentence for that kind, from the mapping the upload page's
 	// announcement reads too — picked by hand on either side, the two named
@@ -196,11 +188,14 @@
 	// The row behind the one artist on offer counts too: a strong match from
 	// another site can fill the form while a possible match on the operator's
 	// own post is what names the artist.
-	const possibleCheck = $derived(
-		!!possible ||
-			prefill?.band === 'possible' ||
-			(!!data && !!existing && matchForArtist(data, existing.id)?.band === 'possible')
-	);
+	// A row the operator confirmed by accepting the offer is not asked about
+	// again: that click was the check.
+	const possibleCheck = $derived.by(() => {
+		if (possible) return true;
+		const unchecked = (match: LookupMatch | null | undefined) =>
+			match?.band === 'possible' && match.confirmed !== true;
+		return unchecked(prefill) || (!!data && !!existing && unchecked(matchForArtist(data, existing.id)));
+	});
 	// What the page did to the artist select when this result landed.
 	const artistLine = $derived(
 		artistSelected && appliedArtist
@@ -695,6 +690,15 @@
 								? m.admin_lookup_new({ handle: possible.seed.handle })
 								: m.admin_lookup_unlinked()}
 						</p>
+						<!-- The confident 'new' outcome's name callout, said the same way. -->
+						{#if possible.nameMatches.length}
+							<p class="callout">
+								{m.admin_lookup_name_match({
+									handle: possible.seed.handle,
+									name: possible.nameMatches[0].name
+								})}
+							</p>
+						{/if}
 					{/if}
 				{/if}
 
@@ -994,9 +998,19 @@
 					{@render useArtistAction(possible.artist, true)}
 				{:else if possible?.seed}
 					{@const seed = possible.seed}
-					<button type="button" class="btn btn-primary" onclick={() => onaddnew(seed)}>
-						{m.admin_lookup_add_new({ handle: seed.handle })}
-					</button>
+					{#if possible.nameMatches.length}
+						<!-- The 'new' outcome's name-match pair: Use the artist the name
+						     matches, or add the account instead. Use accepts the offer
+						     the way it does for a known artist. -->
+						{@render useArtistAction(possible.nameMatches[0], true)}
+						<button type="button" class="btn btn-secondary" onclick={() => onaddnew(seed)}>
+							{m.admin_lookup_add_instead()}
+						</button>
+					{:else}
+						<button type="button" class="btn btn-primary" onclick={() => onaddnew(seed)}>
+							{m.admin_lookup_add_new({ handle: seed.handle })}
+						</button>
+					{/if}
 				{/if}
 				<!-- A partial answer can be asked for again where a second send can
 				     come back different, and a refused key is fixed in Settings
