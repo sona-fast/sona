@@ -1592,7 +1592,10 @@ describe('artist-lookup — a possible row by an artist in the list', () => {
 		const { sqlite, platform } = makeEnv({ FUZZYSEARCH_API_KEY: 'k' });
 		sqlite.exec(
 			`INSERT INTO artists (id, name, twitter_url, created_at)
-			 VALUES (7, 'Bird Artist', 'https://twitter.com/birdartist', '2026-01-01');`
+			 VALUES (7, 'Bird Artist', 'https://twitter.com/birdartist', '2026-01-01');
+			 INSERT INTO images (id, title, slug, image_url, source_post_url, parent_image_id, created_at)
+			 VALUES (31, 'Bird piece', 'bird', 'https://cdn/31.png',
+				 'https://twitter.com/birdartist/status/99', NULL, '2026-01-01');`
 		);
 		searchImage.mockResolvedValue({
 			ok: true,
@@ -1613,6 +1616,7 @@ describe('artist-lookup — a possible row by an artist in the list', () => {
 			matches: Array<{ band: string | null }>;
 			localArtists: Array<{ matchIndex: number; artists: Array<{ id: number; name: string }> }>;
 			sourceClash: unknown;
+			possibleClash: { imageId: number } | null;
 		};
 
 		expect(body.matches.map((x) => x.band)).toEqual(['possible']);
@@ -1620,6 +1624,54 @@ describe('artist-lookup — a possible row by an artist in the list', () => {
 			{ matchIndex: 0, artists: [{ id: 7, name: 'Bird Artist', pieces: 0 }] }
 		]);
 		expect(body.sourceClash).toBeNull();
+		// The post is already in the gallery: reported apart, for the accept.
+		expect(body.possibleClash?.imageId).toBe(31);
+	});
+
+	// The artist is named on the FurAffinity row, but the offer is about the
+	// Twitter post the form fills from once it is accepted, so that is the post
+	// checked against the gallery.
+	it('checks the post the offer fills from, not the row that named the artist', async () => {
+		const { sqlite, platform } = makeEnv({ FUZZYSEARCH_API_KEY: 'k' });
+		sqlite.exec(
+			`INSERT INTO artists (id, name, furaffinity_url, created_at)
+			 VALUES (7, 'Bird Artist', 'https://www.furaffinity.net/user/birdartist/', '2026-01-01');
+			 INSERT INTO images (id, title, slug, image_url, source_post_url, parent_image_id, created_at)
+			 VALUES (31, 'Bird piece', 'bird', 'https://cdn/31.png',
+				 'https://twitter.com/birdartist/status/99', NULL, '2026-01-01');`
+		);
+		searchImage.mockResolvedValue({
+			ok: true,
+			matches: [
+				{
+					...FA_EXACT,
+					site: 'Twitter' as const,
+					siteId: '99',
+					handles: ['birdartist'],
+					distance: 4,
+					band: 'possible' as const,
+					postUrl: 'https://twitter.com/birdartist/status/99'
+				},
+				{
+					...FA_EXACT,
+					siteId: '4242',
+					handles: ['birdartist'],
+					distance: 5,
+					band: 'possible' as const,
+					postUrl: 'https://www.furaffinity.net/view/4242/'
+				}
+			]
+		});
+
+		const body = (await (await POST(multipartEvent(platform, pngFile()))).json()) as {
+			matches: Array<{ site: string }>;
+			localArtists: Array<{ matchIndex: number; artists: Array<{ id: number }> }>;
+			possibleClash: { imageId: number } | null;
+		};
+
+		expect(body.matches.map((x) => x.site)).toEqual(['Twitter', 'FurAffinity']);
+		expect(body.localArtists).toEqual([{ matchIndex: 1, artists: [expect.objectContaining({ id: 7 })] }]);
+		expect(body.possibleClash?.imageId).toBe(31);
 	});
 });
 

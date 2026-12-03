@@ -624,16 +624,19 @@ function namesPossibleAccount(match: LookupMatch): boolean {
  * - the possible rows that name anybody name one account between them, read
  *   the way `differingAccounts` reads two sites' spellings of one person. A row
  *   with two handles, or two rows with different ones, is a choice this offer
- *   does not ask for.
+ *   does not ask for. Two Bluesky rows from two DIDs are two accounts however
+ *   alike their handles read; two posts by one DID are still one.
  *
  * The row returned is the one the form would fill from once the offer is
- * accepted, picked the way `pickPrefillMatch` picks among confident rows. The
- * endpoint reads it too, to check that post against the gallery's sources.
+ * accepted, picked the way `pickPrefillMatch` picks among confident rows.
  */
 export function possibleOfferMatch(matches: LookupMatch[]): LookupMatch | null {
 	if (matches.some(isConfident)) return null;
 	const named = matches.filter(namesPossibleAccount);
 	if (new Set(named.flatMap(looseHandles)).size !== 1) return null;
+	// A Bluesky siteId is "{did}/{rkey}".
+	const dids = new Set(named.filter((x) => x.site === 'Bluesky').map((x) => x.siteId.split('/')[0]));
+	if (dids.size > 1) return null;
 	return named.find((x) => x.site !== 'Bluesky') ?? named[0];
 }
 
@@ -654,6 +657,10 @@ export interface PossibleOffer {
  * no possible row, an account that is two artists in the list, or an unknown
  * poster `canAddPosterAsArtist` refuses. The endpoint reads it too, so it looks
  * for a clash on the possible post only when there is an offer to accept.
+ *
+ * `match` is always the `possibleOfferMatch` row, the post the form fills from
+ * once the offer is accepted, so the offer, the clash check and the fill are
+ * about one post. The artist can come from another row that names the account.
  */
 export function possibleOfferPick(
 	matches: LookupMatch[],
@@ -664,17 +671,17 @@ export function possibleOfferPick(
 	| null {
 	const match = possibleOfferMatch(matches);
 	if (!match) return null;
-	const artists = new Map<number, { artist: ArtistChoice; match: LookupMatch }>();
+	const artists = new Map<number, ArtistChoice>();
 	matches.forEach((x, index) => {
 		if (!namesPossibleAccount(x)) return;
 		const hit = localArtists.find((h) => h.matchIndex === index);
 		for (const artist of hit?.artists ?? []) {
-			if (!artists.has(artist.id)) artists.set(artist.id, { artist: { ...artist, site: x.site }, match: x });
+			if (!artists.has(artist.id)) artists.set(artist.id, { ...artist, site: x.site });
 		}
 	});
 	if (artists.size > 1) return null;
 	const [known] = artists.values();
-	if (known) return { match: known.match, artist: known.artist };
+	if (known) return { match, artist: known };
 	if (!canAddPosterAsArtist(match)) return null;
 	const handle = usableHandle(match);
 	if (!handle) return null;
@@ -709,10 +716,10 @@ export function possibleOffer(data: LookupResponse): PossibleOffer | null {
  * named the account count as confident from here on, so the form fills from
  * the post and the panel reads it like any other result. A clash the endpoint
  * found on that post applies now too. Returns the same object when there is no
- * offer to accept.
+ * offer to accept, read by the rule `possibleOffer` and the endpoint use.
  */
 export function withConfirmedPossible(data: LookupResponse): LookupResponse {
-	if (!possibleOfferMatch(data.matches)) return data;
+	if (!possibleOfferPick(data.matches, data.localArtists)) return data;
 	return {
 		...data,
 		matches: data.matches.map((x) => (namesPossibleAccount(x) ? { ...x, confirmed: true } : x)),

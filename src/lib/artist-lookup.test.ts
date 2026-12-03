@@ -3559,19 +3559,97 @@ describe('possibleOffer', () => {
 		expect(offer?.nameMatches).toEqual([{ id: 7, name: 'Moth' }]);
 	});
 
-	// The row the offer is about is the row the form fills from once it is
-	// accepted. Compared by key: accepting clones the rows.
-	it('offers the row that accepting it makes the prefill match', () => {
-		const fa = { ...loose, site: 'FurAffinity' as const, siteId: '888', handles: ['MossFern-Art'] };
-		const sky = { ...loose, site: 'Bluesky' as const, siteId: 'did:plc:x/1', handles: ['mossfern_art'] };
-		const unnamed = { ...loose, siteId: '2', handles: [] };
-		for (const matches of [[loose], [sky, loose], [unnamed, fa, loose], [sky]]) {
-			const data = response({ matches });
-			const offered = possibleOfferMatch(data.matches);
-			const prefill = pickPrefillMatch(withConfirmedPossible(data).matches);
-			expect(offered).not.toBeNull();
-			expect(prefill && matchKey(prefill)).toBe(offered && matchKey(offered));
+	// The post the offer names is the post the form fills from once it is
+	// accepted, whichever row names the local artist: here the hit sits on
+	// another row than that post, and every row has its own URL.
+	it('offers the post that accepting it fills the form from', () => {
+		const fa = {
+			...loose,
+			site: 'FurAffinity' as const,
+			siteId: '888',
+			handles: ['MossFern-Art'],
+			postUrl: 'https://www.furaffinity.net/view/888/'
+		};
+		const sky = {
+			...loose,
+			site: 'Bluesky' as const,
+			siteId: 'did:plc:x/1',
+			handles: ['mossfern_art'],
+			postUrl: 'https://bsky.app/profile/did:plc:x/post/1'
+		};
+		const unnamed = { ...loose, siteId: '2', handles: [], postUrl: 'https://twitter.com/i/status/2' };
+		const cases: Array<{ matches: LookupMatch[]; hitAt: number; post: LookupMatch }> = [
+			{ matches: [sky, loose], hitAt: 1, post: loose },
+			{ matches: [loose, fa], hitAt: 1, post: loose },
+			{ matches: [unnamed, loose, fa], hitAt: 2, post: loose },
+			{ matches: [sky, fa], hitAt: 0, post: fa }
+		];
+		for (const { matches, hitAt, post } of cases) {
+			const data = response({
+				matches,
+				localArtists: [{ matchIndex: hitAt, artists: [{ id: 7, name: 'Moth' }] }]
+			});
+			const offer = possibleOffer(data);
+			expect(offer?.artist).toMatchObject({ id: 7, name: 'Moth' });
+			expect(offer?.match.postUrl).toBe(post.postUrl);
+			const accepted = withConfirmedPossible(data);
+			expect(pickPrefillMatch(accepted.matches)?.postUrl).toBe(post.postUrl);
+			expect(prefillForResult(accepted, empty).sourcePostUrl).toBe(post.postUrl);
 		}
+	});
+
+	// Accepting is the click on an offer, so where the panel offers nobody there
+	// is nothing to accept: an unknown Bluesky poster, or an account that is two
+	// artists in the list.
+	it('accepts nothing where it offers nobody', () => {
+		const sky = { ...loose, site: 'Bluesky' as const, siteId: 'did:plc:x/1', handles: ['inkpaw.example'] };
+		const twoArtists = response({
+			matches: [loose],
+			localArtists: [
+				{
+					matchIndex: 0,
+					artists: [
+						{ id: 7, name: 'Moth' },
+						{ id: 8, name: 'Moth Studio' }
+					]
+				}
+			]
+		});
+		for (const data of [response({ matches: [sky] }), twoArtists]) {
+			expect(possibleOffer(data)).toBeNull();
+			expect(withConfirmedPossible(data)).toBe(data);
+			expect(prefillForResult(withConfirmedPossible(data), empty)).toEqual({});
+		}
+		// An account to add as a new artist is an offer, and accepting it stands.
+		expect(withConfirmedPossible(unknown)).not.toBe(unknown);
+	});
+
+	// Two Bluesky rows from two DIDs are two accounts, however alike the handles
+	// read: one of them being a local artist says nothing about the other.
+	it('reads two Bluesky accounts as two, and two posts by one as one', () => {
+		const a = {
+			...loose,
+			site: 'Bluesky' as const,
+			siteId: 'did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/1',
+			handles: ['inkpaw.example'],
+			postUrl: 'https://bsky.app/profile/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/post/1'
+		};
+		const b = {
+			...loose,
+			site: 'Bluesky' as const,
+			siteId: 'did:plc:bbbbbbbbbbbbbbbbbbbbbbbb/2',
+			handles: ['inkpaw.bsky.social'],
+			postUrl: 'https://bsky.app/profile/did:plc:bbbbbbbbbbbbbbbbbbbbbbbb/post/2'
+		};
+		const hit = [{ matchIndex: 0, artists: [{ id: 7, name: 'Moth' }] }];
+		const two = response({ matches: [a, b], localArtists: hit });
+		expect(possibleOffer(two)).toBeNull();
+		expect(withConfirmedPossible(two)).toBe(two);
+		const same = response({
+			matches: [a, { ...a, siteId: 'did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/2', handles: ['inkpaw.bsky.social'] }],
+			localArtists: hit
+		});
+		expect(possibleOffer(same)?.artist).toMatchObject({ id: 7, name: 'Moth' });
 	});
 
 	it('selects nobody and fills nothing when the result arrives', () => {
@@ -3599,8 +3677,9 @@ describe('possibleOffer', () => {
 		});
 		const offer = possibleOffer(data);
 		expect(offer?.artist).toMatchObject({ id: 7, name: 'Moth' });
-		// The callout names the handle on the row that named the artist.
-		expect(offer?.match).toBe(data.matches[1]);
+		// The artist comes from the row that named them, and the offer is about
+		// the post the form fills from: the Twitter row, not the FurAffinity one.
+		expect(offer?.match).toBe(data.matches[0]);
 	});
 
 	it('stays out of the way of a confident row from any site', () => {

@@ -43,7 +43,6 @@ import {
 } from '$lib/server/skyseek';
 import {
 	creditsSeveral,
-	possibleOfferMatch,
 	possibleOfferPick,
 	type CreditedAccountsHit
 } from '$lib/artist-lookup';
@@ -797,10 +796,10 @@ export const POST: RequestHandler = async ({ request, platform, fetch }) => {
 	// artists, or a poster it cannot add, makes none), which needs localArtists
 	// and so waits for them. Its own try for the reason the one above has.
 	let possibleClash: Awaited<ReturnType<typeof findSourceClash>> = null;
-	const possible = possibleOfferMatch(matches);
-	if (possible && possibleOfferPick(matches, localArtists)) {
+	const possible = possibleOfferPick(matches, localArtists);
+	if (possible) {
 		try {
-			possibleClash = await findSourceClash(db, possible, selfImage, posterHandles);
+			possibleClash = await findSourceClash(db, possible.match, selfImage, posterHandles);
 		} catch {
 			return failure('unavailable', true);
 		}

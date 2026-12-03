@@ -805,7 +805,11 @@
 				primary: boolean,
 				describedby?: string
 			)}
-				{#if appliedArtist && appliedArtist.id === artist.id}
+				<!-- While this result's possible offer stands, the action stays the
+				     offer with its check: an artist the select already holds, from
+				     another file's accepted match, says nothing about this post, and
+				     only the click fills the date and URL from it. -->
+				{#if appliedArtist && appliedArtist.id === artist.id && !possible}
 					<!-- Named so a page can land focus here: creating the artist from the
 					     lookup's dialog destroys the "Add {handle} as a new artist"
 					     button this one replaces, and that button is the dialog's

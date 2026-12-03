@@ -6244,9 +6244,10 @@ test.describe('with a key saved', () => {
 	});
 
 	// "Use Test Artist" is the operator's own pick, so the removal keeps it in the
-	// select, and the panel has to keep saying so: back in a new set it read "Use
-	// Test Artist" over a select that already held them.
-	test('removing the looked-up file outside a new set keeps "Using" on an artist the operator chose', async ({
+	// select. The file that stays has a possible match of its own naming the same
+	// artist, and nobody has checked that post: the panel keeps it an offer with
+	// its check, because accepting it fills the date and URL from that post.
+	test('removing the looked-up file outside a new set keeps the other file\'s possible match an offer', async ({
 		page
 	}) => {
 		await stubLookup(page, possibleBody('mossfern_art', [{ id: 1, name: 'Test Artist' }]));
@@ -6271,6 +6272,53 @@ test.describe('with a key saved', () => {
 		await page.getByRole('button', { name: 'Remove front.png' }).click();
 		await expect(page.getByRole('button', { name: 'Remove front.png' })).toHaveCount(0);
 		await expect(sourceInput(page)).toHaveValue('');
+		await expect(select).toHaveValue('1');
+
+		await expect(async () => {
+			await page.getByRole('radio', { name: 'New piece' }).check();
+		}).toPass({ timeout: 10_000 });
+		await expect(select).toHaveValue('1');
+		const use = panel(page).getByRole('button', { name: 'Use Test Artist' });
+		await expect(use).toBeVisible();
+		await expect(use).toHaveAccessibleDescription(POSSIBLE_CHECK);
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveText(POSSIBLE_CHECK);
+		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toHaveCount(0);
+		await expect(sourceInput(page)).toHaveValue('');
+
+		// The click is the check: it fills from this file's post and says so.
+		await use.click();
+		await expect(sourceInput(page)).toHaveValue(POSSIBLE_POST);
+		await expect(dateInput(page)).toHaveValue('2022-06-21');
+		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toBeVisible();
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveCount(0);
+	});
+
+	// The same removal where the file that stays has a confident result naming
+	// that artist: the panel keeps saying the operator's pick is in use, where it
+	// read "Use Test Artist" over a select that already held them.
+	test('removing the looked-up file outside a new set keeps "Using" on an artist the operator chose', async ({
+		page
+	}) => {
+		await stubLookup(page, possibleBody('mossfern_art', [{ id: 1, name: 'Test Artist' }]));
+		await twoDoneTiles(page);
+		const select = page.locator('select[name="artistId"]');
+		await tileLookup(page).nth(0).click();
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+		await expect(select).toHaveValue('1');
+		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toBeVisible();
+
+		await page.unroute('**/api/admin/artist-lookup');
+		await stubLookup(page, xMatchBody(SECOND_POST));
+		const answered = page.waitForResponse('**/api/admin/artist-lookup');
+		await tileLookup(page).nth(1).click();
+		await answered;
+
+		await expect(async () => {
+			await page.getByRole('radio', { name: 'Add as variants of an existing piece' }).check();
+		}).toPass({ timeout: 10_000 });
+		await expect(page.getByRole('combobox', { name: 'Variant of' })).toBeVisible();
+		await page.getByRole('button', { name: 'Remove front.png' }).click();
+		await expect(page.getByRole('button', { name: 'Remove front.png' })).toHaveCount(0);
 		await expect(select).toHaveValue('1');
 
 		await expect(async () => {
