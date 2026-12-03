@@ -2,6 +2,9 @@ import { describe, it, expect } from 'vitest';
 import {
 	autoSelectArtist,
 	clashStatusLine,
+	possibleOffer,
+	possibleOfferMatch,
+	withConfirmedPossible,
 	LOOKUP_MAX_BYTES,
 	addOtherPosterSeed,
 	bandLabel,
@@ -3462,6 +3465,184 @@ describe('autoSelectArtist', () => {
 			});
 			expect(differingAccounts(data)).not.toBeNull();
 			expect(autoSelectArtist(data)).toBeNull();
+		});
+	});
+});
+
+// A possible match on somebody else's post decides nothing when it arrives. It
+// may still offer the one account it names, and the click on that offer is what
+// makes the row count (SONA-243).
+describe('possibleOffer', () => {
+	const loose = match({
+		site: 'Twitter',
+		siteId: '777',
+		handles: ['mossfern_art'],
+		distance: 5,
+		band: 'possible',
+		postedAt: '2022-06-21T08:00:00Z',
+		postUrl: 'https://twitter.com/mossfern_art/status/777'
+	});
+	const known = response({
+		matches: [loose],
+		localArtists: [{ matchIndex: 0, artists: [{ id: 7, name: 'Moth' }] }]
+	});
+	const unknown = response({ matches: [{ ...loose, handles: ['inkpaw_art'] }] });
+	const empty = { sourcePostUrl: '', commissionedAt: '' };
+
+	it('offers the one artist in the list the account already is', () => {
+		const offer = possibleOffer(known);
+		expect(offer?.artist).toMatchObject({ id: 7, name: 'Moth' });
+		expect(offer?.seed).toBeNull();
+		expect(offer?.match).toBe(known.matches[0]);
+	});
+
+	it('offers an account that is not in the list as a new artist', () => {
+		const offer = possibleOffer(unknown);
+		expect(offer?.artist).toBeNull();
+		expect(offer?.seed).toEqual({ handle: 'inkpaw_art', site: 'Twitter', linkable: true });
+		// A site Sona holds no profile column for seeds a name only.
+		const weasyl = response({ matches: [{ ...loose, site: 'Weasyl', handles: ['inkpaw_art'] }] });
+		expect(possibleOffer(weasyl)?.seed).toEqual({ handle: 'inkpaw_art', site: 'Weasyl', linkable: false });
+	});
+
+	it('selects nobody and fills nothing when the result arrives', () => {
+		for (const data of [known, unknown]) {
+			expect(autoSelectArtist(data)).toBeNull();
+			expect(prefillForResult(data, empty)).toEqual({});
+			expect(resolveOutcome(data)).toBe('none');
+			expect(candidateArtists(data)).toEqual([]);
+			expect(strictestRating(data.matches)).toBeNull();
+		}
+	});
+
+	it('offers nobody when the possible rows name two different accounts', () => {
+		const other = { ...loose, site: 'FurAffinity' as const, siteId: '888', handles: ['inkpaw_art'] };
+		expect(possibleOffer(response({ matches: [loose, other] }))).toBeNull();
+		// Two handles on one row are two accounts as well.
+		expect(possibleOffer(response({ matches: [{ ...loose, handles: ['mossfern_art', 'inkpaw_art'] }] }))).toBeNull();
+	});
+
+	it('reads two sites spelling one account as one account', () => {
+		const fa = { ...loose, site: 'FurAffinity' as const, siteId: '888', handles: ['MossFern-Art'] };
+		const data = response({
+			matches: [loose, fa],
+			localArtists: [{ matchIndex: 1, artists: [{ id: 7, name: 'Moth' }] }]
+		});
+		const offer = possibleOffer(data);
+		expect(offer?.artist).toMatchObject({ id: 7, name: 'Moth' });
+		// The callout names the handle on the row that named the artist.
+		expect(offer?.match).toBe(data.matches[1]);
+	});
+
+	it('stays out of the way of a confident row from any site', () => {
+		const sure = match({ site: 'e621', siteId: '5', handles: ['somebody'] });
+		const data = response({
+			matches: [sure, loose],
+			localArtists: [{ matchIndex: 1, artists: [{ id: 7, name: 'Moth' }] }]
+		});
+		expect(possibleOffer(data)).toBeNull();
+		expect(possibleOfferMatch(data.matches)).toBeNull();
+		// And the confident row reads as it always did.
+		expect(resolveOutcome(data)).toBe('unlinked');
+		expect(pickPrefillMatch(data.matches)).toBe(sure);
+		expect(withConfirmedPossible(data)).toBe(data);
+	});
+
+	it("leaves a possible match on the operator's own post as it was", () => {
+		const own: LookupMatch = {
+			...loose,
+			site: 'Bluesky',
+			siteId: 'did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/3mwwswjznmk25',
+			handles: ['mossfern.example'],
+			creditedDids: ['did:plc:bbbbbbbbbbbbbbbbbbbbbbbb']
+		};
+		const data = response({
+			matches: [own],
+			localArtists: [{ matchIndex: 0, artists: [{ id: 7, name: 'Moth' }] }]
+		});
+		expect(possibleOffer(data)).toBeNull();
+		expect(autoSelectArtist(data)).toEqual({ id: 7, name: 'Moth' });
+		expect(prefillForResult(data, empty)).toEqual({ commissionedAt: '2022-06-21' });
+	});
+
+	it('offers nobody when one account is two artists in the list', () => {
+		const data = response({
+			matches: [loose],
+			localArtists: [
+				{
+					matchIndex: 0,
+					artists: [
+						{ id: 7, name: 'Moth' },
+						{ id: 8, name: 'Moth Studio' }
+					]
+				}
+			]
+		});
+		expect(possibleOffer(data)).toBeNull();
+	});
+
+	it('offers an unknown Bluesky poster to nobody, and a known one as that artist', () => {
+		const sky = { ...loose, site: 'Bluesky' as const, handles: ['inkpaw.example'] };
+		expect(possibleOffer(response({ matches: [sky] }))).toBeNull();
+		const data = response({
+			matches: [sky],
+			localArtists: [{ matchIndex: 0, artists: [{ id: 7, name: 'Moth' }] }]
+		});
+		expect(possibleOffer(data)?.artist).toMatchObject({ id: 7 });
+	});
+
+	it('offers nobody from a row with no distance or no handle', () => {
+		expect(possibleOffer(response({ matches: [{ ...loose, distance: null, band: null }] }))).toBeNull();
+		expect(possibleOffer(response({ matches: [{ ...loose, handles: [] }] }))).toBeNull();
+	});
+
+	describe('once the operator accepts it', () => {
+		it('fills the form from that post and names the artist like a confident match', () => {
+			const data = withConfirmedPossible(known);
+			expect(data).not.toBe(known);
+			expect(prefillForResult(data, empty)).toEqual({
+				sourcePostUrl: 'https://twitter.com/mossfern_art/status/777',
+				commissionedAt: '2022-06-21'
+			});
+			expect(resolveOutcome(data)).toBe('existing');
+			expect(candidateArtists(data).map((a) => a.id)).toEqual([7]);
+			expect(possibleOffer(data)).toBeNull();
+			// The result the endpoint sent is not changed under the panel.
+			expect(known.matches[0].confirmed).toBeUndefined();
+		});
+
+		it('never writes over what the operator typed', () => {
+			const data = withConfirmedPossible(known);
+			expect(
+				prefillForResult(data, { sourcePostUrl: 'https://art.example/1', commissionedAt: '2020-01-01' })
+			).toEqual({});
+		});
+
+		it('applies the clash the endpoint found on that post, and fills no source link', () => {
+			const possibleClash = {
+				imageId: 4,
+				title: 'Beach',
+				isVariant: false,
+				parentImageId: null,
+				variantCount: 0,
+				thumbnailUrl: null,
+				artistName: null,
+				uploadedAt: null,
+				width: null,
+				height: null
+			};
+			const waiting = response({ ...known, possibleClash });
+			// Not a clash while it is only an offer.
+			expect(waiting.sourceClash).toBeNull();
+			const data = withConfirmedPossible(waiting);
+			expect(data.sourceClash).toEqual(possibleClash);
+			expect(prefillForResult(data, empty)).toEqual({ commissionedAt: '2022-06-21' });
+		});
+
+		it('records an artist created from the offer on the accepted row', () => {
+			const data = withCreatedArtist(withConfirmedPossible(unknown), { id: 9, name: 'Inkpaw' }, 'inkpaw_art');
+			expect(resolveOutcome(data)).toBe('existing');
+			expect(candidateArtists(data).map((a) => a.id)).toEqual([9]);
 		});
 	});
 });

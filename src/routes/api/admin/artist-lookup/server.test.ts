@@ -1529,6 +1529,42 @@ describe('artist-lookup — source-post clash', () => {
 		const none = await POST(multipartEvent(platform, pngFile()));
 		expect(((await none.json()) as { sourceClash: unknown }).sourceClash).toBeNull();
 	});
+
+	// A possible match fills nothing until the operator accepts its offer, so
+	// its clash is reported apart from `sourceClash`, which opens the clash panel
+	// as soon as the result lands.
+	it('reports a possible match\'s clash apart, for when its offer is accepted', async () => {
+		const { platform } = clashSetup();
+		searchImage.mockResolvedValue({
+			ok: true,
+			matches: [{ ...FA_EXACT, distance: 5, band: 'possible' }]
+		});
+		const res = await POST(multipartEvent(platform, pngFile()));
+		const body = (await res.json()) as { sourceClash: unknown; possibleClash: unknown };
+		expect(body.sourceClash).toBeNull();
+		expect(body.possibleClash).toMatchObject({ imageId: 1, title: 'Sparky at the beach' });
+	});
+
+	it('reports no possible clash beside a confident match, or on a post nothing shares', async () => {
+		const { platform } = clashSetup();
+		const confident = await POST(multipartEvent(platform, pngFile()));
+		expect(((await confident.json()) as { possibleClash: unknown }).possibleClash).toBeNull();
+
+		searchImage.mockResolvedValue({
+			ok: true,
+			matches: [
+				{
+					...FA_EXACT,
+					distance: 5,
+					band: 'possible',
+					siteId: '55555',
+					postUrl: 'https://www.furaffinity.net/view/55555/'
+				}
+			]
+		});
+		const unshared = await POST(multipartEvent(platform, pngFile()));
+		expect(((await unshared.json()) as { possibleClash: unknown }).possibleClash).toBeNull();
+	});
 });
 
 // SONA-243: the same click searches Skyseek for Bluesky posts of the picture.

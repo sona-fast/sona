@@ -22,6 +22,7 @@
 		runLookup,
 		sentAfterApplyThrew,
 		strictestRating,
+		withConfirmedPossible,
 		type LookupCleared,
 		type LookupFields,
 		type LookupSite,
@@ -469,6 +470,16 @@
 	}
 
 	function useLookupArtist(artist: { id: number; name: string }) {
+		// "Use {name}" on a possible match is the operator's word that the post
+		// shows this piece: the result counts as confident from here, and the
+		// empty fields fill from it the way they do when a confident one arrives.
+		if (lookup.kind === 'results') {
+			const confirmed = withConfirmedPossible(lookup.data);
+			if (confirmed !== lookup.data) {
+				lookup = { ...lookup, data: confirmed };
+				applyPrefill(lookup);
+			}
+		}
 		artistMode = 'existing';
 		// The options were built when the page loaded. An artist created in another
 		// tab since then comes back as a candidate with no option of their own, so

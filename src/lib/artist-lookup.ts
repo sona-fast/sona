@@ -26,6 +26,11 @@ export interface LookupMatch {
 	/** Set on a Bluesky row built from one of the operator's own posts: the
 	 * accounts that post credits. `handles` are then theirs, not the poster's. */
 	creditedDids?: string[];
+	/** Set in the browser only, on a possible match the operator accepted by
+	 * clicking the offer it made (see `possibleOffer`). The click is their word
+	 * that the post shows the piece, so the row then counts as confident. The
+	 * endpoint never sends it. */
+	confirmed?: boolean;
 }
 
 /** Local artists a single match points at, by its index in `matches`. `pieces`
@@ -76,6 +81,10 @@ export interface LookupResponse {
 	 * and such a row then offers nobody, as it did. */
 	creditedAccounts?: CreditedAccountsHit[];
 	sourceClash: SourceClash | null;
+	/** The same finding for the post a possible offer would fill from, held
+	 * apart because nothing is filled until the operator accepts the offer.
+	 * `withConfirmedPossible` moves it into `sourceClash` then. */
+	possibleClash?: SourceClash | null;
 	/** Whether Skyseek answered, so Bluesky was searched along with the sites
 	 * FuzzySearch covers. The no-match sentence reads it, because "nothing
 	 * matched" must not name a site nobody looked at, and so does the results
@@ -246,10 +255,13 @@ export const RATING_ORDER: readonly LookupRating[] = ['general', 'mature', 'adul
  * somebody. Bluesky re-encodes what it serves, so the operator's own copy of a
  * piece often comes back a few bits off, and the credit is the operator's own
  * word rather than a guess from who posted the picture. A stranger's post at
- * the same distance still decides nothing. */
-export function isConfident(match: Pick<LookupMatch, 'band' | 'creditedDids'>): boolean {
+ * the same distance still decides nothing, until the operator accepts the
+ * offer it makes: `confirmed` is that click (see `possibleOffer`). */
+export function isConfident(
+	match: Pick<LookupMatch, 'band' | 'creditedDids' | 'confirmed'>
+): boolean {
 	if (match.band === 'exact' || match.band === 'strong') return true;
-	return match.band === 'possible' && isCredited(match);
+	return match.band === 'possible' && (isCredited(match) || match.confirmed === true);
 }
 
 /** The strictest rating across the confident matches, with the sites carrying
@@ -592,6 +604,87 @@ function severalCreditAnother(data: LookupResponse, artistId: number): boolean {
 		if (!match || !isConfident(match) || !creditsSeveral(match)) return false;
 		return hit.accounts.some((account) => account.artists.some((a) => a.id !== artistId));
 	});
+}
+
+/** A possible row that names somebody and is still only a lead. */
+function namesPossibleAccount(match: LookupMatch): boolean {
+	return match.band === 'possible' && !isConfident(match) && looseHandles(match).length > 0;
+}
+
+/**
+ * The post a possible offer is about, or null when the possible rows offer
+ * nobody. They offer somebody only when nothing better does and they agree:
+ *
+ * - no row is confident. A confident row from any site decides the result, and
+ *   the possible rows beside it stay a list to look at.
+ * - the possible rows that name anybody name one account between them, read
+ *   the way `differingAccounts` reads two sites' spellings of one person. A row
+ *   with two handles, or two rows with different ones, is a choice this offer
+ *   does not ask for.
+ *
+ * The row returned is the one the form would fill from once the offer is
+ * accepted, picked the way `pickPrefillMatch` picks among confident rows. The
+ * endpoint reads it too, to check that post against the gallery's sources.
+ */
+export function possibleOfferMatch(matches: LookupMatch[]): LookupMatch | null {
+	if (matches.some(isConfident)) return null;
+	const named = matches.filter(namesPossibleAccount);
+	if (new Set(named.flatMap(looseHandles)).size !== 1) return null;
+	return named.find((x) => x.site !== 'Bluesky') ?? named[0];
+}
+
+/** What the panel offers from a possible match on somebody else's post: the
+ * one artist in the list that account is, or the account as a new artist. */
+export interface PossibleOffer {
+	match: LookupMatch;
+	artist: ArtistChoice | null;
+	seed: { handle: string; site: LookupSite; linkable: boolean } | null;
+}
+
+/**
+ * The offer a result with no confident row still makes (see
+ * `possibleOfferMatch`). Nothing is selected or filled for it: the button is
+ * the whole of it until the operator clicks, and `withConfirmedPossible` is
+ * what the click does.
+ *
+ * An account that is two artists in the list offers nobody, because choosing
+ * between them needs a pick list. An unknown Bluesky poster offers nobody
+ * either, on any band (see `canAddPosterAsArtist`).
+ */
+export function possibleOffer(data: LookupResponse): PossibleOffer | null {
+	const match = possibleOfferMatch(data.matches);
+	if (!match) return null;
+	const artists = new Map<number, { artist: ArtistChoice; match: LookupMatch }>();
+	data.matches.forEach((x, index) => {
+		if (!namesPossibleAccount(x)) return;
+		const hit = data.localArtists.find((h) => h.matchIndex === index);
+		for (const artist of hit?.artists ?? []) {
+			if (!artists.has(artist.id)) artists.set(artist.id, { artist: { ...artist, site: x.site }, match: x });
+		}
+	});
+	if (artists.size > 1) return null;
+	const [known] = artists.values();
+	if (known) return { match: known.match, artist: known.artist, seed: null };
+	if (!canAddPosterAsArtist(match)) return null;
+	const handle = usableHandle(match);
+	if (!handle) return null;
+	return { match, artist: null, seed: { handle, site: match.site, linkable: LINKABLE_SITES.includes(match.site) } };
+}
+
+/**
+ * The result once the operator has accepted its possible offer: the rows that
+ * named the account count as confident from here on, so the form fills from
+ * the post and the panel reads it like any other result. A clash the endpoint
+ * found on that post applies now too. Returns the same object when there is no
+ * offer to accept.
+ */
+export function withConfirmedPossible(data: LookupResponse): LookupResponse {
+	if (!possibleOfferMatch(data.matches)) return data;
+	return {
+		...data,
+		matches: data.matches.map((x) => (namesPossibleAccount(x) ? { ...x, confirmed: true } : x)),
+		sourceClash: data.possibleClash ?? data.sourceClash
+	};
 }
 
 export type LookupOutcome = 'existing' | 'ambiguous' | 'credited' | 'new' | 'unlinked' | 'none';
@@ -1635,6 +1728,7 @@ export async function stateFromResponse(res: Response): Promise<LookupState> {
 			nameMatches: remapHits(data.nameMatches, indexMap),
 			creditedAccounts: remapCredited(data.creditedAccounts, indexMap),
 			sourceClash: data.sourceClash ?? null,
+			possibleClash: data.possibleClash ?? null,
 			blueskySearched: data.blueskySearched === true,
 			fuzzysearchFailure,
 			skyseekFailure

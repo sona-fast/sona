@@ -41,7 +41,7 @@ import {
 	type SkyseekFailure,
 	type SkyseekMatch
 } from '$lib/server/skyseek';
-import { creditsSeveral, type CreditedAccountsHit } from '$lib/artist-lookup';
+import { creditsSeveral, possibleOfferMatch, type CreditedAccountsHit } from '$lib/artist-lookup';
 import type { RequestHandler } from './$types';
 
 // POST /api/admin/artist-lookup  (admin-only via hooks — everything under /api
@@ -702,6 +702,10 @@ export const POST: RequestHandler = async ({ request, platform, fetch }) => {
 	}[];
 	const pieceCounts = new Map<number, number>();
 	let sourceClash: Awaited<ReturnType<typeof findSourceClash>>;
+	// The same check for the post a possible offer would fill from. Kept apart:
+	// nothing is filled from that post until the operator accepts the offer, and
+	// the panel must not open as a clash over a match it has not vouched for.
+	let possibleClash: Awaited<ReturnType<typeof findSourceClash>> = null;
 	try {
 		// The whole artist table, and the piece counts below, are only ever read
 		// against a match — so a no-match answer reads neither. Same guard on both,
@@ -735,12 +739,10 @@ export const POST: RequestHandler = async ({ request, platform, fetch }) => {
 			for (const row of counted)
 				if (row.artistId !== null) pieceCounts.set(row.artistId, row.pieces);
 		}
-		sourceClash = await findSourceClash(
-			db,
-			matches,
-			selfImage,
-			bluesky.ok ? bluesky.posterHandles : new Map()
-		);
+		const posterHandles = bluesky.ok ? bluesky.posterHandles : new Map<string, string>();
+		sourceClash = await findSourceClash(db, pickPrefillMatch(matches), selfImage, posterHandles);
+		const possible = possibleOfferMatch(matches);
+		if (possible) possibleClash = await findSourceClash(db, possible, selfImage, posterHandles);
 	} catch {
 		// The fault is the database's, whatever FuzzySearch said: answering its
 		// reason here would send the operator to fix a key or a file for a read
@@ -796,6 +798,7 @@ export const POST: RequestHandler = async ({ request, platform, fetch }) => {
 		nameMatches,
 		creditedAccounts,
 		sourceClash,
+		possibleClash,
 		// False is "Skyseek did not answer". An empty list is an answer.
 		blueskySearched: bluesky.ok,
 		// Why it did not, so the panel offers Try again only where a second send
@@ -811,11 +814,10 @@ export const POST: RequestHandler = async ({ request, platform, fetch }) => {
  * UI can warn before the operator uploads a duplicate. */
 async function findSourceClash(
 	db: ReturnType<typeof getDb>,
-	matches: LookupMatch[],
+	prefill: LookupMatch | null,
 	selfImage: { id: number; parentImageId: number | null } | null,
 	posterHandles: Map<string, string>
 ) {
-	const prefill = pickPrefillMatch(matches);
 	if (!prefill) return null;
 	const target = normalizeSourceUrl(prefill.postUrl);
 	if (!target) return null;

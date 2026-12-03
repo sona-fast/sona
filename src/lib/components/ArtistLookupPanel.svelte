@@ -33,6 +33,7 @@
 		namesNoSite,
 		noMatchCanRetry,
 		pickPrefillMatch,
+		possibleOffer,
 		postDateToInput,
 		ratingLabel,
 		resolveOutcome,
@@ -149,6 +150,10 @@
 	const crossSite = $derived(data ? isCrossSiteAmbiguity(data) : false);
 	const nameHits = $derived(data ? nameMatchArtists(data) : []);
 	const clash = $derived(data?.sourceClash ?? null);
+	// The one account the possible rows name, when no confident row offers
+	// anybody. The button is all it does: the pages fill the form from that post
+	// only once the operator clicks, and the result then reads as confident.
+	const possible = $derived(data ? possibleOffer(data) : null);
 	// A result one of the two services did not contribute to. The rows are real
 	// and everything below works on them; the notice says which sites they do not
 	// cover, so a short list is not read as the whole search.
@@ -192,7 +197,8 @@
 	// another site can fill the form while a possible match on the operator's
 	// own post is what names the artist.
 	const possibleCheck = $derived(
-		prefill?.band === 'possible' ||
+		!!possible ||
+			prefill?.band === 'possible' ||
 			(!!data && !!existing && matchForArtist(data, existing.id)?.band === 'possible')
 	);
 	// What the page did to the artist select when this result landed.
@@ -670,6 +676,25 @@
 								? m.admin_lookup_unlinked_bluesky({ handle })
 								: m.admin_lookup_unlinked()}
 						</p>
+					{:else if possible?.artist}
+						<!-- A possible match's offer reads like a confident one's. The
+						     check under it is what tells the two apart. -->
+						<p class="outcome">
+							<Check size={14} aria-hidden="true" />
+							{possible.match.handles.length > 1
+								? m.admin_lookup_existing_no_handle({ name: possible.artist.name })
+								: m.admin_lookup_existing({
+										handle: matchHandle(possible.match),
+										name: possible.artist.name
+									})}
+						</p>
+					{:else if possible?.seed}
+						<p class="outcome">
+							<Info size={14} aria-hidden="true" />
+							{possible.seed.linkable
+								? m.admin_lookup_new({ handle: possible.seed.handle })
+								: m.admin_lookup_unlinked()}
+						</p>
 					{/if}
 				{/if}
 
@@ -964,6 +989,13 @@
 						onclick={() => onaddnew({ handle, site: prefill.site, linkable: false })}
 					>
 						{m.admin_lookup_add_new({ handle })}
+					</button>
+				{:else if possible?.artist}
+					{@render useArtistAction(possible.artist, true)}
+				{:else if possible?.seed}
+					{@const seed = possible.seed}
+					<button type="button" class="btn btn-primary" onclick={() => onaddnew(seed)}>
+						{m.admin_lookup_add_new({ handle: seed.handle })}
 					</button>
 				{/if}
 				<!-- A partial answer can be asked for again where a second send can

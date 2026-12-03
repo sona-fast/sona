@@ -1519,6 +1519,234 @@ test.describe('with a key saved', () => {
 		);
 	});
 
+	// A possible match on somebody else's post (SONA-243). It used to show the
+	// row and Close alone. It now offers the one account it names, and fills
+	// nothing until the operator clicks.
+	const POSSIBLE_POST = 'https://twitter.com/mossfern_art/status/1540000000000000001';
+	/** One Twitter row, a few bits off, by a made-up account. `artists` are the
+	 * local artists that account is. */
+	function possibleBody(
+		handle: string,
+		artists: Array<{ id: number; name: string }>,
+		over: Record<string, unknown> = {}
+	) {
+		return matchedBody({
+			matches: [
+				{
+					site: 'Twitter',
+					siteId: '1540000000000000001',
+					handles: [handle],
+					distance: 5,
+					band: 'possible',
+					postedAt: '2022-06-21T08:00:00Z',
+					rating: 'general',
+					postUrl: POSSIBLE_POST
+				}
+			],
+			localArtists: artists.length ? [{ matchIndex: 0, artists }] : [],
+			...over
+		});
+	}
+	const POSSIBLE_CHECK =
+		'This is a possible match. Open the post to check that it shows this piece.';
+	/** Nothing on the form came from the lookup. */
+	async function expectNothingFilled(page: Page) {
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('');
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(dateInput(page)).toHaveValue('');
+		await expect(page.locator('#artist-lookup-tag')).toHaveCount(0);
+		await expect(page.locator('#source-lookup-tag')).toHaveCount(0);
+		await expect(page.locator('#commissioned-lookup-tag')).toHaveCount(0);
+	}
+
+	test('a possible match by an artist in the list offers Use, and fills on the click', async ({
+		page
+	}, testInfo) => {
+		await stubLookup(page, possibleBody('mossfern_art', [{ id: 1, name: 'Test Artist' }]));
+		await oneDoneTile(page);
+		await pill(page).click();
+
+		await expect(panel(page).locator('.outcome')).toHaveText(
+			'mossfern_art is already in your artist list as Test Artist.'
+		);
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveText(POSSIBLE_CHECK);
+		await expect(footerButtons(page)).toHaveText(['Use Test Artist', 'Close']);
+		// The offer is all the result did.
+		await expectNothingFilled(page);
+		await expect(panel(page).locator('p.lookup-status')).toHaveText([POSSIBLE_CHECK]);
+		await testInfo.attach('possible-known-artist', {
+			body: await panel(page).screenshot(),
+			contentType: 'image/png'
+		});
+
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+
+		// The click sets the artist as the operator's own pick, and fills the two
+		// fields from that post with their tags.
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('1');
+		await expect(page.locator('#artist-lookup-tag')).toHaveCount(0);
+		await expect(sourceInput(page)).toHaveValue(POSSIBLE_POST);
+		await expect(dateInput(page)).toHaveValue('2022-06-21');
+		await expect(page.locator('#source-lookup-tag')).toHaveText('From lookup');
+		await expect(page.locator('#commissioned-lookup-tag')).toHaveText('From lookup');
+		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toBeFocused();
+		await expect(panel(page)).toContainText(
+			'Sona filled the source post URL and commissioned date from the Twitter post. You can change both before you save.'
+		);
+		await testInfo.attach('possible-known-artist-used', {
+			body: await panel(page).screenshot(),
+			contentType: 'image/png'
+		});
+	});
+
+	test('a possible match by an unknown account offers it as a new artist, and fills once it is saved', async ({
+		page
+	}, testInfo) => {
+		let creates = 0;
+		await page.route('**/api/artists', (route) => {
+			if (route.request().method() !== 'POST') return route.continue();
+			creates += 1;
+			return route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({ id: 78, name: 'inkpaw_art' })
+			});
+		});
+		await stubLookup(page, possibleBody('inkpaw_art', []));
+		await oneDoneTile(page);
+		await pill(page).click();
+
+		await expect(panel(page).locator('.outcome')).toHaveText(
+			"inkpaw_art isn't in your artist list yet."
+		);
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveText(POSSIBLE_CHECK);
+		await expect(footerButtons(page)).toHaveText(['Add inkpaw_art as a new artist', 'Close']);
+		await expectNothingFilled(page);
+		await testInfo.attach('possible-new-artist', {
+			body: await panel(page).screenshot(),
+			contentType: 'image/png'
+		});
+
+		const addNew = panel(page).getByRole('button', { name: 'Add inkpaw_art as a new artist' });
+		await addNew.click();
+		await expect(page.locator('#new-artist-name')).toHaveValue('inkpaw_art');
+		// Opening the dialog is not the answer yet.
+		await expect(sourceInput(page)).toHaveValue('');
+		await page.getByRole('button', { name: 'Create Artist' }).click();
+
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('78');
+		await expect(sourceInput(page)).toHaveValue(POSSIBLE_POST);
+		await expect(dateInput(page)).toHaveValue('2022-06-21');
+		await expect(page.locator('#source-lookup-tag')).toHaveText('From lookup');
+		await expect(page.locator('#commissioned-lookup-tag')).toHaveText('From lookup');
+		// The offer is gone, so a second click cannot make the artist twice.
+		await expect(addNew).toHaveCount(0);
+		await expect(panel(page).getByRole('button', { name: 'Using inkpaw_art' })).toBeFocused();
+		expect(creates).toBe(1);
+	});
+
+	test('accepting a possible match leaves what the operator typed alone', async ({ page }) => {
+		await stubLookup(page, possibleBody('mossfern_art', [{ id: 1, name: 'Test Artist' }]));
+		await oneDoneTile(page);
+		await dateInput(page).fill('2020-01-02');
+		await page.locator('select[name="artistId"]').selectOption('2');
+		await pill(page).click();
+		await expect(panel(page).getByRole('button', { name: 'Use Test Artist' })).toBeVisible();
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('2');
+
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('1');
+		await expect(dateInput(page)).toHaveValue('2020-01-02');
+		await expect(page.locator('#commissioned-lookup-tag')).toHaveCount(0);
+		await expect(sourceInput(page)).toHaveValue(POSSIBLE_POST);
+		await expect(page.locator('#source-lookup-tag')).toHaveText('From lookup');
+	});
+
+	// The endpoint checks that post against the gallery and holds the answer
+	// until the offer is accepted. The source link then stays out, as on any
+	// clash, and the panel offers the variant.
+	test('accepting a possible match on a post already in the gallery fills no source link', async ({
+		page
+	}) => {
+		await stubLookup(
+			page,
+			possibleBody('mossfern_art', [{ id: 1, name: 'Test Artist' }], {
+				possibleClash: sourceClash(1, 'Test Image')
+			})
+		);
+		await oneDoneTile(page);
+		await pill(page).click();
+		// Not a clash while it is only an offer.
+		await expect(panel(page).locator('.lookup-eyebrow')).toHaveText('Found on 1 site');
+		await expect(footerButtons(page)).toHaveText(['Use Test Artist', 'Close']);
+
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+
+		await expect(panel(page).locator('.lookup-eyebrow')).toHaveText('Source already in your gallery');
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('1');
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(dateInput(page)).toHaveValue('2022-06-21');
+		await expect(footerButtons(page)).toHaveText(['Add as a variant', 'Using Test Artist', 'Close']);
+		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toBeFocused();
+	});
+
+	test('possible matches by two different accounts stay a list, as does one beside a confident match', async ({
+		page
+	}) => {
+		const two = possibleBody('mossfern_art', [{ id: 1, name: 'Test Artist' }]);
+		two.matches.push({
+			...two.matches[0],
+			site: 'FurAffinity',
+			siteId: '424242',
+			handles: ['inkpaw_art'],
+			postUrl: 'https://www.furaffinity.net/view/424242/'
+		});
+		await stubLookup(page, two);
+		await oneDoneTile(page);
+		await pill(page).click();
+		await expect(panel(page).locator('.match-list > li')).toHaveCount(2);
+		await expect(footerButtons(page)).toHaveText(['Close']);
+		await expect(panel(page).locator('.outcome')).toHaveCount(0);
+		await expectNothingFilled(page);
+
+		// A confident row decides the result. The possible row beside it names an
+		// artist in the list and still offers nobody.
+		const beside = matchedBody({ localArtists: [] });
+		beside.matches.push(two.matches[0]);
+		beside.localArtists = [{ matchIndex: 1, artists: [{ id: 2, name: 'Avatar Artist' }] }];
+		await stubLookup(page, beside);
+		await pill(page).click();
+		await expect(footerButtons(page)).toHaveText(['Add kuttoya as a new artist', 'Close']);
+		await expect(panel(page).getByRole('button', { name: /Avatar Artist/ })).toHaveCount(0);
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('');
+		await expect(sourceInput(page)).toHaveValue(POST_URL);
+	});
+
+	// The edit page mounts the same panel. The button sets the artist there the
+	// way "Use {name}" always has, and the click fills only what is empty.
+	test('the edit page offers the artist of a possible match too', async ({ page }) => {
+		await stubLookup(page, possibleBody('mossfern_art', [{ id: 1, name: 'Test Artist' }]));
+		await gotoEditHydrated(page);
+		const select = page.locator('select[name="artistId"]');
+		await expect(select).toHaveValue('2');
+		await expect(sourceInput(page)).toHaveValue('');
+
+		await pill(page).click();
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveText(POSSIBLE_CHECK);
+		await expect(footerButtons(page)).toHaveText(['Use Test Artist', 'Close']);
+		await expect(select).toHaveValue('2');
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(dateInput(page)).toHaveValue('');
+
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+		await expect(select).toHaveValue('1');
+		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toBeFocused();
+		await expect(sourceInput(page)).toHaveValue(POSSIBLE_POST);
+		await expect(page.locator('#source-lookup-tag')).toHaveText('From lookup');
+		await expect(dateInput(page)).toHaveValue('2022-06-21');
+	});
+
 	test('a lookup never replaces an artist the operator already picked', async ({ page }) => {
 		await stubLookup(page, creditedKnownBody());
 		await oneDoneTile(page);

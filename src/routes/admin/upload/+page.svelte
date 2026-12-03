@@ -19,6 +19,7 @@
 		pickPrefillMatch,
 		prefillForResult,
 		autoSelectArtist,
+		withConfirmedPossible,
 		resultKeepsLastPrefill,
 		profileUrlFor,
 		seedColumn,
@@ -528,6 +529,10 @@
 			}
 			return;
 		}
+		// An artist added from a possible match accepts that match, like "Use
+		// {name}" does. The select already holds the new artist as the operator's
+		// own pick, which the fill never replaces.
+		confirmPossible(tile);
 		tile.lookup = { ...tile.lookup, data: withCreatedArtist(tile.lookup.data, artist, seedHandle) };
 		// That swap destroys the button the dialog captured as its opener, so its
 		// onDestroy has nothing connected to restore focus to and the operator
@@ -1361,7 +1366,25 @@
 		onParentChanged(index);
 	}
 
+	/** Accept a possible match's offer on the parent tile: the click is the
+	 * operator's word that the post shows this piece, so the result counts as
+	 * confident from here and the two fields fill from it under the rules every
+	 * result follows. Nothing was filled when it arrived. Returns whether there
+	 * was an offer to accept. */
+	function confirmPossible(tile: Tile | null): boolean {
+		if (!tile || tile.lookup.kind !== 'results') return false;
+		const confirmed = withConfirmedPossible(tile.lookup.data);
+		if (confirmed === tile.lookup.data) return false;
+		tile.lookup = { ...tile.lookup, data: confirmed };
+		if (isParent(tile.key)) applyShared(tile.lookup);
+		return true;
+	}
+
 	function useLookupArtist(artist: { id: number; name: string }) {
+		// "Use {name}" on a possible match fills the form from that post too.
+		// Before the select is set below: the fill selects the artist as a
+		// lookup's pick, and this click makes it the operator's.
+		confirmPossible(parentTile);
 		// The options were built when the page loaded. An artist created in another
 		// tab since then comes back as a candidate with no option of their own, so
 		// the button would flip to "Using {name}" over an empty select and the save
