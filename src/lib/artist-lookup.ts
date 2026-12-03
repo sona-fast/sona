@@ -648,7 +648,8 @@ function siteHandles(match: LookupMatch): string[] {
  *   spells them: Twitter tells "sample_artist" and "sampleartist" apart.
  * - those rows hold one post per site. Two posts on one site, by one account
  *   or two, leave the operator unable to tell which post the offer fills
- *   from, so they stay a list.
+ *   from, so they stay a list. On the offered post's own site that counts
+ *   every row the panel lists, a post that names nobody too.
  * - a Bluesky row with no handle is that account only through its DID or the
  *   local artist it names: beside a row from another site that names no local
  *   artist, there is nothing to tell whether the two are one person.
@@ -670,7 +671,10 @@ export function possibleOfferMatch(matches: LookupMatch[], localArtists: ArtistH
 		const tied = (x: LookupMatch) => x.site === 'Bluesky' || hitAt(localArtists, matches.indexOf(x));
 		if (!named.every(tied)) return null;
 	}
-	return named.find((x) => x.site !== 'Bluesky') ?? named[0];
+	const offered = named.find((x) => x.site !== 'Bluesky') ?? named[0];
+	const onSite = matches.filter((x) => x.site === offered.site);
+	if (new Set(onSite.map((x) => x.siteId)).size > 1) return null;
+	return offered;
 }
 
 /** What the panel offers from a possible match on somebody else's post: the

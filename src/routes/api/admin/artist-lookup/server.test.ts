@@ -1640,8 +1640,11 @@ describe('artist-lookup — source-post clash', () => {
 			matches: [{ ...FA_EXACT, distance: 5, band: 'possible' }]
 		});
 		const body = (await (await POST(multipartEvent(platform, pngFile()))).json()) as {
+			possibleClash: { imageId: number } | null;
 			possibleClashChecked: boolean;
 		};
+		// The seeded piece on that post, found by the read the flag speaks for.
+		expect(body.possibleClash?.imageId).toBe(1);
 		expect(body.possibleClashChecked).toBe(true);
 	});
 });
@@ -2310,6 +2313,7 @@ describe('artist-lookup — Bluesky posts from Skyseek', () => {
 
 		const body = (await (await POST(multipartEvent(platform, pngFile()))).json()) as Body & {
 			possibleClash: { imageId: number } | null;
+			possibleClashChecked: boolean;
 		};
 
 		expect(body.matches).toEqual([expect.objectContaining({ handles: [], band: 'possible' })]);
@@ -2318,6 +2322,44 @@ describe('artist-lookup — Bluesky posts from Skyseek', () => {
 		]);
 		expect(body.sourceClash).toBeNull();
 		expect(body.possibleClash?.imageId).toBe(40);
+		expect(body.possibleClashChecked).toBe(true);
+	});
+
+	// With no handle resolved, the post was compared under its DID spelling alone,
+	// and a piece saved under the handle spelling is the same post. No match there
+	// is not a clear post: the check could not cover it, so the panel offers
+	// nothing on it.
+	it('does not call a possible post clear when only its DID spelling was checked', async () => {
+		const { sqlite, platform } = makeEnv({ FUZZYSEARCH_API_KEY: 'k' });
+		sqlite.exec(
+			`INSERT INTO artists (id, name, bluesky_url, created_at)
+			 VALUES (1, 'Sky Artist', 'https://bsky.app/profile/${ARTIST_DID}', '2026-01-01');
+			 INSERT INTO images (id, title, slug, image_url, source_post_url, parent_image_id, created_at)
+			 VALUES (40, 'Sky piece', 'sky', 'https://cdn/40.png',
+				 '${blueskyPostUrl('artist.example', 'loose')}', NULL, '2026-01-01');`
+		);
+		searchSkyseek.mockResolvedValue({ ok: true, matches: [post(ARTIST_DID, 'loose', null, 5)] });
+
+		const body = (await (await POST(multipartEvent(platform, pngFile()))).json()) as Body & {
+			possibleClash: { imageId: number } | null;
+			possibleClashChecked: boolean;
+		};
+
+		expect(body.matches).toEqual([expect.objectContaining({ handles: [], band: 'possible' })]);
+		expect(body.localArtists).toEqual([
+			{ matchIndex: 0, artists: [{ id: 1, name: 'Sky Artist', pieces: 0 }] }
+		]);
+		expect(body.possibleClash).toBeNull();
+		expect(body.possibleClashChecked).toBe(false);
+
+		// The same post with its handle resolved is checked under both spellings.
+		resolveBlueskyHandles.mockResolvedValue(new Map([[ARTIST_DID, 'artist.example']]));
+		const resolved = (await (await POST(multipartEvent(platform, pngFile()))).json()) as {
+			possibleClash: { imageId: number } | null;
+			possibleClashChecked: boolean;
+		};
+		expect(resolved.possibleClash?.imageId).toBe(40);
+		expect(resolved.possibleClashChecked).toBe(true);
 	});
 
 	// The settings page's "your key stopped working" does not depend on whether

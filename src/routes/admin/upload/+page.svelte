@@ -1303,7 +1303,9 @@
 			line = m.admin_lookup_announce_shared_refilled_date();
 		} else {
 			// The removal path's one sentence for the fields and the artist.
-			line = clearedLine(cleared, {}, { artist: artistMoved }) ?? '';
+			// Read with the edit flags: a field the operator typed into since the
+			// removal is theirs, not one Sona cleared, as the panel already says.
+			line = clearedLine(cleared, sharedEdited, { artist: artistMoved }) ?? '';
 			namesArtist = artistMoved;
 		}
 		// The artist joins the same say(): a second one would overwrite the first.

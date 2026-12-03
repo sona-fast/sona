@@ -804,6 +804,13 @@ export const POST: RequestHandler = async ({ request, platform, fetch }) => {
 	if (possible) {
 		try {
 			possibleClash = await findSourceClash(db, possible.match, selfImage, posterHandles);
+			// A Bluesky post with no handle resolved was compared under its DID
+			// spelling alone, and a piece saved under the handle spelling is the same
+			// post. A match by DID still stands; no match is not a clear post.
+			const handleUnchecked =
+				possible.match.site === 'Bluesky' &&
+				blueskyPosterHandles(possible.match, posterHandles).length === 0;
+			if (!possibleClash && handleUnchecked) possibleClashChecked = false;
 		} catch (e) {
 			possibleClashChecked = false;
 			console.warn(
@@ -833,6 +840,15 @@ export const POST: RequestHandler = async ({ request, platform, fetch }) => {
 	});
 };
 
+/** The handles a Bluesky post's poster goes by, for the post's handle spelling.
+ * A row that names credited accounts carries their handles, not the poster's,
+ * so the operator's handle for it comes from `posterHandles`. Empty when no
+ * handle resolved. */
+function blueskyPosterHandles(match: LookupMatch, posterHandles: Map<string, string>): string[] {
+	const poster = posterHandles.get(match.siteId);
+	return match.creditedDids ? (poster ? [poster] : []) : match.handles;
+}
+
 /** The image (or variant set) already credited to the same source post, so the
  * UI can warn before the operator uploads a duplicate. */
 async function findSourceClash(
@@ -852,13 +868,9 @@ async function findSourceClash(
 	// missed: nothing here can tell whose handle it is, and guessing would warn
 	// about pieces that are not duplicates.
 	const targets = new Set([target]);
-	// A row that names credited accounts carries their handles, not the poster's,
-	// so the operator's handle for it comes from `posterHandles`.
 	if (prefill.site === 'Bluesky') {
 		const { rkey } = splitBlueskySiteId(prefill.siteId);
-		const poster = posterHandles.get(prefill.siteId);
-		const handles = prefill.creditedDids ? (poster ? [poster] : []) : prefill.handles;
-		for (const handle of handles) {
+		for (const handle of blueskyPosterHandles(prefill, posterHandles)) {
 			const byHandle = normalizeSourceUrl(blueskyPostUrl(handle, rkey));
 			if (byHandle) targets.add(byHandle);
 		}

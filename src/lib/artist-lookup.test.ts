@@ -3595,7 +3595,13 @@ describe('possibleOffer', () => {
 			handles: ['mossfern_art'],
 			postUrl: 'https://bsky.app/profile/did:plc:x/post/1'
 		};
-		const unnamed = { ...loose, siteId: '2', handles: [], postUrl: 'https://twitter.com/i/status/2' };
+		const unnamed = {
+			...loose,
+			site: 'Weasyl' as const,
+			siteId: '2',
+			handles: [],
+			postUrl: 'https://www.weasyl.com/~someone/submissions/2/piece'
+		};
 		const cases: Array<{ matches: LookupMatch[]; hitAt: number; post: LookupMatch }> = [
 			{ matches: [sky, loose], hitAt: 1, post: loose },
 			{ matches: [loose, fa], hitAt: 1, post: loose },
@@ -3700,6 +3706,50 @@ describe('possibleOffer', () => {
 		expect(possibleOffer(response({ matches: [loose, other, fa], localArtists: hit }))).toBeNull();
 		// One post on each of two sites is one offer.
 		expect(possibleOffer(response({ matches: [loose, fa], localArtists: hit }))?.match.postUrl).toBe(loose.postUrl);
+	});
+
+	// The panel lists every row, named or not. A second post on the offered
+	// post's site, even one that names nobody, is a second link the check line's
+	// "Open the post" could mean, and only one of the two is what Use fills from.
+	it('offers nobody when the offered post shares its site with a post that names nobody', () => {
+		const unnamed = { ...loose, siteId: '2', handles: [], postUrl: 'https://twitter.com/i/status/2' };
+		for (const [matches, hitIndex] of [
+			[[unnamed, loose], 1],
+			[[loose, unnamed], 0]
+		] as const) {
+			for (const data of [
+				response({
+					matches: [...matches],
+					localArtists: [{ matchIndex: hitIndex, artists: [{ id: 7, name: 'Moth' }] }]
+				}),
+				response({ matches: [...matches] })
+			]) {
+				expect(possibleOfferMatch(data.matches, data.localArtists)).toBeNull();
+				expect(possibleOffer(data)).toBeNull();
+				expect(withConfirmedPossible(data)).toBe(data);
+			}
+		}
+		// A Bluesky post offered through its DID's artist, beside another Bluesky
+		// post nobody is named on.
+		const sky = {
+			...loose,
+			site: 'Bluesky' as const,
+			siteId: 'did:plc:x/1',
+			handles: [],
+			postUrl: 'https://bsky.app/profile/did:plc:x/post/1'
+		};
+		const skyOther = { ...sky, siteId: 'did:plc:y/2', postUrl: 'https://bsky.app/profile/did:plc:y/post/2' };
+		const hit = [{ matchIndex: 0, artists: [{ id: 7, name: 'Moth' }] }];
+		expect(possibleOffer(response({ matches: [sky], localArtists: hit }))?.match.postUrl).toBe(sky.postUrl);
+		expect(possibleOffer(response({ matches: [sky, skyOther], localArtists: hit }))).toBeNull();
+		// A post that names nobody on another site leaves the offer as it was.
+		const fa = {
+			...unnamed,
+			site: 'FurAffinity' as const,
+			siteId: '888',
+			postUrl: 'https://www.furaffinity.net/view/888/'
+		};
+		expect(possibleOffer(response({ matches: [fa, loose] }))?.match.postUrl).toBe(loose.postUrl);
 	});
 
 	it('selects nobody and fills nothing when the result arrives', () => {

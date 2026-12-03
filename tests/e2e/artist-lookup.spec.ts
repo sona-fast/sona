@@ -6366,15 +6366,89 @@ test.describe('with a key saved', () => {
 		await expect(dateInput(page)).toHaveValue('');
 		await expect(page.locator(LIVE_REGION)).toHaveText(fields);
 
+		// Every write to the region from here on. The announcer keys its node on
+		// each say(), so even the same line said again is a mutation.
+		await page.evaluate((selector) => {
+			const region = document.querySelector(selector)!;
+			const w = window as unknown as { __regionWrites: number };
+			w.__regionWrites = 0;
+			new MutationObserver((records) => {
+				w.__regionWrites += records.length;
+			}).observe(region, { childList: true, characterData: true, subtree: true });
+		}, LIVE_REGION);
 		await page.getByRole('button', { name: 'Remove middle.png' }).click();
 		await expect(page.getByRole('button', { name: 'Remove middle.png' })).toHaveCount(0);
-		// Nothing new said: the region still holds the first removal's line.
+		// Nothing new said: the region still holds the first removal's line, and
+		// nothing was written to it, not even that line again.
 		await expect(page.locator(LIVE_REGION)).toHaveText(fields);
+		expect(
+			await page.evaluate(() => (window as unknown as { __regionWrites: number }).__regionWrites)
+		).toBe(0);
 
 		await expect(async () => {
 			await page.getByRole('radio', { name: 'New piece' }).check();
 		}).toPass({ timeout: 10_000 });
 		await expect(panel(page)).toContainText(fields);
+	});
+
+	// A date the operator typed after the removal is theirs. The way back lands on
+	// a file whose result fills nothing, and its one line names only the field
+	// the removal emptied that is still empty, not the date on screen.
+	test('returning to a new set does not call a date typed after a removal cleared', async ({
+		page
+	}) => {
+		await stubLookup(page, matchedBody({ localArtists: [] }));
+		await twoDoneTiles(page);
+		await tileLookup(page).first().click();
+		await expect(sourceInput(page)).toHaveValue(POST_URL);
+		await expect(dateInput(page)).toHaveValue('2026-03-04');
+
+		// The second file's result is a possible match: it fills nothing.
+		await stubLookup(
+			page,
+			matchedBody({
+				matches: [
+					{
+						site: 'FurAffinity',
+						siteId: '12345',
+						handles: ['kuttoya'],
+						distance: 6,
+						band: 'possible',
+						postedAt: '2026-03-04T10:00:00Z',
+						rating: 'general',
+						postUrl: POST_URL
+					}
+				],
+				localArtists: []
+			})
+		);
+		await tileLookup(page).nth(1).click();
+		await expect(tileLookup(page).nth(1)).toHaveAttribute('aria-busy', 'false');
+		await expect(sourceInput(page)).toHaveValue(POST_URL);
+
+		await expect(async () => {
+			await page.getByRole('radio', { name: 'Add as variants of an existing piece' }).check();
+		}).toPass({ timeout: 10_000 });
+		await expect(page.getByRole('combobox', { name: 'Variant of' })).toBeVisible();
+
+		await page.getByRole('button', { name: 'Remove front.png' }).click();
+		await expect(page.getByRole('button', { name: 'Remove front.png' })).toHaveCount(0);
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(dateInput(page)).toHaveValue('');
+		await expect(page.locator(LIVE_REGION)).toHaveText(
+			'Sona cleared the source post URL and commissioned date the last lookup filled.'
+		);
+
+		await dateInput(page).fill('2025-01-02');
+
+		await expect(async () => {
+			await page.getByRole('radio', { name: 'New piece' }).check();
+		}).toPass({ timeout: 10_000 });
+		await expect(dateInput(page)).toHaveValue('2025-01-02');
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(page.locator(LIVE_REGION)).toHaveText(
+			'Sona cleared the source post URL the last lookup filled.'
+		);
 	});
 
 	// An artist the operator picked by hand is theirs, whichever file's lookup
