@@ -553,11 +553,11 @@ export function defaultCreditedPick(picks: CreditedPick[]): string {
  *   is in the artist list and no other row names a different local artist.
  *
  * Never while two sites name different accounts: that warning asks the operator
- * to look at both posts first. Never under a source clash either, where the
- * piece is already in the gallery and the question is whether to add a variant.
+ * to look at both posts first. A source clash changes nothing here: the piece
+ * is already in the gallery, and the post still names who made it, whether the
+ * upload becomes a variant or a piece of its own.
  */
 export function autoSelectArtist(data: LookupResponse): { id: number; name: string } | null {
-	if (data.sourceClash) return null;
 	if (differingAccounts(data)) return null;
 	const artist = namedArtist(data);
 	// Two of the operator's posts can come back together. A row that credits
@@ -1224,10 +1224,10 @@ export function statusLineKind(
 		}
 		// A clash with no date to report either. The plain url_emptied sentence
 		// gives "this lookup filled nothing in its place" as the reason, which
-		// reads as a lookup that found nothing under a body saying Sona found a
-		// post and declined it, so the clash names its own reason. Both fields
-		// emptied keeps both_emptied below: that one claims no reason the clash
-		// body contradicts.
+		// reads as a lookup that found nothing under an eyebrow saying the post
+		// Sona found is already in the gallery, so the clash gets a sentence
+		// that gives no reason at all. Both fields emptied keeps both_emptied
+		// below: that one claims no reason the clash panel contradicts.
 		if (cleared.sourcePostUrl && !cleared.commissionedAt) return 'clash_emptied';
 	} else {
 		if (url && date) return 'both';
@@ -1274,7 +1274,7 @@ export function namesNoSite(
 export function statusSentence(
 	kind: StatusLineKind,
 	site: LookupSite | null,
-	options: { title?: string; editMode?: boolean } = {}
+	options: { editMode?: boolean } = {}
 ): string {
 	switch (kind) {
 		case 'both_emptied':
@@ -1288,7 +1288,6 @@ export function statusSentence(
 	}
 	if (!site) return '';
 	const label = siteLabel(site);
-	const title = options.title ?? '';
 	switch (kind) {
 		case 'both':
 			return m.admin_lookup_status_both({ site: label });
@@ -1302,14 +1301,18 @@ export function statusSentence(
 			return m.admin_lookup_status_url_and_date_emptied({ site: label });
 		case 'date_and_url_emptied':
 			return m.admin_lookup_status_date_and_url_emptied({ site: label });
+		// The clash sentences are short: the panel's eyebrow says the post is
+		// already a source, and the row above names the post. A source post URL
+		// the lookup left alone, empty or the operator's own, needs no sentence,
+		// so the two kinds that differ only in that say the same thing. One it
+		// CLEARED is still said.
 		case 'clash':
-			return m.admin_lookup_status_clash({ site: label, title });
 		case 'clash_kept':
-			return m.admin_lookup_status_clash_kept({ site: label, title });
+			return m.admin_lookup_status_clash();
 		case 'clash_emptied':
-			return m.admin_lookup_status_clash_emptied({ site: label, title });
+			return m.admin_lookup_announce_shared_cleared_source();
 		case 'clash_date_url_emptied':
-			return m.admin_lookup_status_clash_date_url_emptied({ site: label, title });
+			return m.admin_lookup_status_clash_date_url_emptied();
 		case 'date_only':
 			// The edit page's source URL belongs to the image rather than to this
 			// lookup, so the sentence there calls it the operator's own.
@@ -1317,6 +1320,34 @@ export function statusSentence(
 				? m.admin_lookup_status_kept({ site: label })
 				: m.admin_lookup_status_date_only({ site: label });
 	}
+}
+
+/**
+ * The clash panel's whole status line: what the result did to the two fields
+ * and to the artist select, as one line where every other state draws two.
+ * `selected` is the artist the page selected itself when the result landed,
+ * and `cleared` says the result took out one an earlier lookup selected.
+ *
+ * The common case, an artist selected and a date filled, has a sentence of its
+ * own. Every other pair is the two existing sentences joined into the one line.
+ */
+export function clashStatusLine(
+	kind: StatusLineKind,
+	site: LookupSite | null,
+	artist: { selected?: string | null; cleared?: boolean } = {}
+): string {
+	if (artist.selected && site && (kind === 'clash' || kind === 'clash_kept')) {
+		return m.admin_lookup_status_clash_artist_date({ name: artist.selected });
+	}
+	const fields = statusSentence(kind, site);
+	const artistLine = artist.selected
+		? m.admin_lookup_status_artist_set({ name: artist.selected })
+		: artist.cleared
+			? m.admin_lookup_status_artist_moved()
+			: '';
+	return fields && artistLine
+		? m.admin_lookup_partial_join({ first: fields, second: artistLine })
+		: fields || artistLine;
 }
 
 /**

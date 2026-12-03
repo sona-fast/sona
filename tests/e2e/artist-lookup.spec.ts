@@ -1750,40 +1750,136 @@ test.describe('with a key saved', () => {
 	// The clash row renders the same Use button from the same snippet, so it
 	// destroys its own button too. The landing spot lives in the panel rather
 	// than in either page, which is what makes both rows behave the same.
+	// The select holds the operator's own pick here, which a lookup never
+	// replaces, so the button is still the way to take the artist the post names.
 	test('Use under a clash lands focus on the applied button too', async ({ page }) => {
+		await stubLookup(page, matchedBody({ sourceClash: sourceClash(1, 'Test Image') }));
+		await oneDoneTile(page);
+		const select = page.locator('select[name="artistId"]');
+		await select.selectOption('2');
+		await pill(page).click();
+		await expect(panel(page)).toBeVisible();
+		// The clash row's own action is there, so this is the clash branch and not
+		// the plain "existing artist" one.
+		await expect(panel(page).getByRole('button', { name: 'Add as a variant' })).toBeVisible();
+		await expect(select).toHaveValue('2');
+		await expect(page.locator('#artist-lookup-tag')).toHaveCount(0);
+
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+
+		await expect(select).toHaveValue('1');
+		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toBeFocused();
+	});
+
+	// The panel for a post that is already the source of a piece (SONA-243). The
+	// piece and the post are one list, the piece's title is the link that opens
+	// it, one short line says what to do, and the artist the post names is
+	// selected like on any other result, so the row is the variant offer and
+	// Close.
+	test('a clash selects the artist and offers the variant and Close', async ({ page }, testInfo) => {
 		await stubLookup(
 			page,
 			matchedBody({
 				sourceClash: {
-					imageId: 1,
-					title: 'Test Image',
-					isVariant: false,
-					parentImageId: null,
-					variantCount: 0,
-					thumbnailUrl: null,
-					artistName: 'Test Artist',
-					uploadedAt: '2026-07-01T00:00:00.000Z',
-					width: 1200,
-					height: 900
+					...sourceClash(1, 'Test Image'),
+					variantCount: 2,
+					// A grey square, so the screenshot shows the thumbnail's slot filled.
+					thumbnailUrl:
+						"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'%3E%3Crect width='40' height='40' fill='%23888'/%3E%3C/svg%3E"
 				}
 			})
 		);
 		await oneDoneTile(page);
 		await pill(page).click();
 		await expect(panel(page)).toBeVisible();
-		// The clash row's own action is there, so this is the clash branch and not
-		// the plain "existing artist" one.
-		await expect(panel(page).getByRole('button', { name: 'Add as a variant' })).toBeVisible();
-		// The row's link to the piece it collided with is the fourth new-tab link
-		// in the feature, and it says so in its name like the other three.
-		const clashOpen = panel(page).getByRole('link', { name: 'Open Test Image' });
-		await expect(clashOpen).toHaveAttribute('target', '_blank');
-		await expect(clashOpen).toHaveAccessibleName('Open Test Image (opens in a new tab)');
+		await expect(panel(page).locator('.lookup-eyebrow')).toHaveText('Source already in your gallery');
 
-		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
-
+		// The artist: selected with no click, tagged, and said so by the panel,
+		// in the one status line a clash draws.
 		await expect(page.locator('select[name="artistId"]')).toHaveValue('1');
-		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toBeFocused();
+		await expect(page.locator('#artist-lookup-tag')).toHaveText('From lookup');
+		await expect(dateInput(page)).toHaveValue('2026-03-04');
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(panel(page).locator('p.lookup-status')).toHaveText([
+			'Sona set the artist to Test Artist and filled the commissioned date. You can change both.'
+		]);
+		// So the row has nothing left to apply: the variant offer, then Close.
+		await expect(footerButtons(page)).toHaveText(['Add as a variant', 'Close']);
+		await expect(panel(page).getByRole('button', { name: /Test Artist/ })).toHaveCount(0);
+
+		// The piece's title opens the piece, in a new tab, and says so in its name.
+		const title = panel(page).getByRole('link', { name: 'Test Image' });
+		await expect(title).toHaveAttribute('href', '/admin/images/1/edit');
+		await expect(title).toHaveAttribute('target', '_blank');
+		await expect(title).toHaveAttribute('rel', 'noopener noreferrer');
+		await expect(title).toHaveAccessibleName('Test Image (opens in a new tab)');
+		await expect(title.locator('svg')).toHaveAttribute('aria-hidden', 'true');
+		// It replaced the action row's own link to the piece.
+		await expect(panel(page).getByRole('link', { name: /^Open / })).toHaveCount(0);
+		// The piece comes first, in the same list as the post, with its variants
+		// counted on its own line.
+		const rows = panel(page).locator('.match-list > li');
+		await expect(rows).toHaveCount(2);
+		await expect(rows.nth(0)).toContainText('Test Image');
+		await expect(rows.nth(0).locator('.match-meta')).toHaveText(
+			'Test Artist · 1200 × 900 · 2 variants'
+		);
+		await expect(rows.nth(1)).toContainText('kuttoya on FurAffinity');
+
+		// One short instruction, and the title printed once, as the link.
+		await expect(panel(page).locator('.lookup-lead')).toHaveText(
+			'If this is a new version, add it as a variant.'
+		);
+		await expect(panel(page).getByText('Test Image')).toHaveCount(1);
+		await expect(panel(page)).not.toContainText('already the source of');
+		await expect(panel(page)).not.toContainText('Uploaded');
+
+		// One leading column: the title and the handle start on the same edge.
+		const left = async (selector: string) => {
+			const box = await panel(page).locator(selector).boundingBox();
+			if (!box) throw new Error(`${selector} has no box`);
+			return box.x;
+		};
+		expect(Math.abs((await left('.clash-title')) - (await left('.match-who')))).toBeLessThanOrEqual(1);
+		await testInfo.attach('clash-panel', {
+			body: await panel(page).screenshot(),
+			contentType: 'image/png'
+		});
+
+		// At the narrowest phone width the row still fits: "View post" stays inside
+		// the panel and the page does not scroll sideways.
+		await page.setViewportSize({ width: 320, height: 900 });
+		expect(Math.abs((await left('.clash-title')) - (await left('.match-who')))).toBeLessThanOrEqual(1);
+		const panelBox = await panel(page).boundingBox();
+		const linkBox = await panel(page).locator('.match-link').boundingBox();
+		if (!panelBox || !linkBox) throw new Error('the panel or its View post link has no box');
+		expect(linkBox.x + linkBox.width).toBeLessThanOrEqual(panelBox.x + panelBox.width + 1);
+		const overflow = await page.evaluate(() => {
+			const el = document.scrollingElement;
+			return el ? el.scrollWidth - el.clientWidth : 0;
+		});
+		expect(overflow).toBeLessThanOrEqual(0);
+		await testInfo.attach('clash-panel-320', {
+			body: await panel(page).screenshot(),
+			contentType: 'image/png'
+		});
+	});
+
+	// The edit page never sets the artist itself, so under a clash the click is
+	// still the operator's and the button stays.
+	test('the edit page still offers Use under a clash', async ({ page }) => {
+		await stubLookup(page, matchedBody({ sourceClash: sourceClash(1, 'Test Image') }));
+		await gotoEditHydrated(page);
+		const select = page.locator('select[name="artistId"]');
+		await expect(select).toHaveValue('2');
+
+		await pill(page).click();
+		await expect(panel(page)).toBeVisible();
+		await expect(select).toHaveValue('2');
+		await expect(footerButtons(page)).toHaveText(['Add as a variant', 'Use Test Artist', 'Close']);
+		await expect(
+			panel(page).getByRole('link', { name: 'Test Image (opens in a new tab)', exact: true })
+		).toHaveAttribute('href', '/admin/images/1/edit');
 	});
 
 	// The third row that applies an artist: the handle is in nobody's list, but
@@ -2302,7 +2398,7 @@ test.describe('with a key saved', () => {
 		await pill(page).click();
 
 		await expect(panel(page)).toContainText(
-			'cleared the source post URL the last lookup filled, because the post Sona just found is already the source of Clash Piece'
+			'Sona filled the commissioned date and cleared the source post URL the last lookup filled. You can change the date.'
 		);
 		await expect(panel(page)).not.toContainText('left your source post URL as it was');
 		await expect(panel(page)).not.toContainText('left the source post URL empty');
@@ -2324,8 +2420,8 @@ test.describe('with a key saved', () => {
 		// the URL was "left empty", which the text they just typed contradicts, so
 		// the kept one answers instead (SONA-220).
 		await sourceInput(page).fill('https://www.furaffinity.net/view/999999/');
-		await expect(panel(page)).toContainText(
-			'left your source post URL as it was, because that post is already the source of Clash Piece'
+		await expect(panel(page).locator('#lookup-clash-status')).toHaveText(
+			'Sona set the artist to Test Artist and filled the commissioned date. You can change both.'
 		);
 		await expect(panel(page)).not.toContainText('left the source post URL empty');
 		await expect(panel(page)).not.toContainText('cleared the source post URL');
@@ -2541,7 +2637,7 @@ test.describe('with a key saved', () => {
 	const isNotLeftAsItWasByAClash = {
 		refill: xMatchBody(),
 		closing: { ...xMatchBody(), sourceClash: sourceClash(9001, 'Clash Piece') },
-		says: 'Sona filled the commissioned date from the Twitter post and cleared the source post URL the last lookup filled, because the post Sona just found is already the source of Clash Piece.',
+		says: 'Sona filled the commissioned date and cleared the source post URL the last lookup filled. You can change the date.',
 		absent: 'left your source post URL as it was'
 	};
 
@@ -3027,6 +3123,8 @@ test.describe('with a key saved', () => {
 		await expect(panel(page)).toContainText(
 			"The image you're editing already has variants of its own"
 		);
+		// That sentence stands in for the instruction to add a variant.
+		await expect(panel(page)).not.toContainText('add it as a variant');
 		await expect(panel(page).getByRole('button', { name: 'Add as a variant' })).toHaveCount(0);
 	});
 
@@ -3126,16 +3224,16 @@ test.describe('with a key saved', () => {
 		// The URL the operator pasted is still there, untagged and unclaimed.
 		await expect(sourceInput(page)).toHaveValue(pasted);
 		await expect(page.locator('#source-lookup-tag')).toHaveCount(0);
-		await expect(panel(page)).toContainText(
-			'left your source post URL as it was, because that post is already the source of Test Image'
-		);
+		// A field the lookup left alone gets no sentence: the line is the date.
+		const status = panel(page).locator('#lookup-clash-status');
+		await expect(status).toHaveText('Sona filled the commissioned date. You can change it.');
 		await expect(panel(page)).not.toContainText('left the source post URL empty');
 
 		// The sentence describes what the lookup did, once. Clearing the field now
 		// is the operator's doing, and the panel must not restate it as Sona's.
 		await sourceInput(page).fill('');
-		await expect(panel(page)).toContainText('left your source post URL as it was');
-		await expect(panel(page)).not.toContainText('left the source post URL empty');
+		await expect(status).toHaveText('Sona filled the commissioned date. You can change it.');
+		await expect(panel(page)).not.toContainText('source post URL');
 	});
 
 	// The parent options are built when the page loads. A clash piece uploaded in
@@ -4822,14 +4920,15 @@ test.describe('with a key saved', () => {
 		await expect(sourceInput(page)).toHaveValue('');
 		await expect(dateInput(page)).toHaveValue('2026-03-04');
 		const sentence =
-			'Sona filled the commissioned date from the FurAffinity post and cleared the source post URL the last lookup filled, because the post Sona just found is already the source of Clash Piece. You can change the date before you save.';
+			'Sona filled the commissioned date and cleared the source post URL the last lookup filled. You can change the date.';
 		// One sentence, in both places: the panel renders it and the region says
-		// it, off the same mapping. A clash names no artist, so the round trip also
-		// takes out the one the first lookup selected, said in the same line.
+		// it, off the same mapping. The clash names the artist the first lookup
+		// selected, so the round trip puts the same one back and the line says
+		// nothing about the select.
 		await expect(panel(page)).toContainText(sentence);
-		await expect(page.locator(LIVE_REGION)).toHaveText(
-			`${sentence} Sona cleared the artist the last lookup selected. You can pick one before you save.`
-		);
+		await expect(page.locator(LIVE_REGION)).toHaveText(sentence);
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('1');
+		await expect(page.locator('#artist-lookup-tag')).toHaveText('From lookup');
 		// Neither of them calls a field Sona just blanked "left empty", and
 		// neither blames a match with no link when Sona found one and declined it.
 		await expect(panel(page)).not.toContainText('left the source post URL empty');

@@ -1279,8 +1279,7 @@
 				urlHeld: sharedUrlHeld,
 				cleared
 			}),
-			site,
-			{ title: data.sourceClash?.title ?? '' }
+			site
 		);
 		const refilledOne =
 			(wrote.sourcePostUrl && cleared.commissionedAt) ||

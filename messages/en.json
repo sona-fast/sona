@@ -2134,7 +2134,7 @@
 	"admin_lookup_unlinked": "Sona can't link Weasyl or e621 handles to your artist list yet.",
 	"admin_lookup_unlinked_bluesky": "{handle} posted this on Bluesky and isn't in your artist list. Check the post before you credit them, because the poster isn't always the artist.",
 	"admin_lookup_clash_eyebrow": "Source already in your gallery",
-	"admin_lookup_clash_body": "The {site} post Sona found is already the source of {title}{variants}. If this upload is a new version, add it as a variant of that piece.",
+	"admin_lookup_clash_body": "If this is a new version, add it as a variant.",
 	"admin_lookup_variants": [
 		{
 			"declarations": [
@@ -2145,23 +2145,20 @@
 				"countPlural"
 			],
 			"match": {
-				"countPlural=one": " and its {count} variant",
-				"countPlural=other": " and its {count} variants"
+				"countPlural=one": "{count} variant",
+				"countPlural=other": "{count} variants"
 			}
 		}
 	],
 	"admin_lookup_clash_dimensions": "{width} × {height}",
-	"admin_lookup_clash_uploaded": "Uploaded {date}",
 	"admin_lookup_clash_add_variant": "Add as a variant",
 	"admin_lookup_clash_has_variants": "The image you're editing already has variants of its own, so it can't become a variant of another piece.",
-	"admin_lookup_clash_open": "Open {title}",
 	"admin_lookup_status_both": "Sona filled the source post URL and commissioned date from the {site} post. You can change both before you save.",
 	"admin_lookup_status_url_only": "Sona filled the source post URL from the {site} post and left the commissioned date as it was. You can change the URL before you save.",
 	"admin_lookup_status_date_only": "Sona filled the commissioned date from the {site} post and left the source post URL as it was. You can change the date before you save.",
-	"admin_lookup_status_clash": "Sona filled the commissioned date from the {site} post and left the source post URL empty, because that post is already the source of {title}. You can change the date before you save.",
-	"admin_lookup_status_clash_kept": "Sona filled the commissioned date from the {site} post and left your source post URL as it was, because that post is already the source of {title}. You can change the date before you save.",
-	"admin_lookup_status_clash_emptied": "Sona cleared the source post URL the last lookup filled, because the {site} post Sona found is already the source of {title}. You can type one in before you save.",
-	"admin_lookup_status_clash_date_url_emptied": "Sona filled the commissioned date from the {site} post and cleared the source post URL the last lookup filled, because the post Sona just found is already the source of {title}. You can change the date before you save.",
+	"admin_lookup_status_clash": "Sona filled the commissioned date. You can change it.",
+	"admin_lookup_status_clash_date_url_emptied": "Sona filled the commissioned date and cleared the source post URL the last lookup filled. You can change the date.",
+	"admin_lookup_status_clash_artist_date": "Sona set the artist to {name} and filled the commissioned date. You can change both.",
 	"admin_lookup_status_url_kept": "Sona filled the source post URL from the {site} post. You can change it before you save.",
 	"admin_lookup_status_date_kept": "Sona filled the commissioned date from the {site} post. You can change it before you save.",
 	"admin_lookup_status_kept": "Sona filled the commissioned date from the {site} post and left your source post URL as it was. You can change the date before you save.",

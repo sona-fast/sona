@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
 	autoSelectArtist,
+	clashStatusLine,
 	LOOKUP_MAX_BYTES,
 	addOtherPosterSeed,
 	bandLabel,
@@ -470,8 +471,8 @@ describe('labels and formatting', () => {
 	it('has the plural keys the panel needs', () => {
 		expect(m.admin_lookup_found_on_sites({ count: 1 })).toBe('Found on 1 site');
 		expect(m.admin_lookup_found_on_sites({ count: 2 })).toBe('Found on 2 sites');
-		expect(m.admin_lookup_variants({ count: 1 })).toBe(' and its 1 variant');
-		expect(m.admin_lookup_variants({ count: 3 })).toBe(' and its 3 variants');
+		expect(m.admin_lookup_variants({ count: 1 })).toBe('1 variant');
+		expect(m.admin_lookup_variants({ count: 3 })).toBe('3 variants');
 		expect(m.admin_lookup_pieces({ count: 1 })).toBe('1 piece');
 		expect(m.admin_lookup_pieces({ count: 12 })).toBe('12 pieces');
 	});
@@ -1023,7 +1024,7 @@ describe('statusLineKind', () => {
 		] as StatusLineKind[]) {
 			expect(namesNoSite(kind)).toBe(false);
 			// And the mapping agrees: with no site, these say nothing at all.
-			expect(statusSentence(kind, null, { title: 'Ref' })).toBe('');
+			expect(statusSentence(kind, null)).toBe('');
 		}
 	});
 
@@ -1035,7 +1036,6 @@ describe('statusLineKind', () => {
 			'url_kept',
 			'date_kept',
 			'clash',
-			'clash_kept',
 			'clash_emptied',
 			'clash_date_url_emptied',
 			'url_and_date_emptied',
@@ -1044,7 +1044,7 @@ describe('statusLineKind', () => {
 			'url_emptied',
 			'date_emptied'
 		];
-		const said = kinds.map((kind) => statusSentence(kind, 'FurAffinity', { title: 'Ref' }));
+		const said = kinds.map((kind) => statusSentence(kind, 'FurAffinity'));
 		// Every kind says something, and no two of them say the same thing: a kind
 		// that fell through to another one's sentence would report the wrong reason.
 		expect(said.filter((line) => line === '')).toEqual([]);
@@ -1059,7 +1059,7 @@ describe('statusLineKind', () => {
 		// Every other kind names a post. With none to name there is nothing to say
 		// rather than a sentence with an empty site in it.
 		expect(statusSentence('both', null)).toBe('');
-		expect(statusSentence('clash', null, { title: 'Ref' })).toBe('');
+		expect(statusSentence('clash', null)).toBe('');
 		// The edit page's URL belongs to the image, so the sentence there calls it
 		// the operator's own rather than something the lookup left alone.
 		expect(statusSentence('date_only', 'FurAffinity', { editMode: true })).toBe(
@@ -1068,7 +1068,52 @@ describe('statusLineKind', () => {
 		expect(statusSentence('date_only', 'FurAffinity')).toBe(
 			m.admin_lookup_status_date_only({ site: 'FurAffinity' })
 		);
-		expect(statusSentence('clash_kept', 'FurAffinity', { title: 'Ref' })).toContain('Ref');
+		// The one pair that shares a sentence. Under a clash the source post URL
+		// is never filled, and a field the lookup left alone, empty or holding the
+		// operator's own URL, needs no sentence: both kinds say only the date.
+		expect(statusSentence('clash_kept', 'FurAffinity')).toBe(statusSentence('clash', 'FurAffinity'));
+		expect(statusSentence('clash', 'FurAffinity')).toBe(
+			'Sona filled the commissioned date. You can change it.'
+		);
+		// A URL the clash CLEARED is still said, with the date or alone.
+		expect(statusSentence('clash_date_url_emptied', 'FurAffinity')).toBe(
+			'Sona filled the commissioned date and cleared the source post URL the last lookup filled. You can change the date.'
+		);
+		expect(statusSentence('clash_emptied', 'FurAffinity')).toBe(
+			'Sona cleared the source post URL the last lookup filled.'
+		);
+	});
+
+	// The clash panel draws the artist and the fields as one line.
+	it('says what a clash did to the artist and the fields in one line', () => {
+		// The common case has a sentence of its own, whichever way the URL was
+		// left alone.
+		for (const kind of ['clash', 'clash_kept'] as const) {
+			expect(clashStatusLine(kind, 'FurAffinity', { selected: 'Kuttoya' })).toBe(
+				'Sona set the artist to Kuttoya and filled the commissioned date. You can change both.'
+			);
+		}
+		// Date filled, and the artist is the operator's or nobody's.
+		expect(clashStatusLine('clash', 'FurAffinity')).toBe(
+			'Sona filled the commissioned date. You can change it.'
+		);
+		// Artist selected, and no date the lookup can still claim.
+		expect(clashStatusLine('none', 'FurAffinity', { selected: 'Kuttoya' })).toBe(
+			m.admin_lookup_status_artist_set({ name: 'Kuttoya' })
+		);
+		// A cleared URL is never dropped for the artist: the two join.
+		expect(clashStatusLine('clash_date_url_emptied', 'FurAffinity', { selected: 'Kuttoya' })).toBe(
+			`${statusSentence('clash_date_url_emptied', 'FurAffinity')} ${m.admin_lookup_status_artist_set({ name: 'Kuttoya' })}`
+		);
+		expect(clashStatusLine('clash_emptied', 'FurAffinity', { cleared: true })).toBe(
+			`Sona cleared the source post URL the last lookup filled. ${m.admin_lookup_status_artist_moved()}`
+		);
+		// An artist this result took out, beside a date it filled.
+		expect(clashStatusLine('clash', 'FurAffinity', { cleared: true })).toBe(
+			`Sona filled the commissioned date. You can change it. ${m.admin_lookup_status_artist_moved()}`
+		);
+		// Nothing happened, nothing said.
+		expect(clashStatusLine('none', 'FurAffinity')).toBe('');
 	});
 
 	// url_only has two causes and the kind cannot tell them apart: the post
@@ -1371,7 +1416,7 @@ describe('statusLineKind — the truth table', () => {
 			// And the sentence it picks says nothing the screen contradicts, on
 			// either page — the edit page swaps one of the two mixed sentences.
 			for (const editMode of [false, true]) {
-				const line = statusSentence(row.kind, 'Twitter', { title: 'Clash Piece', editMode });
+				const line = statusSentence(row.kind, 'Twitter', { editMode });
 				for (const claim of forbidden(row)) expect(line).not.toContain(claim);
 			}
 		});
@@ -1802,7 +1847,7 @@ describe('stateFromResponse', () => {
 					expect(autoSelectArtist(data)).toEqual({ id: 7, name: 'Drawer' });
 				});
 
-				it('selects nobody when the piece is already in the gallery', () => {
+				it('selects that artist when the piece is already in the gallery too', () => {
 					const data = response({
 						matches: [loose],
 						localArtists: [{ matchIndex: 0, artists: [{ id: 7, name: 'Drawer' }] }],
@@ -1819,7 +1864,7 @@ describe('stateFromResponse', () => {
 							height: null
 						}
 					});
-					expect(autoSelectArtist(data)).toBeNull();
+					expect(autoSelectArtist(data)).toEqual({ id: 7, name: 'Drawer' });
 				});
 
 				it('selects nobody while another site names a different account', () => {
@@ -2452,10 +2497,10 @@ describe('stateFromResponse', () => {
 			});
 		});
 
-		it('names Bluesky in the clash sentence when the post is already a source', () => {
+		it('reads the clash sentence the same as any other site when the post is already a source', () => {
 			const filled = { commissionedAt: '2026-10-03' };
-			expect(statusSentence(statusLineKind(filled, { clash: true }), 'Bluesky', { title: 'Held' })).toBe(
-				'Sona filled the commissioned date from the Bluesky post and left the source post URL empty, because that post is already the source of Held. You can change the date before you save.'
+			expect(statusSentence(statusLineKind(filled, { clash: true }), 'Bluesky')).toBe(
+				'Sona filled the commissioned date. You can change it.'
 			);
 		});
 
@@ -3362,5 +3407,61 @@ describe('autoSelectArtist', () => {
 			localArtists: [{ matchIndex: 0, artists: [{ id: 3, name: 'Kuttoya' }] }]
 		});
 		expect(autoSelectArtist(data)).toEqual({ id: 3, name: 'Kuttoya' });
+	});
+
+	// A source clash says the post already belongs to a piece. It says nothing
+	// against who made it, so the one artist the result names is selected as on
+	// any other result, and every reason to leave the choice alone still holds.
+	describe('under a source clash', () => {
+		const sourceClash = {
+			imageId: 4,
+			title: 'Beach',
+			isVariant: false,
+			parentImageId: null,
+			variantCount: 0,
+			thumbnailUrl: null,
+			artistName: null,
+			uploadedAt: null,
+			width: null,
+			height: null
+		};
+
+		it('selects the one local artist the result names', () => {
+			const data = response({
+				localArtists: [{ matchIndex: 0, artists: [{ id: 3, name: 'Kuttoya' }] }],
+				sourceClash
+			});
+			expect(autoSelectArtist(data)).toEqual({ id: 3, name: 'Kuttoya' });
+		});
+
+		it('selects nobody when one handle is two local artists', () => {
+			const data = response({
+				localArtists: [
+					{
+						matchIndex: 0,
+						artists: [
+							{ id: 3, name: 'Kuttoya' },
+							{ id: 4, name: 'Kuttoya Art' }
+						]
+					}
+				],
+				sourceClash
+			});
+			expect(autoSelectArtist(data)).toBeNull();
+		});
+
+		it('selects nobody when the result names no local artist', () => {
+			expect(autoSelectArtist(response({ sourceClash }))).toBeNull();
+		});
+
+		it('selects nobody while two sites name different accounts', () => {
+			const data = response({
+				matches: [match(), match({ site: 'e621', siteId: '99', handles: ['someone'] })],
+				localArtists: [{ matchIndex: 0, artists: [{ id: 3, name: 'Kuttoya' }] }],
+				sourceClash
+			});
+			expect(differingAccounts(data)).not.toBeNull();
+			expect(autoSelectArtist(data)).toBeNull();
+		});
 	});
 });

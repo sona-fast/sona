@@ -5,7 +5,7 @@
 	// artist change happens in the page, so the two pages keep their own idea of
 	// what "empty" means and what a click may overwrite.
 	import { tick, untrack } from 'svelte';
-	import { Check, Globe, Info, Loader2 } from 'lucide-svelte';
+	import { Check, ExternalLink, Globe, Info, Loader2 } from 'lucide-svelte';
 	import * as m from '$lib/paraglide/messages';
 	import BlueskyIcon from '$lib/components/icons/BlueskyIcon.svelte';
 	import FurAffinityIcon from '$lib/components/icons/FurAffinityIcon.svelte';
@@ -17,6 +17,7 @@
 		candidateArtists,
 		creditedPicks,
 		defaultCreditedPick,
+		clashStatusLine,
 		clearedLine,
 		differingAccounts,
 		differingAccountName,
@@ -176,7 +177,7 @@
 	// announcement reads too — picked by hand on either side, the two named
 	// different reasons for the same move (SONA-220).
 	const statusText = $derived(
-		statusSentence(statusKind, prefill?.site ?? null, { title: clash?.title ?? '', editMode })
+		statusSentence(statusKind, prefill?.site ?? null, { editMode })
 	);
 	// The kinds that report an emptied field and NOTHING else, off the same test
 	// the mapping uses to answer them without a site: a second list here could
@@ -201,6 +202,15 @@
 			: artistCleared
 				? m.admin_lookup_status_artist_moved()
 				: ''
+	);
+	// Both of those as the clash panel's one line.
+	const clashStatus = $derived(
+		clash
+			? clashStatusLine(statusKind, prefill?.site ?? null, {
+					selected: artistSelected && appliedArtist ? appliedArtist.name : null,
+					cleared: artistCleared
+				})
+			: ''
 	);
 	// The same fields, said without a reason, for the searching arm: a move onto
 	// a tile whose lookup is still out empties them right then, and every
@@ -232,17 +242,17 @@
 	const artistHintShown = $derived(
 		editMode && outcome === 'existing' && !appliedArtist && !!candidates[0]
 	);
-	// "Uploaded {date} · {artist} · {w} x {h}", with any part dropped when the row
-	// has no answer for it rather than spelled out as a blank.
+	// "{artist} · {w} x {h} · {n} variants", with any part dropped when the row
+	// has no answer for it rather than spelled out as a blank. A piece with no
+	// variants says nothing about them.
 	const clashMeta = $derived.by(() => {
 		if (!clash) return '';
 		const parts: string[] = [];
-		const date = postDateToInput(clash.uploadedAt);
-		if (date) parts.push(m.admin_lookup_clash_uploaded({ date }));
 		if (clash.artistName) parts.push(clash.artistName);
 		if (clash.width && clash.height) {
 			parts.push(m.admin_lookup_clash_dimensions({ width: clash.width, height: clash.height }));
 		}
+		if (clash.variantCount > 0) parts.push(m.admin_lookup_variants({ count: clash.variantCount }));
 		return parts.join(' · ');
 	});
 
@@ -451,38 +461,6 @@
 			{:else if data}
 				{#if clash}
 					<div class="lookup-eyebrow warn">{m.admin_lookup_clash_eyebrow()}</div>
-					<!-- The piece itself, so the operator recognizes it without opening it.
-					     The thumbnail is decorative: the title beside it already names it. -->
-					<div class="clash-row">
-						{#if clash.thumbnailUrl}
-							<img class="clash-thumb" src={clash.thumbnailUrl} alt="" />
-						{/if}
-						<span class="clash-id">
-							<span class="clash-title">{clash.title}</span>
-							{#if clashMeta}<span class="clash-meta">{clashMeta}</span>{/if}
-						</span>
-					</div>
-					<!-- Gated on the prefill rather than defaulting its site: a clash only
-					     exists because a prefill match produced the URL, so there is no
-					     reachable state to guess for, and a guess would name the wrong site
-					     if one ever appeared. -->
-					{#if prefill}
-						<p class="lookup-lead">
-							{m.admin_lookup_clash_body({
-								site: siteLabel(prefill.site),
-								title: clash.title,
-								variants:
-									clash.variantCount > 0
-										? m.admin_lookup_variants({ count: clash.variantCount })
-										: ''
-							})}
-						</p>
-					{/if}
-					{#if variantBlocked}
-						<!-- No "Add as a variant" below, so the panel says why rather than
-						     leaving the offer out unexplained. -->
-						<p class="lookup-status">{m.admin_lookup_clash_has_variants()}</p>
-					{/if}
 				{:else}
 					<div class="lookup-eyebrow">
 						{m.admin_lookup_found_on_sites({ count: siteCount })}{#if fileName}
@@ -505,7 +483,35 @@
 					</div>
 				{/if}
 
-				<ul class="match-list">
+				<ul class="match-list" class:with-piece={!!clash}>
+					{#if clash}
+						<!-- The piece itself, first in the list with the post that names it
+						     as its source, so the operator recognizes it without opening it.
+						     It shares the rows' leading column: the thumbnail and each site
+						     mark sit in the same slot, so the title and the handles start on
+						     one edge. The thumbnail is decorative: the title beside it names
+						     the piece, and the title is the link that opens it. A new tab,
+						     like the post links: this page holds unsaved work. -->
+						<li class="match-row clash-piece">
+							{#if clash.thumbnailUrl}
+								<img class="clash-thumb" src={clash.thumbnailUrl} alt="" />
+							{:else}
+								<span class="clash-thumb" aria-hidden="true"></span>
+							{/if}
+							<span class="match-id">
+								<a
+									class="clash-title"
+									href="/admin/images/{clash.imageId}/edit"
+									target="_blank"
+									rel="noopener noreferrer"
+									>{clash.title}<ExternalLink size={12} aria-hidden="true" /><span class="sr-only"
+										>{' '}{m.link_opens_new_tab()}</span
+									></a
+								>
+								{#if clashMeta}<span class="match-meta">{clashMeta}</span>{/if}
+							</span>
+						</li>
+					{/if}
 					{#each data.matches as match (matchKey(match))}
 						{@const handles = matchHandles(match)}
 						<li class="match-row">
@@ -559,6 +565,18 @@
 							siteB: siteLabel(differing.b.site)
 						})}
 					</p>
+				{/if}
+
+				{#if clash}
+					<!-- One short instruction under the two rows: the eyebrow says the
+					     post is already a source, and the rows name the post and the
+					     piece. With no "Add as a variant" below there is nothing to
+					     instruct, so the panel says why the offer is missing instead. -->
+					{#if variantBlocked}
+						<p class="lookup-status">{m.admin_lookup_clash_has_variants()}</p>
+					{:else}
+						<p class="lookup-lead clash-body">{m.admin_lookup_clash_body()}</p>
+					{/if}
 				{/if}
 
 				<!-- The clash panel asks the same question about the artist as any
@@ -658,15 +676,30 @@
 				{#if possibleCheck}
 					<p class="lookup-status" id="lookup-possible-check">{m.admin_lookup_possible_check()}</p>
 				{/if}
-				{#if artistLine}
-					<p class="lookup-status" class:lookup-emptied={artistCleared} id="lookup-artist-line">
-						{artistLine}
-					</p>
-				{/if}
-				{#if emptiedOnly}
-					<p class="lookup-status lookup-emptied">{statusText}</p>
-				{:else if statusText}
-					<p class="lookup-status" class:lookup-emptied={reportsEmptied}>{statusText}</p>
+				{#if clash}
+					<!-- One line under a clash, where the other states draw the artist
+					     and the fields as two: the panel already holds the piece, the
+					     post and the instruction. -->
+					{#if clashStatus}
+						<p
+							class="lookup-status"
+							class:lookup-emptied={reportsEmptied || artistCleared}
+							id="lookup-clash-status"
+						>
+							{clashStatus}
+						</p>
+					{/if}
+				{:else}
+					{#if artistLine}
+						<p class="lookup-status" class:lookup-emptied={artistCleared} id="lookup-artist-line">
+							{artistLine}
+						</p>
+					{/if}
+					{#if emptiedOnly}
+						<p class="lookup-status lookup-emptied">{statusText}</p>
+					{:else if statusText}
+						<p class="lookup-status" class:lookup-emptied={reportsEmptied}>{statusText}</p>
+					{/if}
 				{/if}
 
 				<!-- Its own paragraph, on its own condition: nested in the status sentence
@@ -876,17 +909,18 @@
 						{@render useSelectedAction(false)}
 					{:else if outcome === 'credited'}
 						{@render useCreditedAction(false)}
-					{:else if candidates[0]}
-						<!-- Secondary: "Add as a variant" above is this row's primary. -->
+					{:else if candidates[0] && !(artistSelected && appliedArtist?.id === candidates[0].id)}
+						<!-- Secondary: "Add as a variant" above is this row's primary.
+						     Left out when the page selected this artist itself: the tag on
+						     the select and the "Sona set the artist" sentence already say
+						     so, and the row is then the variant offer and Close. It stays
+						     wherever the click is still the operator's: their own pick is
+						     in the select, or the page never sets the artist (the edit
+						     page). Nothing lands focus on it while it is out: only its own
+						     click does, and the upload page's dialog falls back to the
+						     select. -->
 						{@render useArtistAction(candidates[0], false)}
 					{/if}
-					<!-- A text link, not a third button: the row reads primary,
-					     secondary, link, so "Add as a variant" is visibly the action. -->
-					<a class="text-action" href="/admin/images/{clash.imageId}/edit" target="_blank" rel="noopener noreferrer">
-						{m.admin_lookup_clash_open({ title: clash.title })}<span class="sr-only"
-							>{' '}{m.link_opens_new_tab()}</span
-						>
-					</a>
 				{:else if outcome === 'existing' && candidates[0]}
 					{@render useArtistAction(candidates[0], true)}
 					{#if otherPoster}
@@ -1067,32 +1101,38 @@
 	.skeleton:nth-child(3) {
 		width: 60%;
 	}
-	.clash-row {
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		margin-bottom: 10px;
-	}
+	/* The piece's thumbnail, in the rows' leading column. With no thumbnail the
+	   slot stays, drawn as a blank tile, so the title keeps the rows' edge. */
 	.clash-thumb {
-		width: 44px;
-		height: 44px;
+		width: 40px;
+		height: 40px;
 		object-fit: cover;
 		border-radius: var(--radius-xs);
+		background: var(--secondary);
 		flex: none;
-	}
-	.clash-id {
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-		min-width: 0;
+		align-self: center;
 	}
 	.clash-title {
 		font-size: 14px;
-		color: var(--foreground);
+		color: var(--link);
+		overflow-wrap: anywhere;
 	}
-	.clash-meta {
-		font-size: 12px;
-		color: var(--muted-foreground);
+	/* The mark follows the last word of the title rather than sitting on a line
+	   of its own. */
+	.clash-title :global(svg) {
+		display: inline;
+		margin-left: 4px;
+		vertical-align: -1px;
+	}
+	/* Under a clash the site mark takes the thumbnail's 40px slot, so the piece
+	   and the posts read as one list with one text edge. */
+	.match-list.with-piece .match-site {
+		width: 40px;
+	}
+	/* The sentence follows the list here, where every other lead sits above
+	   it, so its space goes on top. */
+	.lookup-lead.clash-body {
+		margin: 12px 0 0;
 	}
 	.match-list {
 		list-style: none;
@@ -1230,9 +1270,6 @@
 			flex-direction: column;
 			align-items: stretch;
 		}
-		.lookup-actions.results .text-action {
-			align-self: center;
-		}
 	}
 
 	/* "Use selected artist" is disabled until a radio is picked, and a
@@ -1242,11 +1279,6 @@
 		opacity: 0.5;
 		cursor: not-allowed;
 	}
-	.text-action {
-		font-size: 13px;
-		color: var(--link);
-	}
-
 	.lookup-actions .applied {
 		display: inline-flex;
 		align-items: center;
