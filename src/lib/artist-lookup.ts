@@ -429,6 +429,27 @@ export function existingArtistText(
 }
 
 /**
+ * The same line for a possible offer's artist. The offered post's handle is
+ * named only when that post's own row points at the artist: `possibleOfferPick`
+ * can take the artist from another site's row, and then the offered account is
+ * not one the operator saved. A Twitter post offered beside a FurAffinity row
+ * that names the artist must not say the Twitter account is in the list.
+ */
+export function possibleExistingText(
+	data: LookupResponse,
+	offer: { match: LookupMatch; artist: { id: number; name: string } }
+): string {
+	const index = data.matches.indexOf(offer.match);
+	const own = data.localArtists
+		.find((h) => h.matchIndex === index)
+		?.artists.some((a) => a.id === offer.artist.id);
+	const handle = own && offer.match.handles.length === 1 ? matchHandle(offer.match) : '';
+	return handle
+		? m.admin_lookup_existing({ handle, name: offer.artist.name })
+		: m.admin_lookup_existing_no_handle({ name: offer.artist.name });
+}
+
+/**
  * The match behind a variant tile's "different artist" warning: its result
  * names a local artist, none of them the shared selection `sharedId`. Returns
  * the match whose hit triggered it, because that is the poster the line names,

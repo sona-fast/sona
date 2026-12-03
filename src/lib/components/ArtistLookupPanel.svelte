@@ -33,6 +33,7 @@
 		namesNoSite,
 		noMatchCanRetry,
 		pickPrefillMatch,
+		possibleExistingText,
 		possibleOffer,
 		possibleOfferUnchecked,
 		postDateToInput,
@@ -147,6 +148,11 @@
 	// anybody. The button is all it does: the pages fill the form from that post
 	// only once the operator clicks, and the result then reads as confident.
 	const possible = $derived(data ? possibleOffer(data) : null);
+	const possibleText = $derived(
+		data && possible?.artist
+			? possibleExistingText(data, { match: possible.match, artist: possible.artist })
+			: ''
+	);
 	// The offer the endpoint could not check against the gallery, and so the
 	// panel does not make. Said in the partial notice, with Try again.
 	const unchecked = $derived(data ? possibleOfferUnchecked(data) : false);
@@ -695,12 +701,7 @@
 						     check under it is what tells the two apart. -->
 						<p class="outcome">
 							<Check size={14} aria-hidden="true" />
-							{possible.match.handles.length > 1 || !matchHandle(possible.match)
-								? m.admin_lookup_existing_no_handle({ name: possible.artist.name })
-								: m.admin_lookup_existing({
-										handle: matchHandle(possible.match),
-										name: possible.artist.name
-									})}
+							{possibleText}
 						</p>
 					{:else if possible?.seed}
 						<p class="outcome">

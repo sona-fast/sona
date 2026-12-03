@@ -6060,6 +6060,10 @@ test.describe('with a key saved', () => {
 		const answered = page.waitForResponse('**/api/admin/artist-lookup');
 		await tileLookup(page).nth(1).click();
 		await answered;
+		// Rendered on its tile, not just answered: a result still landing after
+		// the mode switch below could empty the fields itself and hide a removal
+		// that left them in place.
+		await expect(page.locator('.tile-result')).toBeVisible();
 
 		await expect(async () => {
 			await page.getByRole('radio', { name: 'Add as variants of an existing piece' }).check();
@@ -6067,6 +6071,11 @@ test.describe('with a key saved', () => {
 		await expect(page.getByRole('combobox', { name: 'Variant of' })).toBeVisible();
 		await page.getByRole('button', { name: 'Remove front.png' }).click();
 		await expect(page.getByRole('button', { name: 'Remove front.png' })).toHaveCount(0);
+		// The removal empties them, still in existing-piece mode, where they
+		// would save with the files that remain. Going back to a new piece is
+		// not what clears them.
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(dateInput(page)).toHaveValue('');
 		await expect(async () => {
 			await page.getByRole('radio', { name: 'New piece' }).check();
 		}).toPass({ timeout: 10_000 });

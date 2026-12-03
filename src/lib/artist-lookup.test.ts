@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
 	autoSelectArtist,
 	clashStatusLine,
+	possibleExistingText,
 	possibleOffer,
 	possibleOfferMatch,
 	possibleOfferUnchecked,
@@ -3502,6 +3503,63 @@ describe('autoSelectArtist', () => {
 			expect(differingAccounts(data)).not.toBeNull();
 			expect(autoSelectArtist(data)).toBeNull();
 		});
+	});
+});
+
+// The offer's "already in your artist list" line claims the offered account
+// only when that account is the one the list holds (SONA-243).
+describe('possibleExistingText', () => {
+	const twitter = match({
+		site: 'Twitter',
+		siteId: '777',
+		handles: ['mossfern_art'],
+		distance: 5,
+		band: 'possible',
+		postUrl: 'https://twitter.com/mossfern_art/status/777'
+	});
+	const furaffinity = match({
+		site: 'FurAffinity',
+		siteId: '55',
+		handles: ['mossfernart'],
+		distance: 6,
+		band: 'possible',
+		postUrl: 'https://www.furaffinity.net/view/55/'
+	});
+	const moth = { id: 7, name: 'Moth' };
+
+	it("names the offered account when that post's own row names the artist", () => {
+		const data = response({
+			matches: [twitter],
+			localArtists: [{ matchIndex: 0, artists: [moth] }]
+		});
+		const offer = possibleOffer(data);
+		expect(offer?.artist).toMatchObject(moth);
+		expect(possibleExistingText(data, { match: offer!.match, artist: offer!.artist! })).toBe(
+			'mossfern_art is already in your artist list as Moth.'
+		);
+	});
+
+	// The artist is saved with the FurAffinity account only. The Twitter post is
+	// still the one offered, but its account is not in the list.
+	it('names only the artist when another row named them', () => {
+		const data = response({
+			matches: [twitter, furaffinity],
+			localArtists: [{ matchIndex: 1, artists: [moth] }]
+		});
+		const offer = possibleOffer(data);
+		expect(offer?.match).toBe(data.matches[0]);
+		expect(offer?.artist).toMatchObject(moth);
+		const text = possibleExistingText(data, { match: offer!.match, artist: offer!.artist! });
+		expect(text).toBe('This poster is already in your artist list as Moth.');
+		expect(text).not.toContain('mossfern_art');
+	});
+
+	it('names only the artist when the offered row carries several handles', () => {
+		const data = response({ matches: [twitter], localArtists: [{ matchIndex: 0, artists: [moth] }] });
+		const several = { ...twitter, handles: ['mossfern_art', 'mossfern_alt'] };
+		expect(possibleExistingText({ ...data, matches: [several] }, { match: several, artist: moth })).toBe(
+			'This poster is already in your artist list as Moth.'
+		);
 	});
 });
 
