@@ -468,7 +468,13 @@
 		const confirmed = withConfirmedPossible(lookup.data);
 		if (confirmed === lookup.data) return false;
 		lookup = { ...lookup, data: confirmed };
+		// applyPrefill starts its record over. What this result emptied when it
+		// landed stays emptied for a field the accepted post does not fill back, or
+		// a date it cleared reads as "left as it was" (SONA-220).
+		const held = lookupCleared;
 		applyPrefill(lookup);
+		if (held.sourcePostUrl && lookupFilled.sourcePostUrl === undefined) lookupCleared.sourcePostUrl = true;
+		if (held.commissionedAt && lookupFilled.commissionedAt === undefined) lookupCleared.commissionedAt = true;
 		return true;
 	}
 

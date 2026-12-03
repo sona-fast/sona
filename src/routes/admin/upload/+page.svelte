@@ -1362,13 +1362,16 @@
 	/** Accept a possible match's offer on the parent tile: the click is the
 	 * operator's word that the post shows this piece, so the result counts as
 	 * confident from here and the two fields fill from it under the rules every
-	 * result follows. Nothing was filled when it arrived. */
+	 * result follows. Nothing was filled when it arrived, but it may have emptied
+	 * what the last lookup filled: that record goes in as the seed, or a date this
+	 * result cleared and the accepted post has none for reads as "left as it was"
+	 * (SONA-220). */
 	function confirmPossible(tile: Tile | null) {
 		if (!tile || tile.lookup.kind !== 'results') return;
 		const confirmed = withConfirmedPossible(tile.lookup.data);
 		if (confirmed === tile.lookup.data) return;
 		tile.lookup = { ...tile.lookup, data: confirmed };
-		if (isParent(tile.key)) applyShared(tile.lookup);
+		if (isParent(tile.key)) applyShared(tile.lookup, sharedCleared);
 	}
 
 	function useLookupArtist(artist: { id: number; name: string }) {

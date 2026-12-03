@@ -1759,6 +1759,92 @@ test.describe('with a key saved', () => {
 		await expect(panel(page).locator('#lookup-possible-check')).toHaveCount(0);
 	});
 
+	/** The accepted post's date was cleared by the lookup that offered it, before
+	 * the click. The click fills the form again from that post, and the date it
+	 * has none for is still one this lookup emptied: the sentence says so rather
+	 * than that the date was left as it was (SONA-220). */
+	async function acceptingADatelessPossibleKeepsTheDateItCleared(page: Page) {
+		await pill(page).click();
+		await expect(sourceInput(page)).toHaveValue(POST_URL);
+		await expect(dateInput(page)).toHaveValue('2026-03-04');
+		await expect(page.locator('#commissioned-lookup-tag')).toBeVisible();
+
+		const artists = [{ id: 1, name: 'Test Artist' }];
+		const [row] = possibleBody('mossfern_art', artists).matches;
+		await stubLookup(
+			page,
+			possibleBody('mossfern_art', artists, { matches: [{ ...row, postedAt: null }] })
+		);
+		await pill(page).click();
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveText(POSSIBLE_CHECK);
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(dateInput(page)).toHaveValue('');
+		await expect(page.locator('#source-lookup-tag')).toHaveCount(0);
+		await expect(page.locator('#commissioned-lookup-tag')).toHaveCount(0);
+		await expect(panel(page)).toContainText(
+			'Sona cleared the source post URL and commissioned date the last lookup filled, because this lookup filled neither one.'
+		);
+
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+
+		await expect(sourceInput(page)).toHaveValue(POSSIBLE_POST);
+		await expect(dateInput(page)).toHaveValue('');
+		await expect(
+			panel(page).locator('p.lookup-status').filter({ hasText: 'source post URL' })
+		).toHaveText(
+			'Sona filled the source post URL from the Twitter post and cleared the commissioned date the last lookup filled, because that post has no date. You can change the URL before you save.'
+		);
+		await expect(panel(page)).not.toContainText('left the commissioned date as it was');
+	}
+
+	test('accepting a possible match with no date still says the date was cleared', async ({
+		page
+	}) => {
+		await stubLookup(page, matchedBody({ localArtists: [] }));
+		await oneDoneTile(page);
+		await acceptingADatelessPossibleKeepsTheDateItCleared(page);
+	});
+
+	test('the edit page still says the date was cleared after accepting a dateless possible match', async ({
+		page
+	}) => {
+		await stubLookup(page, matchedBody({ localArtists: [] }));
+		await gotoEditHydrated(page);
+		await acceptingADatelessPossibleKeepsTheDateItCleared(page);
+	});
+
+	// The same loss under a clash: the click fills the date back but never the
+	// URL, so the URL this lookup emptied is still said.
+	test('the edit page still says the URL was cleared after accepting a possible match on a post in the gallery', async ({
+		page
+	}) => {
+		await stubLookup(page, matchedBody({ localArtists: [] }));
+		await gotoEditHydrated(page);
+		await pill(page).click();
+		await expect(sourceInput(page)).toHaveValue(POST_URL);
+
+		await stubLookup(
+			page,
+			possibleBody('mossfern_art', [{ id: 1, name: 'Test Artist' }], {
+				possibleClash: sourceClash(1, 'Test Image')
+			})
+		);
+		await pill(page).click();
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(panel(page)).toContainText(
+			'Sona cleared the source post URL and commissioned date the last lookup filled'
+		);
+
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+
+		await expect(panel(page).locator('.lookup-eyebrow')).toHaveText('Source already in your gallery');
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(dateInput(page)).toHaveValue('2022-06-21');
+		await expect(panel(page).locator('#lookup-clash-status')).toHaveText(
+			'Sona filled the commissioned date and cleared the source post URL the last lookup filled. You can change the date.'
+		);
+	});
+
 	test('possible matches by two different accounts stay a list, as does one beside a confident match', async ({
 		page
 	}) => {
