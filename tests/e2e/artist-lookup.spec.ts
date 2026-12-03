@@ -1608,28 +1608,35 @@ test.describe('with a key saved', () => {
 		});
 	});
 
-	// A Bluesky post whose handle did not resolve, by an artist saved by DID.
-	// The offer names the artist alone: there is no handle to put in the line.
-	test('a possible Bluesky match with no handle offers the artist its DID names', async ({ page }, testInfo) => {
+	// A Bluesky post whose handle did not resolve, by an artist saved by DID, as
+	// the endpoint answers it. With no handle it can only compare the post under
+	// its DID spelling, so a free post comes back unchecked, and only a clash
+	// found under that spelling counts as checked.
+	function didOnlyPossibleBody(over: Record<string, unknown> = {}) {
 		const did = 'did:plc:aaaaaaaaaaaaaaaaaaaaaaaa';
-		await stubLookup(
-			page,
-			matchedBody({
-				matches: [
-					{
-						site: 'Bluesky',
-						siteId: `${did}/3possible`,
-						handles: [],
-						distance: 5,
-						band: 'possible',
-						postedAt: '2022-06-21T08:00:00Z',
-						rating: null,
-						postUrl: `https://bsky.app/profile/${did}/post/3possible`
-					}
-				],
-				localArtists: [{ matchIndex: 0, artists: [{ id: 1, name: 'Test Artist' }] }]
-			})
-		);
+		return matchedBody({
+			matches: [
+				{
+					site: 'Bluesky',
+					siteId: `${did}/3possible`,
+					handles: [],
+					distance: 5,
+					band: 'possible',
+					postedAt: '2022-06-21T08:00:00Z',
+					rating: null,
+					postUrl: `https://bsky.app/profile/${did}/post/3possible`
+				}
+			],
+			localArtists: [{ matchIndex: 0, artists: [{ id: 1, name: 'Test Artist' }] }],
+			...over
+		});
+	}
+
+	// The offer names the artist alone: there is no handle to put in the line.
+	// The post is already in the gallery under its DID link, so accepting it
+	// opens the clash and fills no source link.
+	test('a possible Bluesky match with no handle offers the artist its DID names', async ({ page }, testInfo) => {
+		await stubLookup(page, didOnlyPossibleBody({ possibleClash: sourceClash(1, 'Test Image') }));
 		await oneDoneTile(page);
 		await pill(page).click();
 
@@ -1645,8 +1652,29 @@ test.describe('with a key saved', () => {
 		});
 
 		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+		await expect(panel(page).locator('.lookup-eyebrow')).toHaveText('Source already in your gallery');
 		await expect(page.locator('select[name="artistId"]')).toHaveValue('1');
+		await expect(sourceInput(page)).toHaveValue('');
 		await expect(panel(page).locator('#lookup-possible-check')).toHaveCount(0);
+	});
+
+	// The same post with no clash under its DID link: the endpoint could not
+	// rule out a piece saved under the handle link, so the panel makes no offer.
+	test('a possible Bluesky match with no handle and no clash says the gallery check missed it', async ({
+		page
+	}) => {
+		await stubLookup(page, didOnlyPossibleBody({ possibleClashChecked: false }));
+		await oneDoneTile(page);
+		await pill(page).click();
+
+		await expect(panel(page).locator('.lookup-partial-lead')).toHaveText(
+			"Sona couldn't check this post against your gallery, so it can't offer the artist. Try again."
+		);
+		await expect(footerButtons(page)).toHaveText(['Try again', 'Close']);
+		await expect(panel(page).getByRole('button', { name: 'Use Test Artist' })).toHaveCount(0);
+		await expect(panel(page).locator('.outcome')).toHaveCount(0);
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveCount(0);
+		await expectNothingFilled(page);
 	});
 
 	// The row's small print wraps between its parts on a phone. Broken inside
@@ -6677,6 +6705,47 @@ test.describe('with a key saved', () => {
 			'Sona filled the source post URL from the Twitter post and cleared the commissioned date the last lookup filled, because that post has no date.'
 		);
 		await expect(panel(page)).not.toContainText('left the commissioned date as it was');
+		// The live region says the same: the operator never touched the date.
+		await expect(page.locator(LIVE_REGION)).toContainText(
+			'cleared the commissioned date the last lookup filled'
+		);
+	});
+
+	// The same way back, with a date typed into the emptied field and deleted
+	// again before it. The empty date is the operator's from then on, so neither
+	// the panel nor the live region may say Sona cleared it.
+	test('the way back to a new set keeps a date the operator emptied after the removal as theirs', async ({
+		page
+	}) => {
+		await stubLookup(page, matchedBody());
+		await twoDoneTiles(page);
+		await tileLookup(page).nth(0).click();
+		await expect(dateInput(page)).toHaveValue('2026-03-04');
+
+		await page.unroute('**/api/admin/artist-lookup');
+		await stubLookup(page, xMatchBody({ ...SECOND_POST, postedAt: null }));
+		await tileLookup(page).nth(1).click();
+		await expect(page.locator('.tile-result')).toBeVisible();
+
+		await expect(async () => {
+			await page.getByRole('radio', { name: 'Add as variants of an existing piece' }).check();
+		}).toPass({ timeout: 10_000 });
+		await expect(page.getByRole('combobox', { name: 'Variant of' })).toBeVisible();
+		await page.getByRole('button', { name: 'Remove front.png' }).click();
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(dateInput(page)).toHaveValue('');
+
+		await dateInput(page).fill('2020-01-02');
+		await dateInput(page).fill('');
+
+		await expect(async () => {
+			await page.getByRole('radio', { name: 'New piece' }).check();
+		}).toPass({ timeout: 10_000 });
+		await expect(sourceInput(page)).toHaveValue(X_POST_2);
+		await expect(dateInput(page)).toHaveValue('');
+		await expect(page.locator(LIVE_REGION)).toContainText('Sona filled the source post URL');
+		await expect(panel(page)).not.toContainText('cleared the commissioned date');
+		await expect(page.locator(LIVE_REGION)).not.toContainText('cleared the commissioned date');
 	});
 
 	// The declined-duplicate path used to drop the tile with a bare array filter,

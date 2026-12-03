@@ -599,7 +599,9 @@
 	let sharedCleared = $state<LookupCleared>({});
 	// Whether the operator has text of their own in each field. Each one rises on
 	// input to its own field, is recomputed against the fields in applyShared when
-	// a result lands, and is lowered in resetSharedPrefill. See sharedEdited.
+	// a result lands, and is lowered in resetSharedPrefill. A write that carries
+	// the cleared record keeps it with that record: see keepingEditLatches and
+	// sharedEdited.
 	let sourceTypedIn = $state(false);
 	let dateTypedIn = $state(false);
 	// Not $state: nothing renders it. See takePendingCleared.
@@ -615,7 +617,8 @@
 	// emptied, and the panel re-attributes their own deletion to Sona (SONA-220).
 	// Each latch lives exactly as long as the cleared record it speaks for: it
 	// rises on input to its own field, and applyShared recomputes it against the
-	// fields as each result lands. See the recompute there for why.
+	// fields as each result lands, except where keepingEditLatches carries it
+	// with the record. See the recompute there for why.
 	const sharedEdited = $derived({
 		sourcePostUrl: !sourceTagged && (sharedFilled.sourcePostUrl !== undefined || sourceTypedIn),
 		commissionedAt: !dateTagged && (sharedFilled.commissionedAt !== undefined || dateTypedIn)
@@ -1260,8 +1263,11 @@
 		// What a removal outside the new set already emptied rides into the
 		// re-derivation. The reset in it finds those fields empty and untagged, so
 		// without this a result that refills only the URL reads as having left the
-		// date as it was. applyShared drops a flag for a field it refills.
-		const { wrote, cleared } = onParentChanged(parentIndex, sharedCleared);
+		// date as it was. applyShared drops a flag for a field it refills. A field
+		// the operator typed into since keeps that latch with the flag, before the
+		// lines below read it for the announcement.
+		const wrote = keepingEditLatches(() => onParentChanged(parentIndex, sharedCleared).wrote);
+		const cleared = sharedCleared;
 		if (held && Number(selectedArtistId) === held.id) appliedArtist = held;
 		const artistSet =
 			artistTagged && !!appliedArtist && String(selectedArtistId) !== String(heldArtistId);
@@ -1386,14 +1392,21 @@
 		if (confirmed === tile.lookup.data) return;
 		tile.lookup = { ...tile.lookup, data: confirmed };
 		if (!isParent(tile.key)) return;
-		// The same result, accepted: applyShared recomputes each edit latch from the
-		// field, so a date the operator typed and deleted since the result landed
-		// would read as one Sona cleared. A field the accepted post refills is the
-		// lookup's again; any other keeps the latch it had.
+		// The same result, accepted, with the cleared record it already holds.
+		keepingEditLatches(() => applyShared(tile.lookup, sharedCleared));
+	}
+
+	/** Run a write that carries the cleared record into applyShared, keeping the
+	 * edit latch of each field it does not write. applyShared recomputes each
+	 * latch from the field, so a date the operator typed and deleted since the
+	 * record was made would read as one Sona cleared. A field the write refills
+	 * is the lookup's again; any other keeps the latch it had (SONA-220). */
+	function keepingEditLatches(write: () => { sourcePostUrl: boolean; commissionedAt: boolean }) {
 		const typed = { sourcePostUrl: sourceTypedIn, commissionedAt: dateTypedIn };
-		const wrote = applyShared(tile.lookup, sharedCleared);
+		const wrote = write();
 		if (!wrote.sourcePostUrl && typed.sourcePostUrl) sourceTypedIn = true;
 		if (!wrote.commissionedAt && typed.commissionedAt) dateTypedIn = true;
+		return wrote;
 	}
 
 	function useLookupArtist(artist: { id: number; name: string }) {
