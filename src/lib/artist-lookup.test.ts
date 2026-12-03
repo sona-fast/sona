@@ -4111,6 +4111,14 @@ describe('possibleOffer', () => {
 			expect(
 				prefillForResult(data, { sourcePostUrl: 'https://art.example/1', commissionedAt: '2020-01-01' })
 			).toEqual({});
+			// It does fill the field the operator left empty, so the empty result
+			// above is the typed values holding, not an accept that filled nothing.
+			expect(prefillForResult(data, { sourcePostUrl: 'https://art.example/1', commissionedAt: '' })).toEqual({
+				commissionedAt: '2022-06-21'
+			});
+			expect(prefillForResult(data, { sourcePostUrl: '', commissionedAt: '2020-01-01' })).toEqual({
+				sourcePostUrl: 'https://twitter.com/mossfern_art/status/777'
+			});
 		});
 
 		it('applies the clash the endpoint found on that post, and fills no source link', () => {

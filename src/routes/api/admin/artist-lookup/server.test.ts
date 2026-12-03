@@ -1583,7 +1583,8 @@ describe('artist-lookup — source-post clash', () => {
 			]
 		});
 		const unshared = await POST(multipartEvent(platform, pngFile()));
-		expect(((await unshared.json()) as { possibleClash: unknown }).possibleClash).toBeNull();
+		// Checked and clear, not unchecked: an unchecked post hides the offer.
+		expect(await unshared.json()).toMatchObject({ possibleClash: null, possibleClashChecked: true });
 	});
 
 	// The panel offers nobody for an account that is two artists in the list, so
