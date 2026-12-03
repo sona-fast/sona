@@ -2071,6 +2071,7 @@
 	"admin_lookup_view_post_site": " on {site} (opens in a new tab)",
 	"admin_lookup_existing": "{handle} is already in your artist list as {name}.",
 	"admin_lookup_existing_no_handle": "This poster is already in your artist list as {name}.",
+	"admin_lookup_existing_other_site": "{name} is in your artist list through their {site} account.",
 	"admin_lookup_use_artist": "Use {name}",
 	"admin_lookup_using_artist": "Using {name}",
 	"admin_lookup_close": "Close",

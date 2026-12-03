@@ -41,9 +41,10 @@ export interface ArtistHit {
 	matchIndex: number;
 	artists: Array<{ id: number; name: string; pieces?: number }>;
 	/** Set only by `withConfirmedPossible`, on a hit it copied onto the accepted
-	 * post from another row. The artist is still the one selected, but that
-	 * post's account is not one the operator saved. The endpoint never sends it. */
-	copied?: true;
+	 * post from another row: the site of that row. The artist is still the one
+	 * selected, but the accepted post's account is not one the operator saved.
+	 * The endpoint never sends it. */
+	copiedFrom?: LookupSite;
 }
 
 /** The accounts one row's post credits, by the row's index in `matches`, in the
@@ -419,9 +420,11 @@ export function matchForArtist(data: LookupResponse, artistId: number): LookupMa
  * not always the prefill match. A Bluesky match can name a local artist by DID
  * with no handle resolved, and then the line names only the artist: any other
  * row's handle belongs to another account. A row with several handles names
- * only the artist too: the hit does not say which handle matched. So does an
- * accepted possible post whose hit was copied from another row (see
- * `possibleExistingText`, the same line before the offer is accepted).
+ * only the artist too: the hit does not say which handle matched. An accepted
+ * possible post whose hit was copied from another row says neither: that
+ * post's poster is not the saved account, so the line names the site the
+ * artist was saved through (see `possibleExistingText`, the same line before
+ * the offer is accepted).
  */
 export function existingArtistText(
 	data: LookupResponse,
@@ -429,29 +432,32 @@ export function existingArtistText(
 ): string {
 	const named = matchForArtist(data, artist.id);
 	const index = named ? data.matches.indexOf(named) : -1;
-	const copied = data.localArtists.find((h) => h.matchIndex === index)?.copied === true;
-	const handle = !named || copied || named.handles.length > 1 ? '' : matchHandle(named);
+	const copiedFrom = data.localArtists.find((h) => h.matchIndex === index)?.copiedFrom;
+	if (copiedFrom) return m.admin_lookup_existing_other_site({ name: artist.name, site: copiedFrom });
+	const handle = named && named.handles.length > 1 ? '' : matchHandle(named);
 	return handle
 		? m.admin_lookup_existing({ handle, name: artist.name })
 		: m.admin_lookup_existing_no_handle({ name: artist.name });
 }
 
 /**
- * The same line for a possible offer's artist. The offered post's handle is
- * named only when that post's own row points at the artist: `possibleOfferPick`
- * can take the artist from another site's row, and then the offered account is
- * not one the operator saved. A Twitter post offered beside a FurAffinity row
- * that names the artist must not say the Twitter account is in the list.
+ * The same line for a possible offer's artist. The offered post's poster is
+ * called a saved artist only when that post's own row points at the artist.
+ * `possibleOfferPick` can take the artist from another site's row, and then
+ * the line names that site instead: a Twitter post offered beside a
+ * FurAffinity row that names the artist says the artist is in the list through
+ * their FurAffinity account, not that the Twitter poster is.
  */
 export function possibleExistingText(
 	data: LookupResponse,
-	offer: { match: LookupMatch; artist: { id: number; name: string } }
+	offer: { match: LookupMatch; artist: { id: number; name: string; site: LookupSite } }
 ): string {
 	const index = data.matches.indexOf(offer.match);
 	const own = data.localArtists
 		.find((h) => h.matchIndex === index)
 		?.artists.some((a) => a.id === offer.artist.id);
-	const handle = own && offer.match.handles.length === 1 ? matchHandle(offer.match) : '';
+	if (!own) return m.admin_lookup_existing_other_site({ name: offer.artist.name, site: offer.artist.site });
+	const handle = offer.match.handles.length === 1 ? matchHandle(offer.match) : '';
 	return handle
 		? m.admin_lookup_existing({ handle, name: offer.artist.name })
 		: m.admin_lookup_existing_no_handle({ name: offer.artist.name });
@@ -664,6 +670,19 @@ function siteHandles(match: LookupMatch): string[] {
 		.map((h) => h.trim().replace(/^@+/, '').toLowerCase());
 }
 
+/** Whether each row carries one handle at most and points at the same one local
+ * artist: two spellings the operator already saved as one person. */
+function oneSavedArtist(rows: LookupMatch[], matches: LookupMatch[], localArtists: ArtistHit[]): boolean {
+	const ids = new Set<number>();
+	for (const x of rows) {
+		if (x.handles.length > 1) return false;
+		const artists = localArtists.find((h) => h.matchIndex === matches.indexOf(x))?.artists ?? [];
+		if (artists.length !== 1) return false;
+		ids.add(artists[0].id);
+	}
+	return ids.size === 1;
+}
+
 /**
  * The post a possible offer is about, or null when the possible rows offer
  * nobody. They offer somebody only when nothing better does and they agree:
@@ -673,7 +692,9 @@ function siteHandles(match: LookupMatch): string[] {
  * - the possible rows that name anybody name one account between them, read
  *   the way `differingAccounts` reads two sites' spellings of one person. A row
  *   with two handles, or two rows with different ones, is a choice this offer
- *   does not ask for. Within one site the handles are compared as that site
+ *   does not ask for, unless each of those rows points at the same one local
+ *   artist: the operator saved both accounts as that person, as
+ *   `differingAccounts` reads it too. Within one site the handles are compared as that site
  *   spells them: Twitter tells "sample_artist" and "sampleartist" apart.
  * - those rows hold one post per site. Two posts on one site, by one account
  *   or two, leave the operator unable to tell which post the offer fills
@@ -689,7 +710,8 @@ function siteHandles(match: LookupMatch): string[] {
 export function possibleOfferMatch(matches: LookupMatch[], localArtists: ArtistHit[]): LookupMatch | null {
 	if (matches.some(isConfident)) return null;
 	const named = matches.filter((x, index) => namesPossibleAccount(x, hitAt(localArtists, index)));
-	if (named.length === 0 || new Set(named.flatMap(looseHandles)).size > 1) return null;
+	if (named.length === 0) return null;
+	if (new Set(named.flatMap(looseHandles)).size > 1 && !oneSavedArtist(named, matches, localArtists)) return null;
 	for (const site of new Set(named.map((x) => x.site))) {
 		const rows = named.filter((x) => x.site === site);
 		if (new Set(rows.map((x) => x.siteId)).size > 1) return null;
@@ -793,9 +815,9 @@ export function possibleOfferUnchecked(data: LookupResponse): boolean {
  * the panel reads it like any other result. Only that post: another post by
  * the same account is still a lead, and its rating says nothing about this
  * piece. When the artist was named on another row, the hit is recorded on the
- * accepted post too, so the result still names that artist, and marked as
- * copied, so the "already in your artist list" line does not claim that post's
- * account is saved (see `existingArtistText`). A clash the
+ * accepted post too, so the result still names that artist, and marked with
+ * the site it came from, so the "already in your artist list" line does not
+ * claim that post's account is saved (see `existingArtistText`). A clash the
  * endpoint found on that post applies now too. Returns the same object when
  * there is no offer to accept, read by the same rule `possibleOffer` uses.
  */
@@ -811,7 +833,7 @@ export function withConfirmedPossible(data: LookupResponse): LookupResponse {
 					{
 						matchIndex: index,
 						artists: [{ id: pick.artist.id, name: pick.artist.name, pieces: pick.artist.pieces }],
-						copied: true as const
+						copiedFrom: pick.artist.site
 					}
 				]
 			: data.localArtists;

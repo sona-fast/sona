@@ -67,6 +67,7 @@ import {
 	type LookupResponse,
 	type LookupSite,
 	type LookupState,
+	type ArtistHit,
 	type StatusLineKind
 } from './artist-lookup';
 // A node test may reach into the server module; the browser bundle may not.
@@ -3540,8 +3541,9 @@ describe('possibleExistingText', () => {
 	});
 
 	// The artist is saved with the FurAffinity account only. The Twitter post is
-	// still the one offered, but its account is not in the list.
-	it('names only the artist when another row named them', () => {
+	// still the one offered, but its poster is not the saved account, so the
+	// line says which account is.
+	it('names the site the artist was saved through when another row named them', () => {
 		const data = response({
 			matches: [twitter, furaffinity],
 			localArtists: [{ matchIndex: 1, artists: [moth] }]
@@ -3550,22 +3552,26 @@ describe('possibleExistingText', () => {
 		expect(offer?.match).toBe(data.matches[0]);
 		expect(offer?.artist).toMatchObject(moth);
 		const text = possibleExistingText(data, { match: offer!.match, artist: offer!.artist! });
-		expect(text).toBe('This poster is already in your artist list as Moth.');
+		expect(text).toBe('Moth is in your artist list through their FurAffinity account.');
 		expect(text).not.toContain('mossfern_art');
+		expect(text).not.toContain('This poster');
 	});
 
 	it('names only the artist when the offered row carries several handles', () => {
 		const data = response({ matches: [twitter], localArtists: [{ matchIndex: 0, artists: [moth] }] });
 		const several = { ...twitter, handles: ['mossfern_art', 'mossfern_alt'] };
-		expect(possibleExistingText({ ...data, matches: [several] }, { match: several, artist: moth })).toBe(
-			'This poster is already in your artist list as Moth.'
-		);
+		expect(
+			possibleExistingText(
+				{ ...data, matches: [several] },
+				{ match: several, artist: { ...moth, site: 'Twitter' } }
+			)
+		).toBe('This poster is already in your artist list as Moth.');
 	});
 
 	// The click on the offer makes the Twitter post confident and copies the
 	// FurAffinity row's hit onto it. The artist is still the one selected, and
-	// the line still must not claim the Twitter account is saved.
-	it('keeps naming only the artist once the offer is accepted', () => {
+	// the line still must not claim the Twitter poster is saved.
+	it('keeps naming the saved site once the offer is accepted', () => {
 		const data = response({
 			matches: [twitter, furaffinity],
 			localArtists: [{ matchIndex: 1, artists: [moth] }]
@@ -3574,7 +3580,7 @@ describe('possibleExistingText', () => {
 		expect(resolveOutcome(accepted)).toBe('existing');
 		expect(candidateArtists(accepted).map((a) => a.id)).toEqual([7]);
 		const text = existingArtistText(accepted, moth);
-		expect(text).toBe('This poster is already in your artist list as Moth.');
+		expect(text).toBe('Moth is in your artist list through their FurAffinity account.');
 		expect(text).not.toContain('mossfern_art');
 	});
 
@@ -3583,6 +3589,63 @@ describe('possibleExistingText', () => {
 		expect(existingArtistText(withConfirmedPossible(data), moth)).toBe(
 			'mossfern_art is already in your artist list as Moth.'
 		);
+	});
+});
+
+// Two sites' handles that spell differently are two accounts, unless the
+// operator saved both as the same artist (SONA-243).
+describe('possibleOfferMatch with differently spelled handles', () => {
+	const inkwing = match({
+		site: 'Twitter',
+		siteId: '888',
+		handles: ['inkwing'],
+		distance: 5,
+		band: 'possible',
+		postUrl: 'https://twitter.com/inkwing/status/888'
+	});
+	const bluefern = match({
+		site: 'FurAffinity',
+		siteId: '66',
+		handles: ['bluefern'],
+		distance: 6,
+		band: 'possible',
+		postUrl: 'https://www.furaffinity.net/view/66/'
+	});
+	const moth = { id: 7, name: 'Moth' };
+
+	it('offers the artist when both rows point at the same saved artist', () => {
+		const data = response({
+			matches: [inkwing, bluefern],
+			localArtists: [
+				{ matchIndex: 0, artists: [moth] },
+				{ matchIndex: 1, artists: [moth] }
+			]
+		});
+		expect(possibleOfferMatch(data.matches, data.localArtists)).toBe(data.matches[0]);
+		const offer = possibleOffer(data);
+		expect(offer?.artist).toMatchObject(moth);
+		// The offered post's own row names Moth, so its handle is the saved one.
+		expect(possibleExistingText(data, { match: offer!.match, artist: offer!.artist! })).toBe(
+			'inkwing is already in your artist list as Moth.'
+		);
+	});
+
+	it('stays a list when the rows do not share one saved artist', () => {
+		const cases: ArtistHit[][] = [
+			[],
+			[{ matchIndex: 1, artists: [moth] }],
+			[
+				{ matchIndex: 0, artists: [moth] },
+				{ matchIndex: 1, artists: [{ id: 8, name: 'Tavi' }] }
+			],
+			[
+				{ matchIndex: 0, artists: [moth, { id: 8, name: 'Tavi' }] },
+				{ matchIndex: 1, artists: [moth] }
+			]
+		];
+		for (const localArtists of cases) {
+			expect(possibleOfferMatch([inkwing, bluefern], localArtists)).toBeNull();
+		}
 	});
 });
 

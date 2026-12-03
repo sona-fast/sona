@@ -1559,7 +1559,14 @@ describe('artist-lookup — source-post clash', () => {
 			3
 		);
 		// Beside a confident row, the confident row decides and nothing is offered.
-		searchImage.mockResolvedValue({ ok: true, matches: [FA_EXACT, possibleInGallery] });
+		// On another site, so the one-post-per-site rule cannot be what refuses it.
+		const twitterExact = {
+			...FA_EXACT,
+			site: 'Twitter' as const,
+			siteId: '777',
+			postUrl: 'https://twitter.com/kuttoya/status/777'
+		};
+		searchImage.mockResolvedValue({ ok: true, matches: [twitterExact, possibleInGallery] });
 		const confident = await POST(multipartEvent(platform, pngFile()));
 		expect(((await confident.json()) as { possibleClash: unknown }).possibleClash).toBeNull();
 
