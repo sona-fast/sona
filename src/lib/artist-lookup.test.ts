@@ -3561,6 +3561,29 @@ describe('possibleExistingText', () => {
 			'This poster is already in your artist list as Moth.'
 		);
 	});
+
+	// The click on the offer makes the Twitter post confident and copies the
+	// FurAffinity row's hit onto it. The artist is still the one selected, and
+	// the line still must not claim the Twitter account is saved.
+	it('keeps naming only the artist once the offer is accepted', () => {
+		const data = response({
+			matches: [twitter, furaffinity],
+			localArtists: [{ matchIndex: 1, artists: [moth] }]
+		});
+		const accepted = withConfirmedPossible(data);
+		expect(resolveOutcome(accepted)).toBe('existing');
+		expect(candidateArtists(accepted).map((a) => a.id)).toEqual([7]);
+		const text = existingArtistText(accepted, moth);
+		expect(text).toBe('This poster is already in your artist list as Moth.');
+		expect(text).not.toContain('mossfern_art');
+	});
+
+	it('still names the accepted account when its own row named the artist', () => {
+		const data = response({ matches: [twitter], localArtists: [{ matchIndex: 0, artists: [moth] }] });
+		expect(existingArtistText(withConfirmedPossible(data), moth)).toBe(
+			'mossfern_art is already in your artist list as Moth.'
+		);
+	});
 });
 
 // A possible match on somebody else's post decides nothing when it arrives. It

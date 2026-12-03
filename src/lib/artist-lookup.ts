@@ -40,6 +40,10 @@ export interface LookupMatch {
 export interface ArtistHit {
 	matchIndex: number;
 	artists: Array<{ id: number; name: string; pieces?: number }>;
+	/** Set only by `withConfirmedPossible`, on a hit it copied onto the accepted
+	 * post from another row. The artist is still the one selected, but that
+	 * post's account is not one the operator saved. The endpoint never sends it. */
+	copied?: true;
 }
 
 /** The accounts one row's post credits, by the row's index in `matches`, in the
@@ -415,14 +419,18 @@ export function matchForArtist(data: LookupResponse, artistId: number): LookupMa
  * not always the prefill match. A Bluesky match can name a local artist by DID
  * with no handle resolved, and then the line names only the artist: any other
  * row's handle belongs to another account. A row with several handles names
- * only the artist too: the hit does not say which handle matched.
+ * only the artist too: the hit does not say which handle matched. So does an
+ * accepted possible post whose hit was copied from another row (see
+ * `possibleExistingText`, the same line before the offer is accepted).
  */
 export function existingArtistText(
 	data: LookupResponse,
 	artist: { id: number; name: string }
 ): string {
 	const named = matchForArtist(data, artist.id);
-	const handle = named && named.handles.length > 1 ? '' : matchHandle(named);
+	const index = named ? data.matches.indexOf(named) : -1;
+	const copied = data.localArtists.find((h) => h.matchIndex === index)?.copied === true;
+	const handle = !named || copied || named.handles.length > 1 ? '' : matchHandle(named);
 	return handle
 		? m.admin_lookup_existing({ handle, name: artist.name })
 		: m.admin_lookup_existing_no_handle({ name: artist.name });
@@ -785,7 +793,9 @@ export function possibleOfferUnchecked(data: LookupResponse): boolean {
  * the panel reads it like any other result. Only that post: another post by
  * the same account is still a lead, and its rating says nothing about this
  * piece. When the artist was named on another row, the hit is recorded on the
- * accepted post too, so the result still names that artist. A clash the
+ * accepted post too, so the result still names that artist, and marked as
+ * copied, so the "already in your artist list" line does not claim that post's
+ * account is saved (see `existingArtistText`). A clash the
  * endpoint found on that post applies now too. Returns the same object when
  * there is no offer to accept, read by the same rule `possibleOffer` uses.
  */
@@ -800,7 +810,8 @@ export function withConfirmedPossible(data: LookupResponse): LookupResponse {
 					...data.localArtists.filter((h) => h.matchIndex !== index),
 					{
 						matchIndex: index,
-						artists: [{ id: pick.artist.id, name: pick.artist.name, pieces: pick.artist.pieces }]
+						artists: [{ id: pick.artist.id, name: pick.artist.name, pieces: pick.artist.pieces }],
+						copied: true as const
 					}
 				]
 			: data.localArtists;
