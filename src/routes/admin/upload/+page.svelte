@@ -412,7 +412,12 @@
 		if (groupMode === 'existing') {
 			const artistWasTagged = artistTagged;
 			const ownsPrefill = key === prefillOwnerKey;
+			// The reset below lets go of "Using {name}" with the result. An artist
+			// the operator picked stays in the select, so the label stays with it,
+			// or a new set shows "Use {name}" over a select that already holds them.
+			const held = appliedArtist;
 			const emptied = ownsPrefill ? resetSharedPrefill() : {};
+			if (held && !artistTagged && Number(selectedArtistId) === held.id) appliedArtist = held;
 			if (artistTagged && key === artistOwnerKey) dropLookupArtist();
 			// Kept for the panel, which draws it beside the artist sentence if the
 			// operator goes back to a new piece. resetSharedPrefill has lowered the

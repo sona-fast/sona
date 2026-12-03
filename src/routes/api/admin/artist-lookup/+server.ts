@@ -41,7 +41,12 @@ import {
 	type SkyseekFailure,
 	type SkyseekMatch
 } from '$lib/server/skyseek';
-import { creditsSeveral, possibleOfferMatch, type CreditedAccountsHit } from '$lib/artist-lookup';
+import {
+	creditsSeveral,
+	possibleOfferMatch,
+	possibleOfferPick,
+	type CreditedAccountsHit
+} from '$lib/artist-lookup';
 import type { RequestHandler } from './$types';
 
 // POST /api/admin/artist-lookup  (admin-only via hooks — everything under /api
@@ -702,10 +707,7 @@ export const POST: RequestHandler = async ({ request, platform, fetch }) => {
 	}[];
 	const pieceCounts = new Map<number, number>();
 	let sourceClash: Awaited<ReturnType<typeof findSourceClash>>;
-	// The same check for the post a possible offer would fill from. Kept apart:
-	// nothing is filled from that post until the operator accepts the offer, and
-	// the panel must not open as a clash over a match it has not vouched for.
-	let possibleClash: Awaited<ReturnType<typeof findSourceClash>> = null;
+	const posterHandles = bluesky.ok ? bluesky.posterHandles : new Map<string, string>();
 	try {
 		// The whole artist table, and the piece counts below, are only ever read
 		// against a match — so a no-match answer reads neither. Same guard on both,
@@ -739,10 +741,7 @@ export const POST: RequestHandler = async ({ request, platform, fetch }) => {
 			for (const row of counted)
 				if (row.artistId !== null) pieceCounts.set(row.artistId, row.pieces);
 		}
-		const posterHandles = bluesky.ok ? bluesky.posterHandles : new Map<string, string>();
 		sourceClash = await findSourceClash(db, pickPrefillMatch(matches), selfImage, posterHandles);
-		const possible = possibleOfferMatch(matches);
-		if (possible) possibleClash = await findSourceClash(db, possible, selfImage, posterHandles);
 	} catch {
 		// The fault is the database's, whatever FuzzySearch said: answering its
 		// reason here would send the operator to fix a key or a file for a read
@@ -790,6 +789,22 @@ export const POST: RequestHandler = async ({ request, platform, fetch }) => {
 		}
 		if (byName.size) nameMatches.push({ matchIndex, artists: [...byName.values()] });
 	});
+
+	// The same check for the post a possible offer would fill from. Kept apart:
+	// nothing is filled from that post until the operator accepts the offer, and
+	// the panel must not open as a clash over a match it has not vouched for.
+	// Read only when the panel makes an offer (an account that is two local
+	// artists, or a poster it cannot add, makes none), which needs localArtists
+	// and so waits for them. Its own try for the reason the one above has.
+	let possibleClash: Awaited<ReturnType<typeof findSourceClash>> = null;
+	const possible = possibleOfferMatch(matches);
+	if (possible && possibleOfferPick(matches, localArtists)) {
+		try {
+			possibleClash = await findSourceClash(db, possible, selfImage, posterHandles);
+		} catch {
+			return failure('unavailable', true);
+		}
+	}
 
 	return json({
 		enabled: true,

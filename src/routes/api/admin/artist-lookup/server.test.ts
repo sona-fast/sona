@@ -1562,6 +1562,27 @@ describe('artist-lookup — source-post clash', () => {
 		const unshared = await POST(multipartEvent(platform, pngFile()));
 		expect(((await unshared.json()) as { possibleClash: unknown }).possibleClash).toBeNull();
 	});
+
+	// The panel offers nobody for an account that is two artists in the list, so
+	// there is no accept that could ever apply a clash on its post.
+	it('reports no possible clash when the account is two local artists', async () => {
+		const { platform } = clashSetup(
+			`INSERT INTO artists (id, name, furaffinity_url, created_at)
+			 VALUES (1, 'Kuttoya', 'https://www.furaffinity.net/user/kuttoya/', '2026-01-01'),
+				(2, 'Kuttoya Two', 'https://www.furaffinity.net/user/KUTTOYA/', '2026-01-01');`
+		);
+		searchImage.mockResolvedValue({
+			ok: true,
+			matches: [{ ...FA_EXACT, distance: 5, band: 'possible' }]
+		});
+		const res = await POST(multipartEvent(platform, pngFile()));
+		const body = (await res.json()) as {
+			localArtists: Array<{ artists: unknown[] }>;
+			possibleClash: unknown;
+		};
+		expect(body.localArtists[0]?.artists).toHaveLength(2);
+		expect(body.possibleClash).toBeNull();
+	});
 });
 
 // The panel's possible offer names the artist off `localArtists`, so the

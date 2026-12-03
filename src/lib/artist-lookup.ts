@@ -649,6 +649,39 @@ export interface PossibleOffer {
 }
 
 /**
+ * Who a possible offer is for: the one local artist the account is, or the
+ * poster's handle to add as a new artist. Null when the panel offers nobody:
+ * no possible row, an account that is two artists in the list, or an unknown
+ * poster `canAddPosterAsArtist` refuses. The endpoint reads it too, so it looks
+ * for a clash on the possible post only when there is an offer to accept.
+ */
+export function possibleOfferPick(
+	matches: LookupMatch[],
+	localArtists: ArtistHit[]
+):
+	| { match: LookupMatch; artist: ArtistChoice }
+	| { match: LookupMatch; artist: null; handle: string }
+	| null {
+	const match = possibleOfferMatch(matches);
+	if (!match) return null;
+	const artists = new Map<number, { artist: ArtistChoice; match: LookupMatch }>();
+	matches.forEach((x, index) => {
+		if (!namesPossibleAccount(x)) return;
+		const hit = localArtists.find((h) => h.matchIndex === index);
+		for (const artist of hit?.artists ?? []) {
+			if (!artists.has(artist.id)) artists.set(artist.id, { artist: { ...artist, site: x.site }, match: x });
+		}
+	});
+	if (artists.size > 1) return null;
+	const [known] = artists.values();
+	if (known) return { match: known.match, artist: known.artist };
+	if (!canAddPosterAsArtist(match)) return null;
+	const handle = usableHandle(match);
+	if (!handle) return null;
+	return { match, artist: null, handle };
+}
+
+/**
  * The offer a result with no confident row still makes (see
  * `possibleOfferMatch`). Nothing is selected or filled for it: the button is
  * the whole of it until the operator clicks, and `withConfirmedPossible` is
@@ -659,22 +692,10 @@ export interface PossibleOffer {
  * either, on any band (see `canAddPosterAsArtist`).
  */
 export function possibleOffer(data: LookupResponse): PossibleOffer | null {
-	const match = possibleOfferMatch(data.matches);
-	if (!match) return null;
-	const artists = new Map<number, { artist: ArtistChoice; match: LookupMatch }>();
-	data.matches.forEach((x, index) => {
-		if (!namesPossibleAccount(x)) return;
-		const hit = data.localArtists.find((h) => h.matchIndex === index);
-		for (const artist of hit?.artists ?? []) {
-			if (!artists.has(artist.id)) artists.set(artist.id, { artist: { ...artist, site: x.site }, match: x });
-		}
-	});
-	if (artists.size > 1) return null;
-	const [known] = artists.values();
-	if (known) return { match: known.match, artist: known.artist, seed: null, nameMatches: [] };
-	if (!canAddPosterAsArtist(match)) return null;
-	const handle = usableHandle(match);
-	if (!handle) return null;
+	const pick = possibleOfferPick(data.matches, data.localArtists);
+	if (!pick) return null;
+	if (pick.artist) return { match: pick.match, artist: pick.artist, seed: null, nameMatches: [] };
+	const { match, handle } = pick;
 	const linkable = LINKABLE_SITES.includes(match.site);
 	// Read by the row's own index: `nameMatchArtists` goes through the prefill
 	// match, and a possible row is not one until the operator accepts it. Only

@@ -364,7 +364,7 @@
 	 * the upload page's "Use {name}" follows. Flipping here would seed a
 	 * duplicate artist behind the operator's back and re-credit a piece that
 	 * already has one. */
-	function applyPrefill(next: LookupState) {
+	function applyPrefill(next: LookupState, emptied: LookupCleared = {}) {
 		// A failure, or a search cancelled back to idle, leaves both fields exactly
 		// as they are: there is no new post to describe them, and what the last
 		// lookup wrote is still the best thing the page knows.
@@ -391,7 +391,9 @@
 				? prefillForResult(next.data, { sourcePostUrl: ownSource, commissionedAt: ownDate })
 				: {};
 		lookupFilled = fields;
-		const cleared: LookupCleared = {};
+		// Seeded with what the caller says was already emptied, and unset again for
+		// a field this result writes back — the upload page's applyShared rule.
+		const cleared: LookupCleared = { ...emptied };
 		if (fields.sourcePostUrl !== undefined) {
 			// Assigned plainly. A second lookup that lands on the SAME post writes
 			// the same string, and $state only notifies on a value that differs, so
@@ -399,6 +401,7 @@
 			// rather than answering a change that did not happen.
 			sourcePostUrl = fields.sourcePostUrl;
 			sourceTagged = true;
+			cleared.sourcePostUrl = false;
 		} else if (sourceTagged) {
 			// This result has no post to offer — no match, or a clash whose URL
 			// belongs to another piece — so the last one's URL goes now, and the
@@ -410,6 +413,7 @@
 		if (fields.commissionedAt !== undefined) {
 			commissionedAt = fields.commissionedAt;
 			dateTagged = true;
+			cleared.commissionedAt = false;
 		} else if (dateTagged) {
 			commissionedAt = '';
 			dateTagged = false;
@@ -468,13 +472,10 @@
 		const confirmed = withConfirmedPossible(lookup.data);
 		if (confirmed === lookup.data) return false;
 		lookup = { ...lookup, data: confirmed };
-		// applyPrefill starts its record over. What this result emptied when it
-		// landed stays emptied for a field the accepted post does not fill back, or
-		// a date it cleared reads as "left as it was" (SONA-220).
-		const held = lookupCleared;
-		applyPrefill(lookup);
-		if (held.sourcePostUrl && lookupFilled.sourcePostUrl === undefined) lookupCleared.sourcePostUrl = true;
-		if (held.commissionedAt && lookupFilled.commissionedAt === undefined) lookupCleared.commissionedAt = true;
+		// What this result emptied when it landed stays emptied for a field the
+		// accepted post does not fill back, or a date it cleared reads as "left as
+		// it was" (SONA-220).
+		applyPrefill(lookup, lookupCleared);
 		return true;
 	}
 
