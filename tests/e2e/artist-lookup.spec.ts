@@ -3762,6 +3762,9 @@ test.describe('with a key saved', () => {
 		// And the parent tile, never looked up, never claims a send.
 		await tileLookup(page).nth(0).click();
 		await expect(panel(page)).toBeVisible();
+		// Settled on the parent's own result before the absence check, like the
+		// two tests above: a pending lookup would pass it either way.
+		await expect(panel(page).locator('.lookup-eyebrow')).toContainText('front.png');
 		await expect(panel(page)).not.toContainText('Sona sent this file to FuzzySearch');
 	});
 
