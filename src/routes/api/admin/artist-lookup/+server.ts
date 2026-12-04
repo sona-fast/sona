@@ -918,12 +918,23 @@ async function findSourceClash(
 		.get();
 	// Every variant under the piece, whatever its own source URL: the panel
 	// shows the count as the piece's ("3 variants"), and a variant saved with
-	// another post, or none, is still one of its variants.
-	const variants = await db
-		.select({ n: count() })
-		.from(images)
-		.where(eq(images.parentImageId, rootId))
-		.get();
+	// another post, or none, is still one of its variants. Read on its own: the
+	// clash is already known, and a failed count must not cost the operator the
+	// warning, so it comes back unknown (null) rather than as a wrong 0.
+	let variantCount: number | null = null;
+	try {
+		const variants = await db
+			.select({ n: count() })
+			.from(images)
+			.where(eq(images.parentImageId, rootId))
+			.get();
+		variantCount = variants?.n ?? 0;
+	} catch (e) {
+		console.warn(
+			'artist-lookup: variant count read failed',
+			e instanceof Error ? e.message : 'non-Error value'
+		);
+	}
 
 	return {
 		imageId: rootId,
@@ -939,6 +950,6 @@ async function findSourceClash(
 		// Only the reported piece's own variants. Two unrelated images that happen
 		// to carry the same source URL are separate clashes, and counting them
 		// here would tell the operator this one image has variants it doesn't have.
-		variantCount: variants?.n ?? 0
+		variantCount
 	};
 }

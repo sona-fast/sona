@@ -3592,6 +3592,29 @@ describe('possibleExistingText', () => {
 	});
 });
 
+// FuzzySearch can send a bare '@' ahead of the real handle. The offer skips it,
+// and the accepted result has to read the handle the same way, or the account
+// it offered to add is gone after the click (SONA-243).
+describe('a possible row whose first handle names nobody', () => {
+	const row = match({
+		site: 'Twitter',
+		siteId: '999',
+		handles: ['@', 'example_artist'],
+		distance: 5,
+		band: 'possible',
+		postUrl: 'https://twitter.com/example_artist/status/999'
+	});
+
+	it('names the real handle before and after the offer is accepted', () => {
+		const data = response({ matches: [row] });
+		expect(possibleOffer(data)?.seed).toMatchObject({ handle: 'example_artist' });
+		expect(matchHandle(row)).toBe('example_artist');
+		const accepted = withConfirmedPossible(data);
+		expect(resolveOutcome(accepted)).toBe('new');
+		expect(matchHandle(pickPrefillMatch(accepted.matches))).toBe('example_artist');
+	});
+});
+
 // Two sites' handles that spell differently are two accounts, unless the
 // operator saved both as the same artist (SONA-243).
 describe('possibleOfferMatch with differently spelled handles', () => {

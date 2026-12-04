@@ -63,7 +63,9 @@ export interface SourceClash {
 	title: string;
 	isVariant: boolean;
 	parentImageId: number | null;
-	variantCount: number;
+	/** How many variants the piece has. Null when the endpoint found the clash
+	 * but could not count them; the panel then shows no number. */
+	variantCount: number | null;
 	/** The piece the operator is being pointed at, for the thumbnail row. Null
 	 * where the row carries none. */
 	thumbnailUrl: string | null;
@@ -329,9 +331,13 @@ export function postDateToInput(iso: string | null | undefined): string | null {
 	return parsed.toISOString().slice(0, 10) === match[1] ? match[1] : null;
 }
 
-/** The first handle a match names, without its '@'. */
+/** The first handle a match names, without its '@'. An entry that names
+ * nobody, such as a bare '@', is skipped, the same rule the offer to add the
+ * poster reads (`usableHandle`): otherwise the account offered before the click
+ * has no handle once the offer is accepted, and the result reads as naming
+ * nobody. */
 export function matchHandle(match: LookupMatch | null): string {
-	return (match?.handles[0] ?? '').trim().replace(/^@+/, '');
+	return match ? usableHandle(match) : '';
 }
 
 /** Every handle a match names, for the "{handles} on {site}" line. */

@@ -1493,6 +1493,26 @@ describe('artist-lookup — source-post clash', () => {
 		expect(body.sourceClash).toMatchObject({ imageId: 1, variantCount: 3 });
 	});
 
+	// The clash is already known when the count is read, so a failed count
+	// keeps the warning and reports the count as unknown, not as 0.
+	it('keeps the clash with an unknown count when only the variant count fails', async () => {
+		const { platform } = clashSetup();
+		const d1 = platform.env.DB as unknown as { prepare: (sql: string) => unknown };
+		const realPrepare = d1.prepare.bind(d1);
+		d1.prepare = (sql: string) => {
+			if (/count\(\*\)/i.test(sql) && /parent_image_id/i.test(sql)) {
+				throw new Error('D1_ERROR: database is locked');
+			}
+			return realPrepare(sql);
+		};
+
+		const res = await POST(multipartEvent(platform, pngFile()));
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({
+			sourceClash: { imageId: 1, title: 'Sparky at the beach', variantCount: null }
+		});
+	});
+
 	// The saved link carries Weasyl's title slug while this client builds the bare
 	// submission URL. One post either way, so the warning still has to fire.
 	it('reports a clash when the stored Weasyl URL carries a title slug', async () => {
@@ -1656,6 +1676,17 @@ describe('artist-lookup — source-post clash', () => {
 		expect(body.skyseekFailure).toBe('rate_limited');
 		expect(body.possibleClash).toBeNull();
 		expect(body.possibleClashChecked).toBe(false);
+
+		// The same partial lookup with the gallery readable: the read runs and
+		// finds the seeded piece, so the false above is the failed read, not a
+		// read skipped because Skyseek failed.
+		d1.prepare = realPrepare;
+		const control = await POST(multipartEvent(platform, pngFile()));
+		expect(await control.json()).toMatchObject({
+			skyseekFailure: 'rate_limited',
+			possibleClash: { imageId: 1 },
+			possibleClashChecked: true
+		});
 	});
 
 	it('says the possible-clash check ran when it did', async () => {

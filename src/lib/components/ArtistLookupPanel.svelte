@@ -272,7 +272,8 @@
 		if (clash.width && clash.height) {
 			parts.push(m.admin_lookup_clash_dimensions({ width: clash.width, height: clash.height }));
 		}
-		if (clash.variantCount > 0) parts.push(m.admin_lookup_variants({ count: clash.variantCount }));
+		// Null is a count the endpoint could not read: no number, not "0 variants".
+		if (clash.variantCount) parts.push(m.admin_lookup_variants({ count: clash.variantCount }));
 		return parts.join(' · ');
 	});
 

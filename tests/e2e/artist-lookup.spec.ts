@@ -1526,6 +1526,9 @@ test.describe('with a key saved', () => {
 	// row and Close alone. It now offers the one account it names, and fills
 	// nothing until the operator clicks.
 	const POSSIBLE_POST = 'https://twitter.com/mossfern_art/status/1540000000000000001';
+	// The endpoint builds a Twitter post URL from the row's handle, so a row by
+	// another account carries that account's URL.
+	const possiblePost = (handle: string) => `https://twitter.com/${handle}/status/1540000000000000001`;
 	/** One Twitter row, a few bits off, by a made-up account. `artists` are the
 	 * local artists that account is. */
 	function possibleBody(
@@ -1543,7 +1546,7 @@ test.describe('with a key saved', () => {
 					band: 'possible',
 					postedAt: '2022-06-21T08:00:00Z',
 					rating: 'general',
-					postUrl: POSSIBLE_POST
+					postUrl: possiblePost(handle)
 				}
 			],
 			localArtists: artists.length ? [{ matchIndex: 0, artists }] : [],
@@ -1750,7 +1753,7 @@ test.describe('with a key saved', () => {
 		await page.getByRole('button', { name: 'Create Artist' }).click();
 
 		await expect(page.locator('select[name="artistId"]')).toHaveValue('78');
-		await expect(sourceInput(page)).toHaveValue(POSSIBLE_POST);
+		await expect(sourceInput(page)).toHaveValue(possiblePost('inkpaw_art'));
 		await expect(dateInput(page)).toHaveValue('2022-06-21');
 		await expect(page.locator('#source-lookup-tag')).toHaveText('From lookup');
 		await expect(page.locator('#commissioned-lookup-tag')).toHaveText('From lookup');
@@ -2133,7 +2136,7 @@ test.describe('with a key saved', () => {
 		await expect(page.locator('#new-artist-twitter')).toHaveValue('https://twitter.com/inkpaw_art');
 		await expect(page.locator('#twitter-lookup-tag')).toHaveText('From lookup');
 		// And the two fields fill from the post, tagged.
-		await expect(sourceInput(page)).toHaveValue(POSSIBLE_POST);
+		await expect(sourceInput(page)).toHaveValue(possiblePost('inkpaw_art'));
 		await expect(dateInput(page)).toHaveValue('2022-06-21');
 		await expect(page.locator('#source-lookup-tag')).toHaveText('From lookup');
 		await expect(page.locator('#commissioned-lookup-tag')).toHaveText('From lookup');
