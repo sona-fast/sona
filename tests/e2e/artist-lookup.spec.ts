@@ -3706,6 +3706,9 @@ test.describe('with a key saved', () => {
 
 		await pill(page).click();
 		await expect(panel(page)).toBeVisible();
+		// Settled, not just open: a result still pending when Private is ticked
+		// would let a live-checkbox regression pass both absence checks.
+		await expect(panel(page)).toContainText('kuttoya on FurAffinity');
 		await expect(panel(page)).not.toContainText('Sona sent this file to FuzzySearch');
 
 		await page.check('input[name="published"]');
@@ -3800,6 +3803,9 @@ test.describe('with a key saved', () => {
 
 		await pill(page).click();
 		await expect(panel(page)).toBeVisible();
+		// Settled, not just open: a result still pending when Private is ticked
+		// would let a live-checkbox regression pass both absence checks.
+		await expect(panel(page)).toContainText('kuttoya on FurAffinity');
 		await expect(panel(page)).not.toContainText('Sona sent this file to FuzzySearch');
 
 		await page.locator('input[name="published"]').check();
