@@ -6773,6 +6773,20 @@ test.describe('with a key saved', () => {
 		await expect(page.locator(LIVE_REGION)).toContainText(
 			'cleared the commissioned date the last lookup filled'
 		);
+
+		// A second round trip with nothing changed: the panel still draws the
+		// record, but the live region does not report the same clear again.
+		await expect(async () => {
+			await page.getByRole('radio', { name: 'Add as variants of an existing piece' }).check();
+		}).toPass({ timeout: 10_000 });
+		await expect(page.getByRole('combobox', { name: 'Variant of' })).toBeVisible();
+		await expect(async () => {
+			await page.getByRole('radio', { name: 'New piece' }).check();
+		}).toPass({ timeout: 10_000 });
+		await expect(sourceInput(page)).toHaveValue(X_POST_2);
+		await expect(panel(page)).toContainText('cleared the commissioned date the last lookup filled');
+		await expect(page.locator(LIVE_REGION)).toContainText('Sona filled the source post URL');
+		await expect(page.locator(LIVE_REGION)).not.toContainText('cleared the commissioned date');
 	});
 
 	// The same way back, with a date typed into the emptied field and deleted

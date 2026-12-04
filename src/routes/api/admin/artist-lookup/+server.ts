@@ -799,11 +799,14 @@ export const POST: RequestHandler = async ({ request, platform, fetch }) => {
 	// says the check did not run, and the panel then makes no offer, so a null
 	// clash is never read as a post that is free to fill.
 	let possibleClash: Awaited<ReturnType<typeof findSourceClash>> = null;
-	let possibleClashChecked = true;
+	// True only once the gallery was read for an offered post. With no offer
+	// there is no post to read, and true would claim a check that never ran.
+	let possibleClashChecked = false;
 	const possible = possibleOfferPick(matches, localArtists);
 	if (possible) {
 		try {
 			possibleClash = await findSourceClash(db, possible.match, selfImage, posterHandles);
+			possibleClashChecked = true;
 			// A Bluesky post with no handle resolved was compared under its DID
 			// spelling alone, and a piece saved under the handle spelling is the same
 			// post. A match by DID still stands; no match is not a clear post.
@@ -913,6 +916,14 @@ async function findSourceClash(
 		.leftJoin(artists, eq(images.artistId, artists.id))
 		.where(eq(images.id, rootId))
 		.get();
+	// Every variant under the piece, whatever its own source URL: the panel
+	// shows the count as the piece's ("3 variants"), and a variant saved with
+	// another post, or none, is still one of its variants.
+	const variants = await db
+		.select({ n: count() })
+		.from(images)
+		.where(eq(images.parentImageId, rootId))
+		.get();
 
 	return {
 		imageId: rootId,
@@ -925,13 +936,9 @@ async function findSourceClash(
 		height: root?.height ?? null,
 		isVariant: first.parentImageId !== null,
 		parentImageId: first.parentImageId,
-		// Only the reported set's own rows, and only the variants among them. The
-		// root row itself is not always in the set — when just the variants carry
-		// the source URL, subtracting one for a root that never matched would
-		// undercount them. Two unrelated images that happen to carry the same
-		// source URL are separate clashes, and counting them here would tell the
-		// operator this one image has variants it doesn't have.
-		variantCount: clashing.filter((r) => (r.parentImageId ?? r.id) === rootId && r.id !== rootId)
-			.length
+		// Only the reported piece's own variants. Two unrelated images that happen
+		// to carry the same source URL are separate clashes, and counting them
+		// here would tell the operator this one image has variants it doesn't have.
+		variantCount: variants?.n ?? 0
 	};
 }

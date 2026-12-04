@@ -1477,6 +1477,22 @@ describe('artist-lookup — source-post clash', () => {
 		expect(body.sourceClash).toMatchObject({ imageId: 1, variantCount: 1 });
 	});
 
+	// The panel shows the count as the piece's own ("2 variants"), so a variant
+	// saved with another post, or with none, still counts.
+	it('counts the variants that carry another source URL or none', async () => {
+		const env = clashSetup(
+			`INSERT INTO images (id, title, slug, image_url, source_post_url, parent_image_id, created_at)
+			 VALUES (5, 'Beach variant, other post', 'beach-v3', 'https://cdn/5.png',
+				 'https://twitter.com/kuttoya/status/1', 1, '2026-01-05'),
+				(6, 'Beach variant, no post', 'beach-v4', 'https://cdn/6.png', NULL, 1, '2026-01-06');`
+		);
+
+		const res = await POST(multipartEvent(env.platform, pngFile()));
+		const body = (await res.json()) as { sourceClash: Record<string, unknown> };
+
+		expect(body.sourceClash).toMatchObject({ imageId: 1, variantCount: 3 });
+	});
+
 	// The saved link carries Weasyl's title slug while this client builds the bare
 	// submission URL. One post either way, so the warning still has to fire.
 	it('reports a clash when the stored Weasyl URL carries a title slug', async () => {
@@ -1568,7 +1584,8 @@ describe('artist-lookup — source-post clash', () => {
 		};
 		searchImage.mockResolvedValue({ ok: true, matches: [twitterExact, possibleInGallery] });
 		const confident = await POST(multipartEvent(platform, pngFile()));
-		expect(((await confident.json()) as { possibleClash: unknown }).possibleClash).toBeNull();
+		// No offer, so no post was read: the answer does not claim a check.
+		expect(await confident.json()).toMatchObject({ possibleClash: null, possibleClashChecked: false });
 
 		searchImage.mockResolvedValue({
 			ok: true,

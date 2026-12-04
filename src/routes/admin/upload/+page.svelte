@@ -424,7 +424,10 @@
 			// latches that would drop it. Only when this file's lookup filled the
 			// fields: any other removal emptied nothing, and the record of an
 			// earlier removal that did is still the panel's to draw.
-			if (ownsPrefill) sharedCleared = emptied;
+			if (ownsPrefill) {
+				sharedCleared = emptied;
+				saidCarriedClear = null;
+			}
 			// One sentence for the whole removal: the panel is not rendered in this
 			// mode, so the live region is the only thing that says why the fields
 			// went blank, and a second say() would overwrite the first (4.1.3).
@@ -597,6 +600,12 @@
 	// put back (SONA-220). Without it the status line says a field was left as it
 	// was while the operator watched it go blank (4.1.3).
 	let sharedCleared = $state<LookupCleared>({});
+	// The part of a removal's clear record that a return to a new set has
+	// already announced. The record rides along on every later return, for the
+	// panel to keep drawing, but the live region says it once: a second mode
+	// switch with nothing changed would otherwise report the same clear again.
+	// Not reactive: only returnToNewSet reads it.
+	let saidCarriedClear: LookupCleared | null = null;
 	// Whether the operator has text of their own in each field. Each one rises on
 	// input to its own field, is recomputed against the fields in applyShared when
 	// a result lands, and is lowered in resetSharedPrefill. A write that carries
@@ -715,6 +724,7 @@
 			// returns on a searching tile rather than restarting it, which is also
 			// why the record that move parks in `pendingCleared` survives this.
 			sharedCleared = {};
+			saidCarriedClear = null;
 			resetSharedResult();
 		}
 		// What runLookup settled on, so the catch below can keep this lookup's own
@@ -1266,8 +1276,17 @@
 		// date as it was. applyShared drops a flag for a field it refills. A field
 		// the operator typed into since keeps that latch with the flag, before the
 		// lines below read it for the announcement.
+		const carried = { ...sharedCleared };
 		const wrote = keepingEditLatches(() => onParentChanged(parentIndex, sharedCleared).wrote);
 		const cleared = sharedCleared;
+		// What this return reports as cleared: the record, less what an earlier
+		// return already said from the same carried removal. The panel still
+		// draws the whole record; only the live region skips the repeat.
+		const repeat = (field: keyof LookupCleared) => !!saidCarriedClear?.[field] && !!carried[field];
+		const announced: LookupCleared = {
+			sourcePostUrl: cleared.sourcePostUrl && !repeat('sourcePostUrl'),
+			commissionedAt: cleared.commissionedAt && !repeat('commissionedAt')
+		};
 		if (held && Number(selectedArtistId) === held.id) appliedArtist = held;
 		const artistSet =
 			artistTagged && !!appliedArtist && String(selectedArtistId) !== String(heldArtistId);
@@ -1289,13 +1308,13 @@
 			statusLineKind(sharedFilled, {
 				clash: !!data.sourceClash,
 				edited: sharedEdited,
-				cleared
+				cleared: announced
 			}),
 			site
 		);
 		const refilledOne =
-			(wrote.sourcePostUrl && cleared.commissionedAt) ||
-			(wrote.commissionedAt && cleared.sourcePostUrl);
+			(wrote.sourcePostUrl && announced.commissionedAt) ||
+			(wrote.commissionedAt && announced.sourcePostUrl);
 		let line: string;
 		// Whether `line` already names the artist this round trip took out.
 		let namesArtist = false;
@@ -1311,12 +1330,13 @@
 			// The removal path's one sentence for the fields and the artist.
 			// Read with the edit flags: a field the operator typed into since the
 			// removal is theirs, not one Sona cleared, as the panel already says.
-			line = clearedLine(cleared, sharedEdited, { artist: artistMoved }) ?? '';
+			line = clearedLine(announced, sharedEdited, { artist: artistMoved }) ?? '';
 			namesArtist = artistMoved;
 		}
 		// The artist joins the same say(): a second one would overwrite the first.
 		const said = joinLines(line, namesArtist ? '' : artistLine);
 		if (said) announcer.say(said);
+		if (carried.sourcePostUrl || carried.commissionedAt) saidCarriedClear = carried;
 	}
 
 	/** The parent moved: the shared fields describe whatever the parent is now.
@@ -1485,6 +1505,7 @@
 		// record left standing kept the panel open as a bordered card holding the
 		// sentence after the operator asked for it to go (SONA-220).
 		sharedCleared = {};
+		saidCarriedClear = null;
 		artistCleared = false;
 		if (options.focus !== false) focusLookupOrigin();
 	}
