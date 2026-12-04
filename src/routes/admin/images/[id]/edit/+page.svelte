@@ -22,6 +22,7 @@
 		runLookup,
 		sentAfterApplyThrew,
 		strictestRating,
+		withConfirmedPossible,
 		type LookupCleared,
 		type LookupFields,
 		type LookupSite,
@@ -78,11 +79,6 @@
 	// value, and the artist only changes on an explicit click.
 	let lookup = $state<LookupState>({ kind: 'idle' });
 	let lookupFilled = $state<LookupFields>({});
-	// Held-ness of the source post URL at the moment the prefill ran, beside the
-	// record of what it wrote. Read live, the clash sentence flips as the operator
-	// types: clearing a pasted URL afterwards would make the panel say Sona left
-	// the field empty, which the operator did, not Sona.
-	let lookupUrlHeld = $state(false);
 	// The other half of that record: which of the two fields a result EMPTIED,
 	// because the last lookup filled it and this one has no post or no date to
 	// put back (SONA-220). Without it the status line says a field was left as it
@@ -217,7 +213,6 @@
 		twitterTagged = false;
 		furaffinityTagged = false;
 		blueskyTagged = false;
-		lookupUrlHeld = false;
 		lookupCleared = {};
 		sourceTypedIn = false;
 		dateTypedIn = false;
@@ -293,7 +288,6 @@
 		blueskyTagged = false;
 		lookupFilled = {};
 		lookupSeeded = {};
-		lookupUrlHeld = false;
 		lookupCleared = {};
 		sourceTypedIn = false;
 		dateTypedIn = false;
@@ -370,7 +364,7 @@
 	 * the upload page's "Use {name}" follows. Flipping here would seed a
 	 * duplicate artist behind the operator's back and re-credit a piece that
 	 * already has one. */
-	function applyPrefill(next: LookupState) {
+	function applyPrefill(next: LookupState, emptied: LookupCleared = {}) {
 		// A failure, or a search cancelled back to idle, leaves both fields exactly
 		// as they are: there is no new post to describe them, and what the last
 		// lookup wrote is still the best thing the page knows.
@@ -389,18 +383,17 @@
 		// A field the LAST prefill wrote and the operator has not typed over since
 		// is still the lookup's to replace, so this result reads it as empty and
 		// fills it. Only the tag can tell the two apart, which is why the value is
-		// kept until here rather than blanked when the search started — and why the
-		// clash sentence reads a still-tagged value as nobody's rather than as the
-		// operator's.
+		// kept until here rather than blanked when the search started.
 		const ownSource = sourceTagged ? '' : sourcePostUrl;
 		const ownDate = dateTagged ? '' : commissionedAt;
-		lookupUrlHeld = ownSource.trim() !== '';
 		const fields: LookupFields =
 			next.kind === 'results'
 				? prefillForResult(next.data, { sourcePostUrl: ownSource, commissionedAt: ownDate })
 				: {};
 		lookupFilled = fields;
-		const cleared: LookupCleared = {};
+		// Seeded with what the caller says was already emptied, and unset again for
+		// a field this result writes back — the upload page's applyShared rule.
+		const cleared: LookupCleared = { ...emptied };
 		if (fields.sourcePostUrl !== undefined) {
 			// Assigned plainly. A second lookup that lands on the SAME post writes
 			// the same string, and $state only notifies on a value that differs, so
@@ -408,6 +401,7 @@
 			// rather than answering a change that did not happen.
 			sourcePostUrl = fields.sourcePostUrl;
 			sourceTagged = true;
+			cleared.sourcePostUrl = false;
 		} else if (sourceTagged) {
 			// This result has no post to offer — no match, or a clash whose URL
 			// belongs to another piece — so the last one's URL goes now, and the
@@ -419,6 +413,7 @@
 		if (fields.commissionedAt !== undefined) {
 			commissionedAt = fields.commissionedAt;
 			dateTagged = true;
+			cleared.commissionedAt = false;
 		} else if (dateTagged) {
 			commissionedAt = '';
 			dateTagged = false;
@@ -468,7 +463,24 @@
 		return seed;
 	}
 
+	/** "Use {name}" or "Add {handle} as a new artist" on a possible match is the
+	 * operator's word that the post shows this piece: the result counts as
+	 * confident from here, and the empty fields fill from it the way they do when
+	 * a confident one arrives. Returns whether there was an offer to accept. */
+	function confirmPossible(): boolean {
+		if (lookup.kind !== 'results') return false;
+		const confirmed = withConfirmedPossible(lookup.data);
+		if (confirmed === lookup.data) return false;
+		lookup = { ...lookup, data: confirmed };
+		// What this result emptied when it landed stays emptied for a field the
+		// accepted post does not fill back, or a date it cleared reads as "left as
+		// it was" (SONA-220).
+		applyPrefill(lookup, lookupCleared);
+		return true;
+	}
+
 	function useLookupArtist(artist: { id: number; name: string }) {
+		confirmPossible();
 		artistMode = 'existing';
 		// The options were built when the page loaded. An artist created in another
 		// tab since then comes back as a candidate with no option of their own, so
@@ -662,7 +674,6 @@
 						cleared={lookupCleared}
 						seeded={artistMode === 'new' ? lookupSeeded : {}}
 						seedEdited={lookupSeedEdited}
-						sourceUrlHeld={lookupUrlHeld}
 						appliedArtist={artistMode === 'existing' ? appliedArtist : null}
 						editMode
 						variantBlocked={data.hasVariants}
@@ -677,6 +688,9 @@
 							// switched — say it only when this click is what did.
 							const wasExisting = artistMode === 'existing';
 							artistMode = 'new';
+							// Before the seed: the prefill this runs starts a new seed record,
+							// and would drop what the seed below writes.
+							const accepted = confirmPossible();
 							const wrote = seedNewArtist(seed.handle, seed.site, seed.linkable);
 							// A seed that wrote something is announced by the panel's own status
 							// line. An empty handle (the no_match action) writes nothing, so the
@@ -702,8 +716,12 @@
 							else if (seededNothing && artistName.trim() !== '')
 								announcer.say(m.admin_lookup_announce_form_already_open());
 							// Nothing landed in the name field, and both sentences above tell the
-							// operator to type it — so that is where focus goes.
-							if (artistName.trim() === '') {
+							// operator to type it — so that is where focus goes. Accepting an
+							// offer goes there too: the result now reads as confident, so the
+							// action row re-renders in another branch and the button the
+							// operator clicked is destroyed, and focus would otherwise drop
+							// to <body> (2.4.3).
+							if (artistName.trim() === '' || accepted) {
 								await tick();
 								artistNameInput?.focus();
 							}

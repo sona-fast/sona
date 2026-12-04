@@ -26,6 +26,11 @@ export interface LookupMatch {
 	/** Set on a Bluesky row built from one of the operator's own posts: the
 	 * accounts that post credits. `handles` are then theirs, not the poster's. */
 	creditedDids?: string[];
+	/** Set in the browser only, on a possible match the operator accepted by
+	 * clicking the offer it made (see `possibleOffer`). The click is their word
+	 * that the post shows the piece, so the row then counts as confident. The
+	 * endpoint never sends it. */
+	confirmed?: boolean;
 }
 
 /** Local artists a single match points at, by its index in `matches`. `pieces`
@@ -35,6 +40,11 @@ export interface LookupMatch {
 export interface ArtistHit {
 	matchIndex: number;
 	artists: Array<{ id: number; name: string; pieces?: number }>;
+	/** Set only by `withConfirmedPossible`, on a hit it copied onto the accepted
+	 * post from another row: the site of that row. The artist is still the one
+	 * selected, but the accepted post's account is not one the operator saved.
+	 * The endpoint never sends it. */
+	copiedFrom?: LookupSite;
 }
 
 /** The accounts one row's post credits, by the row's index in `matches`, in the
@@ -53,12 +63,13 @@ export interface SourceClash {
 	title: string;
 	isVariant: boolean;
 	parentImageId: number | null;
-	variantCount: number;
+	/** How many variants the piece has. Null when the endpoint found the clash
+	 * but could not count them; the panel then shows no number. */
+	variantCount: number | null;
 	/** The piece the operator is being pointed at, for the thumbnail row. Null
 	 * where the row carries none. */
 	thumbnailUrl: string | null;
 	artistName: string | null;
-	uploadedAt: string | null;
 	/** Pixel size of the piece, for the row's meta line. Null on a row saved
 	 * before the columns were filled. */
 	width: number | null;
@@ -76,6 +87,15 @@ export interface LookupResponse {
 	 * and such a row then offers nobody, as it did. */
 	creditedAccounts?: CreditedAccountsHit[];
 	sourceClash: SourceClash | null;
+	/** The same finding for the post a possible offer would fill from, held
+	 * apart because nothing is filled until the operator accepts the offer.
+	 * `withConfirmedPossible` moves it into `sourceClash` then. */
+	possibleClash?: SourceClash | null;
+	/** True when the endpoint read the gallery for that post, so a null
+	 * `possibleClash` says the post is free. False when that read failed. Absent
+	 * on a response from an endpoint that never checked the post, which reads as
+	 * false. The panel makes no offer unless it is true. */
+	possibleClashChecked?: boolean;
 	/** Whether Skyseek answered, so Bluesky was searched along with the sites
 	 * FuzzySearch covers. The no-match sentence reads it, because "nothing
 	 * matched" must not name a site nobody looked at, and so does the results
@@ -246,10 +266,13 @@ export const RATING_ORDER: readonly LookupRating[] = ['general', 'mature', 'adul
  * somebody. Bluesky re-encodes what it serves, so the operator's own copy of a
  * piece often comes back a few bits off, and the credit is the operator's own
  * word rather than a guess from who posted the picture. A stranger's post at
- * the same distance still decides nothing. */
-export function isConfident(match: Pick<LookupMatch, 'band' | 'creditedDids'>): boolean {
+ * the same distance still decides nothing, until the operator accepts the
+ * offer it makes: `confirmed` is that click (see `possibleOffer`). */
+export function isConfident(
+	match: Pick<LookupMatch, 'band' | 'creditedDids' | 'confirmed'>
+): boolean {
 	if (match.band === 'exact' || match.band === 'strong') return true;
-	return match.band === 'possible' && isCredited(match);
+	return match.band === 'possible' && (isCredited(match) || match.confirmed === true);
 }
 
 /** The strictest rating across the confident matches, with the sites carrying
@@ -308,9 +331,13 @@ export function postDateToInput(iso: string | null | undefined): string | null {
 	return parsed.toISOString().slice(0, 10) === match[1] ? match[1] : null;
 }
 
-/** The first handle a match names, without its '@'. */
+/** The first handle a match names, without its '@'. An entry that names
+ * nobody, such as a bare '@', is skipped, the same rule the offer to add the
+ * poster reads (`usableHandle`): otherwise the account offered before the click
+ * has no handle once the offer is accepted, and the result reads as naming
+ * nobody. */
 export function matchHandle(match: LookupMatch | null): string {
-	return (match?.handles[0] ?? '').trim().replace(/^@+/, '');
+	return match ? usableHandle(match) : '';
 }
 
 /** Every handle a match names, for the "{handles} on {site}" line. */
@@ -399,17 +426,47 @@ export function matchForArtist(data: LookupResponse, artistId: number): LookupMa
  * not always the prefill match. A Bluesky match can name a local artist by DID
  * with no handle resolved, and then the line names only the artist: any other
  * row's handle belongs to another account. A row with several handles names
- * only the artist too: the hit does not say which handle matched.
+ * only the artist too: the hit does not say which handle matched. An accepted
+ * possible post whose hit was copied from another row says neither: that
+ * post's poster is not the saved account, so the line names the site the
+ * artist was saved through (see `possibleExistingText`, the same line before
+ * the offer is accepted).
  */
 export function existingArtistText(
 	data: LookupResponse,
 	artist: { id: number; name: string }
 ): string {
 	const named = matchForArtist(data, artist.id);
+	const index = named ? data.matches.indexOf(named) : -1;
+	const copiedFrom = data.localArtists.find((h) => h.matchIndex === index)?.copiedFrom;
+	if (copiedFrom) return m.admin_lookup_existing_other_site({ name: artist.name, site: copiedFrom });
 	const handle = named && named.handles.length > 1 ? '' : matchHandle(named);
 	return handle
 		? m.admin_lookup_existing({ handle, name: artist.name })
 		: m.admin_lookup_existing_no_handle({ name: artist.name });
+}
+
+/**
+ * The same line for a possible offer's artist. The offered post's poster is
+ * called a saved artist only when that post's own row points at the artist.
+ * `possibleOfferPick` can take the artist from another site's row, and then
+ * the line names that site instead: a Twitter post offered beside a
+ * FurAffinity row that names the artist says the artist is in the list through
+ * their FurAffinity account, not that the Twitter poster is.
+ */
+export function possibleExistingText(
+	data: LookupResponse,
+	offer: { match: LookupMatch; artist: { id: number; name: string; site: LookupSite } }
+): string {
+	const index = data.matches.indexOf(offer.match);
+	const own = data.localArtists
+		.find((h) => h.matchIndex === index)
+		?.artists.some((a) => a.id === offer.artist.id);
+	if (!own) return m.admin_lookup_existing_other_site({ name: offer.artist.name, site: offer.artist.site });
+	const handle = offer.match.handles.length === 1 ? matchHandle(offer.match) : '';
+	return handle
+		? m.admin_lookup_existing({ handle, name: offer.artist.name })
+		: m.admin_lookup_existing_no_handle({ name: offer.artist.name });
 }
 
 /**
@@ -434,6 +491,11 @@ export function differentArtistMatch(data: LookupResponse, sharedId: number): Lo
 export function nameMatchArtists(data: LookupResponse): Array<{ id: number; name: string }> {
 	const match = pickPrefillMatch(data.matches);
 	if (!match) return [];
+	return nameMatchesAt(data, match);
+}
+
+/** The artists a name collision turned up for one row, read by its index. */
+function nameMatchesAt(data: LookupResponse, match: LookupMatch): Array<{ id: number; name: string }> {
 	const index = data.matches.indexOf(match);
 	return data.nameMatches.find((h) => h.matchIndex === index)?.artists ?? [];
 }
@@ -553,11 +615,11 @@ export function defaultCreditedPick(picks: CreditedPick[]): string {
  *   is in the artist list and no other row names a different local artist.
  *
  * Never while two sites name different accounts: that warning asks the operator
- * to look at both posts first. Never under a source clash either, where the
- * piece is already in the gallery and the question is whether to add a variant.
+ * to look at both posts first. A source clash changes nothing here: the piece
+ * is already in the gallery, and the post still names who made it, whether the
+ * upload becomes a variant or a piece of its own.
  */
 export function autoSelectArtist(data: LookupResponse): { id: number; name: string } | null {
-	if (data.sourceClash) return null;
 	if (differingAccounts(data)) return null;
 	const artist = namedArtist(data);
 	// Two of the operator's posts can come back together. A row that credits
@@ -592,6 +654,201 @@ function severalCreditAnother(data: LookupResponse, artistId: number): boolean {
 		if (!match || !isConfident(match) || !creditsSeveral(match)) return false;
 		return hit.accounts.some((account) => account.artists.some((a) => a.id !== artistId));
 	});
+}
+
+/** A possible row that names somebody and is still only a lead. A Bluesky row
+ * with no handle resolved names the local artist its DID points at, as a
+ * confident one does (see `differingAccounts`). */
+function namesPossibleAccount(match: LookupMatch, hasHit: boolean): boolean {
+	return match.band === 'possible' && !isConfident(match) && (looseHandles(match).length > 0 || hasHit);
+}
+
+/** Whether the row at this index points at a local artist. */
+function hitAt(localArtists: ArtistHit[], index: number): boolean {
+	return Boolean(localArtists.find((h) => h.matchIndex === index)?.artists.length);
+}
+
+/** A handle as one site spells it, for telling that site's accounts apart:
+ * only the case and a leading '@' are dropped. */
+function siteHandles(match: LookupMatch): string[] {
+	return match.handles
+		.filter((h) => looseHandle(match.site, h))
+		.map((h) => h.trim().replace(/^@+/, '').toLowerCase());
+}
+
+/** Whether each row carries one handle at most and points at the same one local
+ * artist: two spellings the operator already saved as one person. */
+function oneSavedArtist(rows: LookupMatch[], matches: LookupMatch[], localArtists: ArtistHit[]): boolean {
+	const ids = new Set<number>();
+	for (const x of rows) {
+		if (x.handles.length > 1) return false;
+		const artists = localArtists.find((h) => h.matchIndex === matches.indexOf(x))?.artists ?? [];
+		if (artists.length !== 1) return false;
+		ids.add(artists[0].id);
+	}
+	return ids.size === 1;
+}
+
+/**
+ * The post a possible offer is about, or null when the possible rows offer
+ * nobody. They offer somebody only when nothing better does and they agree:
+ *
+ * - no row is confident. A confident row from any site decides the result, and
+ *   the possible rows beside it stay a list to look at.
+ * - the possible rows that name anybody name one account between them, read
+ *   the way `differingAccounts` reads two sites' spellings of one person. A row
+ *   with two handles, or two rows with different ones, is a choice this offer
+ *   does not ask for, unless each of those rows points at the same one local
+ *   artist: the operator saved both accounts as that person, as
+ *   `differingAccounts` reads it too. Within one site the handles are compared as that site
+ *   spells them: Twitter tells "sample_artist" and "sampleartist" apart.
+ * - those rows hold one post per site. Two posts on one site, by one account
+ *   or two, leave the operator unable to tell which post the offer fills
+ *   from, so they stay a list. On the offered post's own site that counts
+ *   every row the panel lists, a post that names nobody too.
+ * - a Bluesky row with no handle is that account only through its DID or the
+ *   local artist it names: beside a row from another site that names no local
+ *   artist, there is nothing to tell whether the two are one person.
+ *
+ * The row returned is the one the form would fill from once the offer is
+ * accepted, picked the way `pickPrefillMatch` picks among confident rows.
+ */
+export function possibleOfferMatch(matches: LookupMatch[], localArtists: ArtistHit[]): LookupMatch | null {
+	if (matches.some(isConfident)) return null;
+	const named = matches.filter((x, index) => namesPossibleAccount(x, hitAt(localArtists, index)));
+	if (named.length === 0) return null;
+	if (new Set(named.flatMap(looseHandles)).size > 1 && !oneSavedArtist(named, matches, localArtists)) return null;
+	for (const site of new Set(named.map((x) => x.site))) {
+		const rows = named.filter((x) => x.site === site);
+		if (new Set(rows.map((x) => x.siteId)).size > 1) return null;
+		if (site === 'Bluesky') continue;
+		if (new Set(rows.flatMap(siteHandles)).size > 1) return null;
+	}
+	if (named.some((x) => looseHandles(x).length === 0)) {
+		const tied = (x: LookupMatch) => x.site === 'Bluesky' || hitAt(localArtists, matches.indexOf(x));
+		if (!named.every(tied)) return null;
+	}
+	const offered = named.find((x) => x.site !== 'Bluesky') ?? named[0];
+	const onSite = matches.filter((x) => x.site === offered.site);
+	if (new Set(onSite.map((x) => x.siteId)).size > 1) return null;
+	return offered;
+}
+
+/** What the panel offers from a possible match on somebody else's post: the
+ * one artist in the list that account is, or the account as a new artist.
+ * `nameMatches` are the artists whose name matches the handle it would add,
+ * which the panel asks about the way the confident 'new' outcome does. */
+export interface PossibleOffer {
+	match: LookupMatch;
+	artist: ArtistChoice | null;
+	seed: { handle: string; site: LookupSite; linkable: boolean } | null;
+	nameMatches: Array<{ id: number; name: string }>;
+}
+
+/**
+ * Who a possible offer is for: the one local artist the account is, or the
+ * poster's handle to add as a new artist. Null when the panel offers nobody:
+ * no possible row, an account that is two artists in the list, or an unknown
+ * poster `canAddPosterAsArtist` refuses. The endpoint reads it too, so it looks
+ * for a clash on the possible post only when there is an offer to accept.
+ *
+ * `match` is always the `possibleOfferMatch` row, the post the form fills from
+ * once the offer is accepted, so the offer, the clash check and the fill are
+ * about one post. The artist can come from another row that names the account.
+ */
+export function possibleOfferPick(
+	matches: LookupMatch[],
+	localArtists: ArtistHit[]
+):
+	| { match: LookupMatch; artist: ArtistChoice }
+	| { match: LookupMatch; artist: null; handle: string }
+	| null {
+	const match = possibleOfferMatch(matches, localArtists);
+	if (!match) return null;
+	const artists = new Map<number, ArtistChoice>();
+	matches.forEach((x, index) => {
+		if (!namesPossibleAccount(x, hitAt(localArtists, index))) return;
+		const hit = localArtists.find((h) => h.matchIndex === index);
+		for (const artist of hit?.artists ?? []) {
+			if (!artists.has(artist.id)) artists.set(artist.id, { ...artist, site: x.site });
+		}
+	});
+	if (artists.size > 1) return null;
+	const [known] = artists.values();
+	if (known) return { match, artist: known };
+	if (!canAddPosterAsArtist(match)) return null;
+	const handle = usableHandle(match);
+	if (!handle) return null;
+	return { match, artist: null, handle };
+}
+
+/**
+ * The offer a result with no confident row still makes (see
+ * `possibleOfferMatch`). Nothing is selected or filled for it: the button is
+ * the whole of it until the operator clicks, and `withConfirmedPossible` is
+ * what the click does.
+ *
+ * An account that is two artists in the list offers nobody, because choosing
+ * between them needs a pick list. An unknown Bluesky poster offers nobody
+ * either, on any band (see `canAddPosterAsArtist`). Nor does a post the
+ * endpoint could not check against the gallery: accepting it could point two
+ * pieces at one post.
+ */
+export function possibleOffer(data: LookupResponse): PossibleOffer | null {
+	if (data.possibleClashChecked !== true) return null;
+	const pick = possibleOfferPick(data.matches, data.localArtists);
+	if (!pick) return null;
+	if (pick.artist) return { match: pick.match, artist: pick.artist, seed: null, nameMatches: [] };
+	const { match, handle } = pick;
+	const linkable = LINKABLE_SITES.includes(match.site);
+	// Read by the row's own index: `nameMatchArtists` goes through the prefill
+	// match, and a possible row is not one until the operator accepts it. Only
+	// where the seed is linkable, as the confident 'unlinked' outcome asks nothing.
+	const nameMatches = linkable ? nameMatchesAt(data, match) : [];
+	return { match, artist: null, seed: { handle, site: match.site, linkable }, nameMatches };
+}
+
+/** Whether `possibleOffer` makes no offer only because the endpoint did not
+ * check the post against the gallery. The panel then says so and offers Try
+ * again, where it would otherwise hide the offer without a word. */
+export function possibleOfferUnchecked(data: LookupResponse): boolean {
+	return data.possibleClashChecked !== true && possibleOfferPick(data.matches, data.localArtists) !== null;
+}
+
+/**
+ * The result once the operator has accepted its possible offer: the post the
+ * offer named counts as confident from here on, so the form fills from it and
+ * the panel reads it like any other result. Only that post: another post by
+ * the same account is still a lead, and its rating says nothing about this
+ * piece. When the artist was named on another row, the hit is recorded on the
+ * accepted post too, so the result still names that artist, and marked with
+ * the site it came from, so the "already in your artist list" line does not
+ * claim that post's account is saved (see `existingArtistText`). A clash the
+ * endpoint found on that post applies now too. Returns the same object when
+ * there is no offer to accept, read by the same rule `possibleOffer` uses.
+ */
+export function withConfirmedPossible(data: LookupResponse): LookupResponse {
+	if (data.possibleClashChecked !== true) return data;
+	const pick = possibleOfferPick(data.matches, data.localArtists);
+	if (!pick) return data;
+	const index = data.matches.indexOf(pick.match);
+	const localArtists =
+		pick.artist && !hitAt(data.localArtists, index)
+			? [
+					...data.localArtists.filter((h) => h.matchIndex !== index),
+					{
+						matchIndex: index,
+						artists: [{ id: pick.artist.id, name: pick.artist.name, pieces: pick.artist.pieces }],
+						copiedFrom: pick.artist.site
+					}
+				]
+			: data.localArtists;
+	return {
+		...data,
+		matches: data.matches.map((x, i) => (i === index ? { ...x, confirmed: true } : x)),
+		localArtists,
+		sourceClash: data.possibleClash ?? data.sourceClash
+	};
 }
 
 export type LookupOutcome = 'existing' | 'ambiguous' | 'credited' | 'new' | 'unlinked' | 'none';
@@ -937,9 +1194,7 @@ export function unansweredNotice(data: UnansweredInput): { lead: string; rest: s
 		missing.service === 'fuzzysearch'
 			? [upstreamReasonBody(missing.reason), partialReasonHint(missing.reason)]
 			: [skyseekReasonBody(missing.reason)];
-	const rest = parts
-		.filter(Boolean)
-		.reduce((first, second) => (first ? m.admin_lookup_partial_join({ first, second }) : second), '');
+	const rest = parts.reduce(joinLines, '');
 	return { lead, rest };
 }
 
@@ -1122,9 +1377,23 @@ function clearedOnScreen(held: LookupCleared, edited: LookupEdited): LookupClear
  * move emptied, and the sentence must not claim their own text. Required, not
  * defaulted: a caller with nothing to pass says so with `{}` rather than
  * forgetting the argument exists.
+ *
+ * `artist` says the same move took out the artist a lookup selected. The
+ * sentence then names it beside the fields, as one sentence, and is the artist
+ * sentence alone when no field is left to name.
  */
-export function clearedLine(cleared: LookupCleared, edited: LookupEdited): string | null {
+export function clearedLine(
+	cleared: LookupCleared,
+	edited: LookupEdited,
+	options: { artist?: boolean } = {}
+): string | null {
 	const now = clearedOnScreen(cleared, edited);
+	if (options.artist) {
+		if (now.sourcePostUrl && now.commissionedAt) return m.admin_lookup_announce_shared_cleared_artist();
+		if (now.sourcePostUrl) return m.admin_lookup_announce_shared_cleared_source_artist();
+		if (now.commissionedAt) return m.admin_lookup_announce_shared_cleared_date_artist();
+		return m.admin_lookup_status_artist_moved();
+	}
 	if (now.sourcePostUrl && now.commissionedAt) return m.admin_lookup_announce_shared_cleared();
 	if (now.sourcePostUrl) return m.admin_lookup_announce_shared_cleared_source();
 	if (now.commissionedAt) return m.admin_lookup_announce_shared_cleared_date();
@@ -1139,7 +1408,6 @@ export type StatusLineKind =
 	| 'url_kept'
 	| 'date_kept'
 	| 'clash'
-	| 'clash_kept'
 	| 'clash_emptied'
 	| 'clash_date_url_emptied'
 	| 'url_and_date_emptied'
@@ -1170,12 +1438,10 @@ export type StatusLineKind =
  * too: the field is theirs again, but "left as it was" is still a false report
  * of a field they watched go blank.
  *
- * The clash pair follows the same rule for the URL. `prefillForResult` skips the
- * URL on any clash, whatever the field holds, so "left the source post URL
- * empty" is true only of a field that WAS empty. `urlHeld` says it is not, and
- * picks `clash_kept`, which claims the date and says the URL was not filled
- * without claiming it is empty. A URL this result emptied and the operator has
- * typed back in is not empty either, so it picks `clash_kept` as well.
+ * The clash kinds follow the same rule for the URL. `prefillForResult` skips the
+ * URL on any clash, whatever the field holds, so `clash` claims the date alone
+ * and says nothing about a URL the lookup left alone, empty or the operator's
+ * own. A URL this result CLEARED is still said, by the two emptied clash kinds.
  *
  * `cleared` is the other half of the same honesty. A second lookup keeps the
  * fields the first one filled until its own result lands, so a result with no
@@ -1188,7 +1454,6 @@ export function statusLineKind(
 	options: {
 		clash?: boolean;
 		edited?: LookupEdited;
-		urlHeld?: boolean;
 		cleared?: LookupCleared;
 	} = {}
 ): StatusLineKind {
@@ -1212,22 +1477,19 @@ export function statusLineKind(
 	const url = urlFilled && !edited.sourcePostUrl;
 	const date = dateFilled && !edited.commissionedAt;
 	if (options.clash) {
-		// The clash sentence says the URL was "left empty", which is true of a
-		// field that WAS empty and a false report of one this result just blanked
-		// — the operator watched it go, and only the emptied kind names it.
+		// The clash sentence claims the date alone, which leaves out a URL this
+		// result just blanked — the operator watched it go, and only the emptied
+		// kind names it.
 		if (date) {
 			if (cleared.sourcePostUrl) return 'clash_date_url_emptied';
-			// The snapshot is taken when the prefill runs, so it still says "empty"
-			// about a URL the operator has typed in since — and the field they are
-			// looking at is not empty. The raw emptied flag answers for them.
-			return options.urlHeld || urlWasEmptied ? 'clash_kept' : 'clash';
+			return 'clash';
 		}
 		// A clash with no date to report either. The plain url_emptied sentence
 		// gives "this lookup filled nothing in its place" as the reason, which
-		// reads as a lookup that found nothing under a body saying Sona found a
-		// post and declined it, so the clash names its own reason. Both fields
-		// emptied keeps both_emptied below: that one claims no reason the clash
-		// body contradicts.
+		// reads as a lookup that found nothing under an eyebrow saying the post
+		// Sona found is already in the gallery, so the clash gets a sentence
+		// that gives no reason at all. Both fields emptied keeps both_emptied
+		// below: that one claims no reason the clash panel contradicts.
 		if (cleared.sourcePostUrl && !cleared.commissionedAt) return 'clash_emptied';
 	} else {
 		if (url && date) return 'both';
@@ -1274,7 +1536,7 @@ export function namesNoSite(
 export function statusSentence(
 	kind: StatusLineKind,
 	site: LookupSite | null,
-	options: { title?: string; editMode?: boolean } = {}
+	options: { editMode?: boolean } = {}
 ): string {
 	switch (kind) {
 		case 'both_emptied':
@@ -1288,7 +1550,6 @@ export function statusSentence(
 	}
 	if (!site) return '';
 	const label = siteLabel(site);
-	const title = options.title ?? '';
 	switch (kind) {
 		case 'both':
 			return m.admin_lookup_status_both({ site: label });
@@ -1302,14 +1563,16 @@ export function statusSentence(
 			return m.admin_lookup_status_url_and_date_emptied({ site: label });
 		case 'date_and_url_emptied':
 			return m.admin_lookup_status_date_and_url_emptied({ site: label });
+		// The clash sentences are short: the panel's eyebrow says the post is
+		// already a source, and the row above names the post. A source post URL
+		// the lookup left alone, empty or the operator's own, needs no sentence.
+		// One it CLEARED is still said.
 		case 'clash':
-			return m.admin_lookup_status_clash({ site: label, title });
-		case 'clash_kept':
-			return m.admin_lookup_status_clash_kept({ site: label, title });
+			return m.admin_lookup_status_clash();
 		case 'clash_emptied':
-			return m.admin_lookup_status_clash_emptied({ site: label, title });
+			return m.admin_lookup_announce_shared_cleared_source();
 		case 'clash_date_url_emptied':
-			return m.admin_lookup_status_clash_date_url_emptied({ site: label, title });
+			return m.admin_lookup_status_clash_date_url_emptied();
 		case 'date_only':
 			// The edit page's source URL belongs to the image rather than to this
 			// lookup, so the sentence there calls it the operator's own.
@@ -1317,6 +1580,46 @@ export function statusSentence(
 				? m.admin_lookup_status_kept({ site: label })
 				: m.admin_lookup_status_date_only({ site: label });
 	}
+}
+
+/**
+ * The clash panel's whole status line: what the result did to the two fields
+ * and to the artist select, as one line where every other state draws two.
+ * `selected` is the artist the page selected itself when the result landed,
+ * and `cleared` says the result took out one an earlier lookup selected.
+ *
+ * Each clash kind beside an artist set or cleared has a sentence of its own.
+ * The kinds that report only an emptied field join the artist's sentence to
+ * their own.
+ */
+export function clashStatusLine(
+	kind: StatusLineKind,
+	site: LookupSite | null,
+	artist: { selected?: string | null; cleared?: boolean } = {}
+): string {
+	const name = artist.selected;
+	if (name && site) {
+		if (kind === 'clash') return m.admin_lookup_status_clash_artist_date({ name });
+		if (kind === 'clash_date_url_emptied') return m.admin_lookup_status_clash_artist_date_url_emptied({ name });
+		if (kind === 'clash_emptied') return m.admin_lookup_status_clash_url_emptied_artist_set({ name });
+	} else if (artist.cleared && site) {
+		if (kind === 'clash') return m.admin_lookup_status_clash_date_artist_cleared();
+		if (kind === 'clash_date_url_emptied') return m.admin_lookup_status_clash_date_url_artist_cleared();
+		if (kind === 'clash_emptied') return m.admin_lookup_announce_shared_cleared_source_artist();
+	}
+	const fields = statusSentence(kind, site);
+	const artistLine = name
+		? m.admin_lookup_status_artist_set({ name })
+		: artist.cleared
+			? m.admin_lookup_status_artist_moved()
+			: '';
+	return joinLines(fields, artistLine);
+}
+
+/** Two sentences as one line, or whichever of them is not empty. Through a
+ * message, because Japanese puts no space after "。". */
+export function joinLines(first: string, second: string): string {
+	return first && second ? m.admin_lookup_partial_join({ first, second }) : first || second;
 }
 
 /**
@@ -1604,6 +1907,8 @@ export async function stateFromResponse(res: Response): Promise<LookupState> {
 			nameMatches: remapHits(data.nameMatches, indexMap),
 			creditedAccounts: remapCredited(data.creditedAccounts, indexMap),
 			sourceClash: data.sourceClash ?? null,
+			possibleClash: data.possibleClash ?? null,
+			possibleClashChecked: data.possibleClashChecked === true,
 			blueskySearched: data.blueskySearched === true,
 			fuzzysearchFailure,
 			skyseekFailure

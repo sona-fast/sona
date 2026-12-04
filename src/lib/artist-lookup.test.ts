@@ -1,6 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import {
 	autoSelectArtist,
+	clashStatusLine,
+	possibleExistingText,
+	possibleOffer,
+	possibleOfferMatch,
+	possibleOfferUnchecked,
+	withConfirmedPossible,
 	LOOKUP_MAX_BYTES,
 	addOtherPosterSeed,
 	bandLabel,
@@ -61,6 +67,7 @@ import {
 	type LookupResponse,
 	type LookupSite,
 	type LookupState,
+	type ArtistHit,
 	type StatusLineKind
 } from './artist-lookup';
 // A node test may reach into the server module; the browser bundle may not.
@@ -98,6 +105,8 @@ function response(over: Partial<LookupResponse> = {}): LookupResponse {
 		localArtists: [],
 		nameMatches: [],
 		sourceClash: null,
+		// The endpoint sends it on every result, and a possible offer needs it.
+		possibleClashChecked: true,
 		...over
 	};
 }
@@ -357,7 +366,6 @@ describe('resolveOutcome', () => {
 				variantCount: 0,
 				thumbnailUrl: null,
 				artistName: null,
-				uploadedAt: null,
 				width: null,
 				height: null
 			}
@@ -470,8 +478,8 @@ describe('labels and formatting', () => {
 	it('has the plural keys the panel needs', () => {
 		expect(m.admin_lookup_found_on_sites({ count: 1 })).toBe('Found on 1 site');
 		expect(m.admin_lookup_found_on_sites({ count: 2 })).toBe('Found on 2 sites');
-		expect(m.admin_lookup_variants({ count: 1 })).toBe(' and its 1 variant');
-		expect(m.admin_lookup_variants({ count: 3 })).toBe(' and its 3 variants');
+		expect(m.admin_lookup_variants({ count: 1 })).toBe('1 variant');
+		expect(m.admin_lookup_variants({ count: 3 })).toBe('3 variants');
 		expect(m.admin_lookup_pieces({ count: 1 })).toBe('1 piece');
 		expect(m.admin_lookup_pieces({ count: 12 })).toBe('12 pieces');
 	});
@@ -559,7 +567,6 @@ describe('prefillForResult', () => {
 				variantCount: 0,
 				thumbnailUrl: null,
 				artistName: null,
-				uploadedAt: null,
 				width: null,
 				height: null
 			}
@@ -783,8 +790,8 @@ describe('statusLineKind', () => {
 		);
 	});
 
-	// The clash sentence says the URL was left EMPTY, which stays true however
-	// the date is edited — but an edited date is no longer Sona's to claim.
+	// The clash sentence claims the date alone, and an edited date is no longer
+	// Sona's to claim, so nothing is left for it to say.
 	it('drops the clash sentence once the date it names is typed over', () => {
 		expect(
 			statusLineKind({ commissionedAt: 'd' }, { clash: true, edited: { commissionedAt: true } })
@@ -797,18 +804,14 @@ describe('statusLineKind', () => {
 	});
 
 	// prefillForResult skips the source URL on ANY clash, whatever the field
-	// holds, so "left the source post URL empty" is a false claim to an operator
-	// who pasted one first or to an edit-page image that already has one.
-	it('does not call the source URL empty when the field holds one', () => {
+	// holds. The clash sentence claims only the date, so an operator who pasted a
+	// URL first, or an edit-page image that already has one, gets the same one.
+	it('says the same clash sentence whatever the source URL field holds', () => {
 		const filled = { commissionedAt: 'd' };
-		expect(statusLineKind(filled, { clash: true, urlHeld: true })).toBe('clash_kept');
-		expect(statusLineKind(filled, { clash: true, urlHeld: false })).toBe('clash');
-		// An edited date is still nobody's to claim, held URL or not.
-		expect(
-			statusLineKind(filled, { clash: true, urlHeld: true, edited: { commissionedAt: true } })
-		).toBe('none');
-		// And urlHeld says nothing outside a clash, where the URL is fillable.
-		expect(statusLineKind({ sourcePostUrl: 'u' }, { urlHeld: true })).toBe('url_only');
+		expect(statusLineKind(filled, { clash: true })).toBe('clash');
+		expect(statusLineKind(filled, { clash: true, edited: { sourcePostUrl: true } })).toBe('clash');
+		// An edited date is still nobody's to claim.
+		expect(statusLineKind(filled, { clash: true, edited: { commissionedAt: true } })).toBe('none');
 	});
 
 	// A second lookup keeps the fields the first one filled until its own result
@@ -904,15 +907,14 @@ describe('statusLineKind', () => {
 				{ cleared: { sourcePostUrl: true }, edited: { sourcePostUrl: true } }
 			)
 		).toBe('date_kept');
-		// And the clash pair, where the emptied URL is what picks the sentence: the
-		// plain clash says the URL was left EMPTY, which the operator's own text in
-		// the field contradicts, so the kept one answers instead.
+		// And under a clash: the URL is the operator's again, so the sentence
+		// claims the date alone and says nothing about the URL.
 		expect(
 			statusLineKind(
 				{ commissionedAt: 'd' },
 				{ clash: true, cleared: { sourcePostUrl: true }, edited: { sourcePostUrl: true } }
 			)
-		).toBe('clash_kept');
+		).toBe('clash');
 		expect(
 			statusLineKind(
 				{},
@@ -925,16 +927,16 @@ describe('statusLineKind', () => {
 		).toBe('url_emptied');
 	});
 
-	// The clash sentence says the URL was "left empty", which is true of a field
-	// that WAS empty and a false report of one the result just blanked under the
-	// operator — so a dated clash over an emptied URL gets its own sentence.
+	// The clash sentence claims the date alone, which leaves out a URL the result
+	// just blanked under the operator — so a dated clash over an emptied URL gets
+	// its own sentence.
 	// (The truth table below is the whole of this rule; this block keeps the
 	// sentences themselves beside the kind they belong to.)
 	it('says a dated clash emptied the URL rather than leaving it empty', () => {
 		expect(
 			statusLineKind({ commissionedAt: 'd' }, { clash: true, cleared: { sourcePostUrl: true } })
 		).toBe('clash_date_url_emptied');
-		// A clash whose URL was empty all along keeps the sentence that says so.
+		// A clash whose URL was empty all along keeps the date-only sentence.
 		expect(statusLineKind({ commissionedAt: 'd' }, { clash: true })).toBe('clash');
 		// A clash that carries no date either: the clash sentence claims a date it
 		// did not fill, so the emptied one is what is left to say.
@@ -1001,6 +1003,30 @@ describe('statusLineKind', () => {
 		).toBe(null);
 	});
 
+	// A removal outside a new set can take out the fields and the artist at
+	// once, and the live region speaks one sentence for it, not two joined.
+	it('names the artist in the same sentence as the fields it cleared', () => {
+		const artist = { artist: true };
+		expect(clearedLine({ sourcePostUrl: true, commissionedAt: true }, {}, artist)).toBe(
+			'Sona cleared the source post URL and commissioned date the last lookup filled, and the artist it selected.'
+		);
+		expect(clearedLine({ sourcePostUrl: true }, {}, artist)).toBe(
+			'Sona cleared the source post URL the last lookup filled, and the artist it selected.'
+		);
+		expect(clearedLine({ commissionedAt: true }, {}, artist)).toBe(
+			'Sona cleared the commissioned date the last lookup filled, and the artist it selected.'
+		);
+		// Off the same screen-side flags: a field typed into since is not named.
+		expect(
+			clearedLine({ sourcePostUrl: true, commissionedAt: true }, { sourcePostUrl: true }, artist)
+		).toBe('Sona cleared the commissioned date the last lookup filled, and the artist it selected.');
+		// No field left to name: the artist sentence alone.
+		expect(clearedLine({}, {}, artist)).toBe(m.admin_lookup_status_artist_moved());
+		expect(clearedLine({ sourcePostUrl: true }, { sourcePostUrl: true }, artist)).toBe(
+			m.admin_lookup_status_artist_moved()
+		);
+	});
+
 	it('answers which kinds name no post', () => {
 		expect(namesNoSite('both_emptied')).toBe(true);
 		expect(namesNoSite('url_emptied')).toBe(true);
@@ -1014,7 +1040,6 @@ describe('statusLineKind', () => {
 			'url_kept',
 			'date_kept',
 			'clash',
-			'clash_kept',
 			'clash_emptied',
 			'clash_date_url_emptied',
 			'url_and_date_emptied',
@@ -1023,7 +1048,7 @@ describe('statusLineKind', () => {
 		] as StatusLineKind[]) {
 			expect(namesNoSite(kind)).toBe(false);
 			// And the mapping agrees: with no site, these say nothing at all.
-			expect(statusSentence(kind, null, { title: 'Ref' })).toBe('');
+			expect(statusSentence(kind, null)).toBe('');
 		}
 	});
 
@@ -1035,7 +1060,6 @@ describe('statusLineKind', () => {
 			'url_kept',
 			'date_kept',
 			'clash',
-			'clash_kept',
 			'clash_emptied',
 			'clash_date_url_emptied',
 			'url_and_date_emptied',
@@ -1044,7 +1068,7 @@ describe('statusLineKind', () => {
 			'url_emptied',
 			'date_emptied'
 		];
-		const said = kinds.map((kind) => statusSentence(kind, 'FurAffinity', { title: 'Ref' }));
+		const said = kinds.map((kind) => statusSentence(kind, 'FurAffinity'));
 		// Every kind says something, and no two of them say the same thing: a kind
 		// that fell through to another one's sentence would report the wrong reason.
 		expect(said.filter((line) => line === '')).toEqual([]);
@@ -1059,7 +1083,7 @@ describe('statusLineKind', () => {
 		// Every other kind names a post. With none to name there is nothing to say
 		// rather than a sentence with an empty site in it.
 		expect(statusSentence('both', null)).toBe('');
-		expect(statusSentence('clash', null, { title: 'Ref' })).toBe('');
+		expect(statusSentence('clash', null)).toBe('');
 		// The edit page's URL belongs to the image, so the sentence there calls it
 		// the operator's own rather than something the lookup left alone.
 		expect(statusSentence('date_only', 'FurAffinity', { editMode: true })).toBe(
@@ -1068,7 +1092,60 @@ describe('statusLineKind', () => {
 		expect(statusSentence('date_only', 'FurAffinity')).toBe(
 			m.admin_lookup_status_date_only({ site: 'FurAffinity' })
 		);
-		expect(statusSentence('clash_kept', 'FurAffinity', { title: 'Ref' })).toContain('Ref');
+		// Under a clash the source post URL is never filled, and a field the
+		// lookup left alone, empty or holding the operator's own URL, needs no
+		// sentence: the clash kind says only the date.
+		expect(statusSentence('clash', 'FurAffinity')).toBe(
+			'Sona filled the commissioned date. You can change it.'
+		);
+		// A URL the clash CLEARED is still said, with the date or alone.
+		expect(statusSentence('clash_date_url_emptied', 'FurAffinity')).toBe(
+			'Sona filled the commissioned date and cleared the source post URL the last lookup filled. You can change the date.'
+		);
+		expect(statusSentence('clash_emptied', 'FurAffinity')).toBe(
+			'Sona cleared the source post URL the last lookup filled.'
+		);
+	});
+
+	// The clash panel draws the artist and the fields as one line.
+	it('says what a clash did to the artist and the fields in one line', () => {
+		// The common case has a sentence of its own.
+		expect(clashStatusLine('clash', 'FurAffinity', { selected: 'Kuttoya' })).toBe(
+			'Sona set the artist to Kuttoya and filled the commissioned date. You can change both.'
+		);
+		// Date filled, and the artist is the operator's or nobody's.
+		expect(clashStatusLine('clash', 'FurAffinity')).toBe(
+			'Sona filled the commissioned date. You can change it.'
+		);
+		// Artist selected, and no date the lookup can still claim.
+		expect(clashStatusLine('none', 'FurAffinity', { selected: 'Kuttoya' })).toBe(
+			m.admin_lookup_status_artist_set({ name: 'Kuttoya' })
+		);
+		// A cleared URL is never dropped for the artist: one sentence names both.
+		expect(clashStatusLine('clash_date_url_emptied', 'FurAffinity', { selected: 'Kuttoya' })).toBe(
+			'Sona set the artist to Kuttoya, filled the commissioned date, and cleared the source post URL the last lookup filled. You can change the artist and date.'
+		);
+		expect(clashStatusLine('clash_emptied', 'FurAffinity', { selected: 'Kuttoya' })).toBe(
+			'Sona cleared the source post URL the last lookup filled and set the artist to Kuttoya. You can change the artist.'
+		);
+		// The URL and the artist this result took out, as one sentence.
+		expect(clashStatusLine('clash_emptied', 'FurAffinity', { cleared: true })).toBe(
+			'Sona cleared the source post URL the last lookup filled, and the artist it selected.'
+		);
+		// An artist this result took out, beside a date it filled.
+		expect(clashStatusLine('clash', 'FurAffinity', { cleared: true })).toBe(
+			'Sona filled the commissioned date and cleared the artist the last lookup selected. You can change the date.'
+		);
+		expect(clashStatusLine('clash_date_url_emptied', 'FurAffinity', { cleared: true })).toBe(
+			'Sona filled the commissioned date and cleared the source post URL and artist the last lookup set. You can change the date and pick an artist.'
+		);
+		// The kinds that report only an emptied field keep their own sentence, and
+		// the artist's joins it.
+		expect(clashStatusLine('date_emptied', 'FurAffinity', { cleared: true })).toBe(
+			`${m.admin_lookup_status_date_emptied()} ${m.admin_lookup_status_artist_moved()}`
+		);
+		// Nothing happened, nothing said.
+		expect(clashStatusLine('none', 'FurAffinity')).toBe('');
 	});
 
 	// url_only has two causes and the kind cannot tell them apart: the post
@@ -1121,7 +1198,7 @@ describe('statusLineKind', () => {
  *   may not say it filled it, and it may not say it was left as it was either,
  *   because it did change it (SONA-220).
  * - `held`: the operator's own text was already in it when the result landed,
- *   so no prefill touched it. This is the state `urlHeld` snapshots.
+ *   so no prefill touched it.
  *
  * A clash never fills the URL — `prefillForResult` skips it whatever the field
  * holds — so `url: 'filled'` and `url: 'typed_over'` have no clash rows.
@@ -1156,16 +1233,13 @@ describe('statusLineKind — the truth table', () => {
 			edited.sourcePostUrl = true;
 		if (row.date === 'theirs' || row.date === 'typed_over' || row.date === 'held')
 			edited.commissionedAt = true;
-		return [filled, { clash: row.clash, edited, urlHeld: row.url === 'held', cleared }];
+		return [filled, { clash: row.clash, edited, cleared }];
 	}
 
 	/** The claims a field in this state would contradict, whichever kind the row
-	 * lands on. A field holding the operator's text is not empty; a field this
-	 * result blanked was not left as it was. */
+	 * lands on. A field this result blanked was not left as it was. */
 	function forbidden(row: Row): string[] {
 		const out: string[] = [];
-		if (row.url === 'theirs' || row.url === 'held' || row.url === 'typed_over')
-			out.push('left the source post URL empty');
 		if (row.url === 'emptied' || row.url === 'typed_over')
 			out.push('left the source post URL as it was', 'left your source post URL as it was');
 		if (row.date === 'emptied' || row.date === 'typed_over')
@@ -1176,8 +1250,7 @@ describe('statusLineKind — the truth table', () => {
 		if (row.date === 'typed_over') out.push('filled the commissioned date');
 		// `theirs` covers a field they refilled and one they typed into, emptied
 		// and typed into again, so the sentence has to be honest about both: it
-		// may not call the field empty, and it may not claim the clearing they did
-		// last. "As it was" stays allowed — Sona did leave the field as they left
+		// may not claim the clearing they did last. "As it was" stays allowed — Sona did leave the field as they left
 		// it.
 		if (row.url === 'theirs') out.push('cleared the source post URL');
 		if (row.date === 'theirs') out.push('cleared the commissioned date');
@@ -1302,8 +1375,8 @@ describe('statusLineKind — the truth table', () => {
 			url: 'theirs',
 			date: 'filled',
 			clash: true,
-			kind: 'clash_kept',
-			why: 'clash would say the URL was left empty, and their URL is in it'
+			kind: 'clash',
+			why: 'the clash sentence claims only the date, and says nothing about their URL'
 		},
 		{
 			url: 'emptied',
@@ -1344,8 +1417,8 @@ describe('statusLineKind — the truth table', () => {
 			url: 'held',
 			date: 'filled',
 			clash: true,
-			kind: 'clash_kept',
-			why: 'their URL was never empty'
+			kind: 'clash',
+			why: 'the clash sentence claims only the date, and their URL was left alone'
 		},
 		{
 			url: 'held',
@@ -1371,7 +1444,7 @@ describe('statusLineKind — the truth table', () => {
 			// And the sentence it picks says nothing the screen contradicts, on
 			// either page — the edit page swaps one of the two mixed sentences.
 			for (const editMode of [false, true]) {
-				const line = statusSentence(row.kind, 'Twitter', { title: 'Clash Piece', editMode });
+				const line = statusSentence(row.kind, 'Twitter', { editMode });
 				for (const claim of forbidden(row)) expect(line).not.toContain(claim);
 			}
 		});
@@ -1385,6 +1458,21 @@ describe('stateFromResponse', () => {
 		if (state.kind !== 'results') throw new Error('expected results');
 		expect(state.data.matches).toHaveLength(1);
 		expect(state.data.sourceClash).toBeNull();
+	});
+
+	// True only when the endpoint says so. A body without the field comes from
+	// an endpoint that never checked the possible post (a rollback), and a page
+	// that reads it as checked could offer a post already in the gallery.
+	it('reads the possible-clash check as done only when the endpoint says it was', async () => {
+		const read = async (over: Partial<LookupResponse>) => {
+			const state = await stateFromResponse(jsonResponse(response(over)));
+			if (state.kind !== 'results') throw new Error('expected results');
+			return state.data.possibleClashChecked;
+		};
+		expect(await read({ possibleClashChecked: false })).toBe(false);
+		expect(await read({ possibleClashChecked: true })).toBe(true);
+		expect(await read({ possibleClashChecked: undefined })).toBe(false);
+		expect(await read({ possibleClashChecked: 'true' as unknown as boolean })).toBe(false);
 	});
 
 	// The endpoint builds every post URL, so anything that is not an https link
@@ -1802,7 +1890,7 @@ describe('stateFromResponse', () => {
 					expect(autoSelectArtist(data)).toEqual({ id: 7, name: 'Drawer' });
 				});
 
-				it('selects nobody when the piece is already in the gallery', () => {
+				it('selects that artist when the piece is already in the gallery too', () => {
 					const data = response({
 						matches: [loose],
 						localArtists: [{ matchIndex: 0, artists: [{ id: 7, name: 'Drawer' }] }],
@@ -1814,12 +1902,11 @@ describe('stateFromResponse', () => {
 							variantCount: 0,
 							thumbnailUrl: null,
 							artistName: null,
-							uploadedAt: null,
 							width: null,
 							height: null
 						}
 					});
-					expect(autoSelectArtist(data)).toBeNull();
+					expect(autoSelectArtist(data)).toEqual({ id: 7, name: 'Drawer' });
 				});
 
 				it('selects nobody while another site names a different account', () => {
@@ -2452,10 +2539,10 @@ describe('stateFromResponse', () => {
 			});
 		});
 
-		it('names Bluesky in the clash sentence when the post is already a source', () => {
+		it('reads the clash sentence the same as any other site when the post is already a source', () => {
 			const filled = { commissionedAt: '2026-10-03' };
-			expect(statusSentence(statusLineKind(filled, { clash: true }), 'Bluesky', { title: 'Held' })).toBe(
-				'Sona filled the commissioned date from the Bluesky post and left the source post URL empty, because that post is already the source of Held. You can change the date before you save.'
+			expect(statusSentence(statusLineKind(filled, { clash: true }), 'Bluesky')).toBe(
+				'Sona filled the commissioned date. You can change it.'
 			);
 		});
 
@@ -3362,5 +3449,725 @@ describe('autoSelectArtist', () => {
 			localArtists: [{ matchIndex: 0, artists: [{ id: 3, name: 'Kuttoya' }] }]
 		});
 		expect(autoSelectArtist(data)).toEqual({ id: 3, name: 'Kuttoya' });
+	});
+
+	// A source clash says the post already belongs to a piece. It says nothing
+	// against who made it, so the one artist the result names is selected as on
+	// any other result, and every reason to leave the choice alone still holds.
+	describe('under a source clash', () => {
+		const sourceClash = {
+			imageId: 4,
+			title: 'Beach',
+			isVariant: false,
+			parentImageId: null,
+			variantCount: 0,
+			thumbnailUrl: null,
+			artistName: null,
+			width: null,
+			height: null
+		};
+
+		it('selects the one local artist the result names', () => {
+			const data = response({
+				localArtists: [{ matchIndex: 0, artists: [{ id: 3, name: 'Kuttoya' }] }],
+				sourceClash
+			});
+			expect(autoSelectArtist(data)).toEqual({ id: 3, name: 'Kuttoya' });
+		});
+
+		it('selects nobody when one handle is two local artists', () => {
+			const data = response({
+				localArtists: [
+					{
+						matchIndex: 0,
+						artists: [
+							{ id: 3, name: 'Kuttoya' },
+							{ id: 4, name: 'Kuttoya Art' }
+						]
+					}
+				],
+				sourceClash
+			});
+			expect(autoSelectArtist(data)).toBeNull();
+		});
+
+		it('selects nobody when the result names no local artist', () => {
+			expect(autoSelectArtist(response({ sourceClash }))).toBeNull();
+		});
+
+		it('selects nobody while two sites name different accounts', () => {
+			const data = response({
+				matches: [match(), match({ site: 'e621', siteId: '99', handles: ['someone'] })],
+				localArtists: [{ matchIndex: 0, artists: [{ id: 3, name: 'Kuttoya' }] }],
+				sourceClash
+			});
+			expect(differingAccounts(data)).not.toBeNull();
+			expect(autoSelectArtist(data)).toBeNull();
+		});
+	});
+});
+
+// The offer's "already in your artist list" line claims the offered account
+// only when that account is the one the list holds (SONA-243).
+describe('possibleExistingText', () => {
+	const twitter = match({
+		site: 'Twitter',
+		siteId: '777',
+		handles: ['mossfern_art'],
+		distance: 5,
+		band: 'possible',
+		postUrl: 'https://twitter.com/mossfern_art/status/777'
+	});
+	const furaffinity = match({
+		site: 'FurAffinity',
+		siteId: '55',
+		handles: ['mossfernart'],
+		distance: 6,
+		band: 'possible',
+		postUrl: 'https://www.furaffinity.net/view/55/'
+	});
+	const moth = { id: 7, name: 'Moth' };
+
+	it("names the offered account when that post's own row names the artist", () => {
+		const data = response({
+			matches: [twitter],
+			localArtists: [{ matchIndex: 0, artists: [moth] }]
+		});
+		const offer = possibleOffer(data);
+		expect(offer?.artist).toMatchObject(moth);
+		expect(possibleExistingText(data, { match: offer!.match, artist: offer!.artist! })).toBe(
+			'mossfern_art is already in your artist list as Moth.'
+		);
+	});
+
+	// The artist is saved with the FurAffinity account only. The Twitter post is
+	// still the one offered, but its poster is not the saved account, so the
+	// line says which account is.
+	it('names the site the artist was saved through when another row named them', () => {
+		const data = response({
+			matches: [twitter, furaffinity],
+			localArtists: [{ matchIndex: 1, artists: [moth] }]
+		});
+		const offer = possibleOffer(data);
+		expect(offer?.match).toBe(data.matches[0]);
+		expect(offer?.artist).toMatchObject(moth);
+		const text = possibleExistingText(data, { match: offer!.match, artist: offer!.artist! });
+		expect(text).toBe('Moth is in your artist list through their FurAffinity account.');
+		expect(text).not.toContain('mossfern_art');
+		expect(text).not.toContain('This poster');
+	});
+
+	it('names only the artist when the offered row carries several handles', () => {
+		const data = response({ matches: [twitter], localArtists: [{ matchIndex: 0, artists: [moth] }] });
+		const several = { ...twitter, handles: ['mossfern_art', 'mossfern_alt'] };
+		expect(
+			possibleExistingText(
+				{ ...data, matches: [several] },
+				{ match: several, artist: { ...moth, site: 'Twitter' } }
+			)
+		).toBe('This poster is already in your artist list as Moth.');
+	});
+
+	// The click on the offer makes the Twitter post confident and copies the
+	// FurAffinity row's hit onto it. The artist is still the one selected, and
+	// the line still must not claim the Twitter poster is saved.
+	it('keeps naming the saved site once the offer is accepted', () => {
+		const data = response({
+			matches: [twitter, furaffinity],
+			localArtists: [{ matchIndex: 1, artists: [moth] }]
+		});
+		const accepted = withConfirmedPossible(data);
+		expect(resolveOutcome(accepted)).toBe('existing');
+		expect(candidateArtists(accepted).map((a) => a.id)).toEqual([7]);
+		const text = existingArtistText(accepted, moth);
+		expect(text).toBe('Moth is in your artist list through their FurAffinity account.');
+		expect(text).not.toContain('mossfern_art');
+	});
+
+	it('still names the accepted account when its own row named the artist', () => {
+		const data = response({ matches: [twitter], localArtists: [{ matchIndex: 0, artists: [moth] }] });
+		expect(existingArtistText(withConfirmedPossible(data), moth)).toBe(
+			'mossfern_art is already in your artist list as Moth.'
+		);
+	});
+});
+
+// FuzzySearch can send a bare '@' ahead of the real handle. The offer skips it,
+// and the accepted result has to read the handle the same way, or the account
+// it offered to add is gone after the click (SONA-243).
+describe('a possible row whose first handle names nobody', () => {
+	const row = match({
+		site: 'Twitter',
+		siteId: '999',
+		handles: ['@', 'example_artist'],
+		distance: 5,
+		band: 'possible',
+		postUrl: 'https://twitter.com/example_artist/status/999'
+	});
+
+	it('names the real handle before and after the offer is accepted', () => {
+		const data = response({ matches: [row] });
+		expect(possibleOffer(data)?.seed).toMatchObject({ handle: 'example_artist' });
+		expect(matchHandle(row)).toBe('example_artist');
+		const accepted = withConfirmedPossible(data);
+		expect(resolveOutcome(accepted)).toBe('new');
+		expect(matchHandle(pickPrefillMatch(accepted.matches))).toBe('example_artist');
+	});
+});
+
+// Two sites' handles that spell differently are two accounts, unless the
+// operator saved both as the same artist (SONA-243).
+describe('possibleOfferMatch with differently spelled handles', () => {
+	const inkwing = match({
+		site: 'Twitter',
+		siteId: '888',
+		handles: ['inkwing'],
+		distance: 5,
+		band: 'possible',
+		postUrl: 'https://twitter.com/inkwing/status/888'
+	});
+	const bluefern = match({
+		site: 'FurAffinity',
+		siteId: '66',
+		handles: ['bluefern'],
+		distance: 6,
+		band: 'possible',
+		postUrl: 'https://www.furaffinity.net/view/66/'
+	});
+	const moth = { id: 7, name: 'Moth' };
+
+	it('offers the artist when both rows point at the same saved artist', () => {
+		const data = response({
+			matches: [inkwing, bluefern],
+			localArtists: [
+				{ matchIndex: 0, artists: [moth] },
+				{ matchIndex: 1, artists: [moth] }
+			]
+		});
+		expect(possibleOfferMatch(data.matches, data.localArtists)).toBe(data.matches[0]);
+		const offer = possibleOffer(data);
+		expect(offer?.artist).toMatchObject(moth);
+		// The offered post's own row names Moth, so its handle is the saved one.
+		expect(possibleExistingText(data, { match: offer!.match, artist: offer!.artist! })).toBe(
+			'inkwing is already in your artist list as Moth.'
+		);
+	});
+
+	it('stays a list when the rows do not share one saved artist', () => {
+		const cases: ArtistHit[][] = [
+			[],
+			[{ matchIndex: 1, artists: [moth] }],
+			[
+				{ matchIndex: 0, artists: [moth] },
+				{ matchIndex: 1, artists: [{ id: 8, name: 'Tavi' }] }
+			],
+			[
+				{ matchIndex: 0, artists: [moth, { id: 8, name: 'Tavi' }] },
+				{ matchIndex: 1, artists: [moth] }
+			]
+		];
+		for (const localArtists of cases) {
+			expect(possibleOfferMatch([inkwing, bluefern], localArtists)).toBeNull();
+		}
+	});
+});
+
+// A possible match on somebody else's post decides nothing when it arrives. It
+// may still offer the one account it names, and the click on that offer is what
+// makes the row count (SONA-243).
+describe('possibleOffer', () => {
+	const loose = match({
+		site: 'Twitter',
+		siteId: '777',
+		handles: ['mossfern_art'],
+		distance: 5,
+		band: 'possible',
+		postedAt: '2022-06-21T08:00:00Z',
+		postUrl: 'https://twitter.com/mossfern_art/status/777'
+	});
+	const known = response({
+		matches: [loose],
+		localArtists: [{ matchIndex: 0, artists: [{ id: 7, name: 'Moth' }] }]
+	});
+	const unknown = response({ matches: [{ ...loose, handles: ['inkpaw_art'] }] });
+	const empty = { sourcePostUrl: '', commissionedAt: '' };
+
+	it('offers the one artist in the list the account already is', () => {
+		const offer = possibleOffer(known);
+		expect(offer?.artist).toMatchObject({ id: 7, name: 'Moth' });
+		expect(offer?.seed).toBeNull();
+		expect(offer?.match).toBe(known.matches[0]);
+	});
+
+	it('offers an account that is not in the list as a new artist', () => {
+		const offer = possibleOffer(unknown);
+		expect(offer?.artist).toBeNull();
+		expect(offer?.seed).toEqual({ handle: 'inkpaw_art', site: 'Twitter', linkable: true });
+		// A site Sona holds no profile column for seeds a name only.
+		const weasyl = response({ matches: [{ ...loose, site: 'Weasyl', handles: ['inkpaw_art'] }] });
+		expect(possibleOffer(weasyl)?.seed).toEqual({ handle: 'inkpaw_art', site: 'Weasyl', linkable: false });
+	});
+
+	// The confident 'new' outcome asks "may already be in your list as {name}"
+	// when the handle matches an artist's name, and the possible offer asks the
+	// same: the server sends the name hit for the possible row too.
+	it('carries the artists a name match turned up for the account it would add', () => {
+		const moth = { ...loose, handles: ['moth'] };
+		const nameMatches = [{ matchIndex: 0, artists: [{ id: 7, name: 'Moth' }] }];
+		const offer = possibleOffer(response({ matches: [moth], nameMatches }));
+		expect(offer?.seed).toEqual({ handle: 'moth', site: 'Twitter', linkable: true });
+		expect(offer?.nameMatches).toEqual([{ id: 7, name: 'Moth' }]);
+		// None sent, none carried.
+		expect(possibleOffer(response({ matches: [moth] }))?.nameMatches).toEqual([]);
+		// A known artist is the offer itself, so there is no name to ask about.
+		expect(possibleOffer({ ...known, nameMatches })?.nameMatches).toEqual([]);
+		// The confident 'unlinked' outcome asks nothing about a name either.
+		const weasyl = response({ matches: [{ ...moth, site: 'Weasyl' }], nameMatches });
+		expect(possibleOffer(weasyl)?.nameMatches).toEqual([]);
+	});
+
+	// The name hits are read by the offered row's own index. An unnamed possible
+	// row ahead of it carries a decoy hit that must not be read in its place.
+	it('reads the name match off the offered row, not the first row', () => {
+		const unnamed = { ...loose, site: 'FurAffinity' as const, siteId: '1', handles: [] };
+		const moth = { ...loose, handles: ['moth'] };
+		const offer = possibleOffer(
+			response({
+				matches: [unnamed, moth],
+				nameMatches: [
+					{ matchIndex: 0, artists: [{ id: 99, name: 'Decoy' }] },
+					{ matchIndex: 1, artists: [{ id: 7, name: 'Moth' }] }
+				]
+			})
+		);
+		expect(offer?.seed).toEqual({ handle: 'moth', site: 'Twitter', linkable: true });
+		expect(offer?.nameMatches).toEqual([{ id: 7, name: 'Moth' }]);
+	});
+
+	// The post the offer names is the post the form fills from once it is
+	// accepted, whichever row names the local artist: here the hit sits on
+	// another row than that post, and every row has its own URL.
+	it('offers the post that accepting it fills the form from', () => {
+		const fa = {
+			...loose,
+			site: 'FurAffinity' as const,
+			siteId: '888',
+			handles: ['MossFern-Art'],
+			postUrl: 'https://www.furaffinity.net/view/888/'
+		};
+		const sky = {
+			...loose,
+			site: 'Bluesky' as const,
+			siteId: 'did:plc:x/1',
+			handles: ['mossfern_art'],
+			postUrl: 'https://bsky.app/profile/did:plc:x/post/1'
+		};
+		const unnamed = {
+			...loose,
+			site: 'Weasyl' as const,
+			siteId: '2',
+			handles: [],
+			postUrl: 'https://www.weasyl.com/~someone/submissions/2/piece'
+		};
+		const cases: Array<{ matches: LookupMatch[]; hitAt: number; post: LookupMatch }> = [
+			{ matches: [sky, loose], hitAt: 1, post: loose },
+			{ matches: [loose, fa], hitAt: 1, post: loose },
+			{ matches: [unnamed, loose, fa], hitAt: 2, post: loose },
+			{ matches: [sky, fa], hitAt: 0, post: fa }
+		];
+		for (const { matches, hitAt, post } of cases) {
+			const data = response({
+				matches,
+				localArtists: [{ matchIndex: hitAt, artists: [{ id: 7, name: 'Moth' }] }]
+			});
+			const offer = possibleOffer(data);
+			expect(offer?.artist).toMatchObject({ id: 7, name: 'Moth' });
+			expect(offer?.match.postUrl).toBe(post.postUrl);
+			const accepted = withConfirmedPossible(data);
+			expect(pickPrefillMatch(accepted.matches)?.postUrl).toBe(post.postUrl);
+			expect(prefillForResult(accepted, empty).sourcePostUrl).toBe(post.postUrl);
+			// Only the offered post is confirmed, and it still names the artist the
+			// offer did, though the hit came from another row.
+			expect(accepted.matches.filter((x) => x.confirmed)).toEqual([{ ...post, confirmed: true }]);
+			expect(resolveOutcome(accepted)).toBe('existing');
+			expect(candidateArtists(accepted).map((a) => a.id)).toEqual([7]);
+		}
+	});
+
+	// Accepting is the click on an offer, so where the panel offers nobody there
+	// is nothing to accept: an unknown Bluesky poster, or an account that is two
+	// artists in the list.
+	it('accepts nothing where it offers nobody', () => {
+		const sky = { ...loose, site: 'Bluesky' as const, siteId: 'did:plc:x/1', handles: ['inkpaw.example'] };
+		const twoArtists = response({
+			matches: [loose],
+			localArtists: [
+				{
+					matchIndex: 0,
+					artists: [
+						{ id: 7, name: 'Moth' },
+						{ id: 8, name: 'Moth Studio' }
+					]
+				}
+			]
+		});
+		for (const data of [response({ matches: [sky] }), twoArtists]) {
+			expect(possibleOffer(data)).toBeNull();
+			expect(withConfirmedPossible(data)).toBe(data);
+			expect(prefillForResult(withConfirmedPossible(data), empty)).toEqual({});
+		}
+		// An account to add as a new artist is an offer, and accepting it fills the
+		// form from the offered post.
+		expect(prefillForResult(withConfirmedPossible(unknown), empty)).toEqual({
+			sourcePostUrl: 'https://twitter.com/mossfern_art/status/777',
+			commissionedAt: '2022-06-21'
+		});
+	});
+
+	// Two Bluesky rows are two posts on one site, by two DIDs or by one: the
+	// offer would fill from one of them, and nothing tells the operator which.
+	it('offers nobody from two Bluesky posts, by two accounts or by one', () => {
+		const a = {
+			...loose,
+			site: 'Bluesky' as const,
+			siteId: 'did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/1',
+			handles: ['inkpaw.example'],
+			postUrl: 'https://bsky.app/profile/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/post/1'
+		};
+		const b = {
+			...loose,
+			site: 'Bluesky' as const,
+			siteId: 'did:plc:bbbbbbbbbbbbbbbbbbbbbbbb/2',
+			handles: ['inkpaw.bsky.social'],
+			postUrl: 'https://bsky.app/profile/did:plc:bbbbbbbbbbbbbbbbbbbbbbbb/post/2'
+		};
+		const hit = [{ matchIndex: 0, artists: [{ id: 7, name: 'Moth' }] }];
+		const two = response({ matches: [a, b], localArtists: hit });
+		expect(possibleOffer(two)).toBeNull();
+		expect(withConfirmedPossible(two)).toBe(two);
+		const same = response({
+			matches: [a, { ...a, siteId: 'did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/2', handles: ['inkpaw.bsky.social'] }],
+			localArtists: hit
+		});
+		expect(possibleOffer(same)).toBeNull();
+		expect(withConfirmedPossible(same)).toBe(same);
+	});
+
+	// The check line says "Open the post", and the offer fills from one post. Two
+	// posts on one site by the same account leave the operator unable to tell
+	// which one that is, so they stay a list. One post per site is still one
+	// offer, about the post the form fills from.
+	it('offers nobody when one account has two posts on one site', () => {
+		const other = { ...loose, siteId: '778', postUrl: 'https://twitter.com/mossfern_art/status/778' };
+		const hit = [{ matchIndex: 0, artists: [{ id: 7, name: 'Moth' }] }];
+		for (const data of [
+			response({ matches: [loose, other], localArtists: hit }),
+			response({ matches: [loose, other] })
+		]) {
+			expect(possibleOfferMatch(data.matches, data.localArtists)).toBeNull();
+			expect(possibleOffer(data)).toBeNull();
+			expect(withConfirmedPossible(data)).toBe(data);
+		}
+		// Beside a post on another site the two still stay a list.
+		const fa = { ...loose, site: 'FurAffinity' as const, siteId: '888', postUrl: 'https://www.furaffinity.net/view/888/' };
+		expect(possibleOffer(response({ matches: [loose, other, fa], localArtists: hit }))).toBeNull();
+		// One post on each of two sites is one offer.
+		expect(possibleOffer(response({ matches: [loose, fa], localArtists: hit }))?.match.postUrl).toBe(loose.postUrl);
+	});
+
+	// The panel lists every row, named or not. A second post on the offered
+	// post's site, even one that names nobody, is a second link the check line's
+	// "Open the post" could mean, and only one of the two is what Use fills from.
+	it('offers nobody when the offered post shares its site with a post that names nobody', () => {
+		const unnamed = { ...loose, siteId: '2', handles: [], postUrl: 'https://twitter.com/i/status/2' };
+		for (const [matches, hitIndex] of [
+			[[unnamed, loose], 1],
+			[[loose, unnamed], 0]
+		] as const) {
+			for (const data of [
+				response({
+					matches: [...matches],
+					localArtists: [{ matchIndex: hitIndex, artists: [{ id: 7, name: 'Moth' }] }]
+				}),
+				response({ matches: [...matches] })
+			]) {
+				expect(possibleOfferMatch(data.matches, data.localArtists)).toBeNull();
+				expect(possibleOffer(data)).toBeNull();
+				expect(withConfirmedPossible(data)).toBe(data);
+			}
+		}
+		// A Bluesky post offered through its DID's artist, beside another Bluesky
+		// post nobody is named on.
+		const sky = {
+			...loose,
+			site: 'Bluesky' as const,
+			siteId: 'did:plc:x/1',
+			handles: [],
+			postUrl: 'https://bsky.app/profile/did:plc:x/post/1'
+		};
+		const skyOther = { ...sky, siteId: 'did:plc:y/2', postUrl: 'https://bsky.app/profile/did:plc:y/post/2' };
+		const hit = [{ matchIndex: 0, artists: [{ id: 7, name: 'Moth' }] }];
+		expect(possibleOffer(response({ matches: [sky], localArtists: hit }))?.match.postUrl).toBe(sky.postUrl);
+		expect(possibleOffer(response({ matches: [sky, skyOther], localArtists: hit }))).toBeNull();
+		// A post that names nobody on another site leaves the offer as it was.
+		const fa = {
+			...unnamed,
+			site: 'FurAffinity' as const,
+			siteId: '888',
+			postUrl: 'https://www.furaffinity.net/view/888/'
+		};
+		expect(possibleOffer(response({ matches: [fa, loose] }))?.match.postUrl).toBe(loose.postUrl);
+	});
+
+	it('selects nobody and fills nothing when the result arrives', () => {
+		for (const data of [known, unknown]) {
+			expect(autoSelectArtist(data)).toBeNull();
+			expect(prefillForResult(data, empty)).toEqual({});
+			expect(resolveOutcome(data)).toBe('none');
+			expect(candidateArtists(data)).toEqual([]);
+			expect(strictestRating(data.matches)).toBeNull();
+		}
+	});
+
+	it('offers nobody when the possible rows name two different accounts', () => {
+		const other = { ...loose, site: 'FurAffinity' as const, siteId: '888', handles: ['inkpaw_art'] };
+		expect(possibleOffer(response({ matches: [loose, other] }))).toBeNull();
+		// Two handles on one row are two accounts as well.
+		expect(possibleOffer(response({ matches: [{ ...loose, handles: ['mossfern_art', 'inkpaw_art'] }] }))).toBeNull();
+	});
+
+	it('reads two sites spelling one account as one account', () => {
+		const fa = { ...loose, site: 'FurAffinity' as const, siteId: '888', handles: ['MossFern-Art'] };
+		const data = response({
+			matches: [loose, fa],
+			localArtists: [{ matchIndex: 1, artists: [{ id: 7, name: 'Moth' }] }]
+		});
+		const offer = possibleOffer(data);
+		expect(offer?.artist).toMatchObject({ id: 7, name: 'Moth' });
+		// The artist comes from the row that named them, and the offer is about
+		// the post the form fills from: the Twitter row, not the FurAffinity one.
+		expect(offer?.match).toBe(data.matches[0]);
+	});
+
+	it('stays out of the way of a confident row from any site', () => {
+		const sure = match({ site: 'e621', siteId: '5', handles: ['somebody'] });
+		const data = response({
+			matches: [sure, loose],
+			localArtists: [{ matchIndex: 1, artists: [{ id: 7, name: 'Moth' }] }]
+		});
+		expect(possibleOffer(data)).toBeNull();
+		expect(possibleOfferMatch(data.matches, data.localArtists)).toBeNull();
+		// And the confident row reads as it always did.
+		expect(resolveOutcome(data)).toBe('unlinked');
+		expect(pickPrefillMatch(data.matches)).toBe(sure);
+		expect(withConfirmedPossible(data)).toBe(data);
+	});
+
+	it("leaves a possible match on the operator's own post as it was", () => {
+		const own: LookupMatch = {
+			...loose,
+			site: 'Bluesky',
+			siteId: 'did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/3mwwswjznmk25',
+			handles: ['mossfern.example'],
+			creditedDids: ['did:plc:bbbbbbbbbbbbbbbbbbbbbbbb']
+		};
+		const data = response({
+			matches: [own],
+			localArtists: [{ matchIndex: 0, artists: [{ id: 7, name: 'Moth' }] }]
+		});
+		expect(possibleOffer(data)).toBeNull();
+		expect(autoSelectArtist(data)).toEqual({ id: 7, name: 'Moth' });
+		expect(prefillForResult(data, empty)).toEqual({ commissionedAt: '2022-06-21' });
+	});
+
+	it('offers nobody when one account is two artists in the list', () => {
+		const data = response({
+			matches: [loose],
+			localArtists: [
+				{
+					matchIndex: 0,
+					artists: [
+						{ id: 7, name: 'Moth' },
+						{ id: 8, name: 'Moth Studio' }
+					]
+				}
+			]
+		});
+		expect(possibleOffer(data)).toBeNull();
+	});
+
+	it('offers an unknown Bluesky poster to nobody, and a known one as that artist', () => {
+		const sky = { ...loose, site: 'Bluesky' as const, handles: ['inkpaw.example'] };
+		expect(possibleOffer(response({ matches: [sky] }))).toBeNull();
+		const data = response({
+			matches: [sky],
+			localArtists: [{ matchIndex: 0, artists: [{ id: 7, name: 'Moth' }] }]
+		});
+		expect(possibleOffer(data)?.artist).toMatchObject({ id: 7 });
+	});
+
+	it('offers nobody from a row with no distance or no handle', () => {
+		expect(possibleOffer(response({ matches: [{ ...loose, distance: null, band: null }] }))).toBeNull();
+		expect(possibleOffer(response({ matches: [{ ...loose, handles: [] }] }))).toBeNull();
+	});
+
+	// A Bluesky row whose handle did not resolve is still the account its DID
+	// is. The endpoint names a local artist by the DID stored on them, and a
+	// confident row like it names that artist, so the possible row offers them.
+	it('offers the artist a Bluesky DID names when no handle resolved', () => {
+		const sky: LookupMatch = {
+			...loose,
+			site: 'Bluesky',
+			siteId: 'did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/1',
+			handles: [],
+			postUrl: 'https://bsky.app/profile/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/post/1'
+		};
+		const moth = { id: 7, name: 'Moth' };
+		const data = response({ matches: [sky], localArtists: [{ matchIndex: 0, artists: [moth] }] });
+		const offer = possibleOffer(data);
+		expect(offer?.artist).toMatchObject(moth);
+		expect(offer?.match).toBe(data.matches[0]);
+		const accepted = withConfirmedPossible(data);
+		expect(resolveOutcome(accepted)).toBe('existing');
+		expect(candidateArtists(accepted).map((a) => a.id)).toEqual([7]);
+		// No handle and no artist: nobody to offer.
+		expect(possibleOffer(response({ matches: [sky] }))).toBeNull();
+		// Beside a Twitter account nothing ties to that artist, the two rows may be
+		// two people, and the offer does not choose between them.
+		const apart = response({ matches: [loose, sky], localArtists: [{ matchIndex: 1, artists: [moth] }] });
+		expect(possibleOffer(apart)).toBeNull();
+		expect(withConfirmedPossible(apart)).toBe(apart);
+		// Beside a row that names the same artist, it is that artist.
+		const together = response({
+			matches: [loose, sky],
+			localArtists: [
+				{ matchIndex: 0, artists: [moth] },
+				{ matchIndex: 1, artists: [moth] }
+			]
+		});
+		expect(possibleOffer(together)?.artist).toMatchObject(moth);
+	});
+
+	// Twitter tells "sample_artist" and "sampleartist" apart, so two posts by
+	// them are two accounts. Only two different sites' spellings are read loosely.
+	it('reads two handles on one site that differ by an underscore as two accounts', () => {
+		const a = { ...loose, handles: ['sample_artist'] };
+		const b = { ...loose, siteId: '778', handles: ['sampleartist'], postUrl: 'https://twitter.com/sampleartist/status/778' };
+		const data = response({ matches: [a, b], localArtists: [{ matchIndex: 1, artists: [{ id: 7, name: 'Moth' }] }] });
+		expect(possibleOffer(data)).toBeNull();
+		expect(withConfirmedPossible(data)).toBe(data);
+		expect(possibleOffer(response({ matches: [{ ...loose, handles: ['sample_artist', 'sampleartist'] }] }))).toBeNull();
+		// Case and a leading @ are not part of the name.
+		const same = response({ matches: [{ ...loose, handles: ['sample_artist', '@Sample_Artist'] }] });
+		expect(possibleOffer(same)?.seed?.handle).toBe('sample_artist');
+	});
+
+	// Accepting is the operator's word about the one post the offer named.
+	// Another post by the same account is still only a lead, so its rating
+	// says nothing about this piece.
+	it('counts only the accepted post, not every post by the account', () => {
+		const general = { ...loose, rating: 'general' as const };
+		const adult = {
+			...loose,
+			site: 'FurAffinity' as const,
+			siteId: '778',
+			rating: 'adult' as const,
+			postUrl: 'https://www.furaffinity.net/view/778/'
+		};
+		const data = response({
+			matches: [general, adult],
+			localArtists: [{ matchIndex: 0, artists: [{ id: 7, name: 'Moth' }] }]
+		});
+		expect(possibleOffer(data)?.match).toBe(data.matches[0]);
+		const accepted = withConfirmedPossible(data);
+		expect(strictestRating(accepted.matches)).toEqual({ rating: 'general', sites: ['Twitter'] });
+		expect(accepted.matches[1].confirmed).toBeUndefined();
+	});
+
+	// The endpoint could not read the gallery for the post, so nobody knows
+	// whether accepting would point two pieces at one post. The rows stay a list.
+	it('offers nobody when the endpoint could not check the post against the gallery', () => {
+		const unchecked = response({ ...known, possibleClashChecked: false });
+		expect(possibleOffer(unchecked)).toBeNull();
+		expect(withConfirmedPossible(unchecked)).toBe(unchecked);
+		// A response without the field never had the post checked either: an
+		// endpoint from before the check (a rollback) sends none.
+		const absent = { ...known, possibleClashChecked: undefined };
+		expect(possibleOffer(absent)).toBeNull();
+		expect(withConfirmedPossible(absent)).toBe(absent);
+		expect(possibleOffer(known)?.artist).toMatchObject({ id: 7 });
+	});
+
+	// The panel says why the offer is missing, and offers Try again, only where
+	// there would have been one: a result that offers nobody has nothing to
+	// explain.
+	it('says the offer is missing only where an unchecked post would have made one', () => {
+		expect(possibleOfferUnchecked(response({ ...known, possibleClashChecked: false }))).toBe(true);
+		expect(possibleOfferUnchecked({ ...unknown, possibleClashChecked: undefined })).toBe(true);
+		expect(possibleOfferUnchecked(known)).toBe(false);
+		const twoArtists = response({
+			matches: [loose],
+			localArtists: [{ matchIndex: 0, artists: [{ id: 7, name: 'Moth' }, { id: 8, name: 'Moth Studio' }] }],
+			possibleClashChecked: false
+		});
+		expect(possibleOfferUnchecked(twoArtists)).toBe(false);
+		expect(possibleOfferUnchecked(response({ possibleClashChecked: false }))).toBe(false);
+	});
+
+	describe('once the operator accepts it', () => {
+		it('fills the form from that post and names the artist like a confident match', () => {
+			const data = withConfirmedPossible(known);
+			expect(data).not.toBe(known);
+			expect(prefillForResult(data, empty)).toEqual({
+				sourcePostUrl: 'https://twitter.com/mossfern_art/status/777',
+				commissionedAt: '2022-06-21'
+			});
+			expect(resolveOutcome(data)).toBe('existing');
+			expect(candidateArtists(data).map((a) => a.id)).toEqual([7]);
+			expect(possibleOffer(data)).toBeNull();
+			// The result the endpoint sent is not changed under the panel.
+			expect(known.matches[0].confirmed).toBeUndefined();
+		});
+
+		it('never writes over what the operator typed', () => {
+			const data = withConfirmedPossible(known);
+			expect(
+				prefillForResult(data, { sourcePostUrl: 'https://art.example/1', commissionedAt: '2020-01-01' })
+			).toEqual({});
+			// It does fill the field the operator left empty, so the empty result
+			// above is the typed values holding, not an accept that filled nothing.
+			expect(prefillForResult(data, { sourcePostUrl: 'https://art.example/1', commissionedAt: '' })).toEqual({
+				commissionedAt: '2022-06-21'
+			});
+			expect(prefillForResult(data, { sourcePostUrl: '', commissionedAt: '2020-01-01' })).toEqual({
+				sourcePostUrl: 'https://twitter.com/mossfern_art/status/777'
+			});
+		});
+
+		it('applies the clash the endpoint found on that post, and fills no source link', () => {
+			const possibleClash = {
+				imageId: 4,
+				title: 'Beach',
+				isVariant: false,
+				parentImageId: null,
+				variantCount: 0,
+				thumbnailUrl: null,
+				artistName: null,
+				width: null,
+				height: null
+			};
+			const waiting = response({ ...known, possibleClash });
+			// Not a clash while it is only an offer.
+			expect(waiting.sourceClash).toBeNull();
+			const data = withConfirmedPossible(waiting);
+			expect(data.sourceClash).toEqual(possibleClash);
+			expect(prefillForResult(data, empty)).toEqual({ commissionedAt: '2022-06-21' });
+		});
+
+		it('records an artist created from the offer on the accepted row', () => {
+			const data = withCreatedArtist(withConfirmedPossible(unknown), { id: 9, name: 'Inkpaw' }, 'inkpaw_art');
+			expect(resolveOutcome(data)).toBe('existing');
+			expect(candidateArtists(data).map((a) => a.id)).toEqual([9]);
+		});
 	});
 });

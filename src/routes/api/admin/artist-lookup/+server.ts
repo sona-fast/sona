@@ -41,7 +41,11 @@ import {
 	type SkyseekFailure,
 	type SkyseekMatch
 } from '$lib/server/skyseek';
-import { creditsSeveral, type CreditedAccountsHit } from '$lib/artist-lookup';
+import {
+	creditsSeveral,
+	possibleOfferPick,
+	type CreditedAccountsHit
+} from '$lib/artist-lookup';
 import type { RequestHandler } from './$types';
 
 // POST /api/admin/artist-lookup  (admin-only via hooks — everything under /api
@@ -702,6 +706,7 @@ export const POST: RequestHandler = async ({ request, platform, fetch }) => {
 	}[];
 	const pieceCounts = new Map<number, number>();
 	let sourceClash: Awaited<ReturnType<typeof findSourceClash>>;
+	const posterHandles = bluesky.ok ? bluesky.posterHandles : new Map<string, string>();
 	try {
 		// The whole artist table, and the piece counts below, are only ever read
 		// against a match — so a no-match answer reads neither. Same guard on both,
@@ -735,12 +740,7 @@ export const POST: RequestHandler = async ({ request, platform, fetch }) => {
 			for (const row of counted)
 				if (row.artistId !== null) pieceCounts.set(row.artistId, row.pieces);
 		}
-		sourceClash = await findSourceClash(
-			db,
-			matches,
-			selfImage,
-			bluesky.ok ? bluesky.posterHandles : new Map()
-		);
+		sourceClash = await findSourceClash(db, pickPrefillMatch(matches), selfImage, posterHandles);
 	} catch {
 		// The fault is the database's, whatever FuzzySearch said: answering its
 		// reason here would send the operator to fix a key or a file for a read
@@ -789,6 +789,40 @@ export const POST: RequestHandler = async ({ request, platform, fetch }) => {
 		if (byName.size) nameMatches.push({ matchIndex, artists: [...byName.values()] });
 	});
 
+	// The same check for the post a possible offer would fill from. Kept apart:
+	// nothing is filled from that post until the operator accepts the offer, and
+	// the panel must not open as a clash over a match it has not vouched for.
+	// Read only when the panel makes an offer (an account that is two local
+	// artists, or a poster it cannot add, makes none), which needs localArtists
+	// and so waits for them. A failed read does not cost the operator the rows
+	// and notices above, which showed before this check existed: the answer
+	// says the check did not run, and the panel then makes no offer, so a null
+	// clash is never read as a post that is free to fill.
+	let possibleClash: Awaited<ReturnType<typeof findSourceClash>> = null;
+	// True only once the gallery was read for an offered post. With no offer
+	// there is no post to read, and true would claim a check that never ran.
+	let possibleClashChecked = false;
+	const possible = possibleOfferPick(matches, localArtists);
+	if (possible) {
+		try {
+			possibleClash = await findSourceClash(db, possible.match, selfImage, posterHandles);
+			possibleClashChecked = true;
+			// A Bluesky post with no handle resolved was compared under its DID
+			// spelling alone, and a piece saved under the handle spelling is the same
+			// post. A match by DID still stands; no match is not a clear post.
+			const handleUnchecked =
+				possible.match.site === 'Bluesky' &&
+				blueskyPosterHandles(possible.match, posterHandles).length === 0;
+			if (!possibleClash && handleUnchecked) possibleClashChecked = false;
+		} catch (e) {
+			possibleClashChecked = false;
+			console.warn(
+				'artist-lookup: possible-clash read failed',
+				e instanceof Error ? e.message : 'non-Error value'
+			);
+		}
+	}
+
 	return json({
 		enabled: true,
 		matches,
@@ -796,6 +830,8 @@ export const POST: RequestHandler = async ({ request, platform, fetch }) => {
 		nameMatches,
 		creditedAccounts,
 		sourceClash,
+		possibleClash,
+		possibleClashChecked,
 		// False is "Skyseek did not answer". An empty list is an answer.
 		blueskySearched: bluesky.ok,
 		// Why it did not, so the panel offers Try again only where a second send
@@ -807,15 +843,23 @@ export const POST: RequestHandler = async ({ request, platform, fetch }) => {
 	});
 };
 
+/** The handles a Bluesky post's poster goes by, for the post's handle spelling.
+ * A row that names credited accounts carries their handles, not the poster's,
+ * so the operator's handle for it comes from `posterHandles`. Empty when no
+ * handle resolved. */
+function blueskyPosterHandles(match: LookupMatch, posterHandles: Map<string, string>): string[] {
+	const poster = posterHandles.get(match.siteId);
+	return match.creditedDids ? (poster ? [poster] : []) : match.handles;
+}
+
 /** The image (or variant set) already credited to the same source post, so the
  * UI can warn before the operator uploads a duplicate. */
 async function findSourceClash(
 	db: ReturnType<typeof getDb>,
-	matches: LookupMatch[],
+	prefill: LookupMatch | null,
 	selfImage: { id: number; parentImageId: number | null } | null,
 	posterHandles: Map<string, string>
 ) {
-	const prefill = pickPrefillMatch(matches);
 	if (!prefill) return null;
 	const target = normalizeSourceUrl(prefill.postUrl);
 	if (!target) return null;
@@ -827,13 +871,9 @@ async function findSourceClash(
 	// missed: nothing here can tell whose handle it is, and guessing would warn
 	// about pieces that are not duplicates.
 	const targets = new Set([target]);
-	// A row that names credited accounts carries their handles, not the poster's,
-	// so the operator's handle for it comes from `posterHandles`.
 	if (prefill.site === 'Bluesky') {
 		const { rkey } = splitBlueskySiteId(prefill.siteId);
-		const poster = posterHandles.get(prefill.siteId);
-		const handles = prefill.creditedDids ? (poster ? [poster] : []) : prefill.handles;
-		for (const handle of handles) {
+		for (const handle of blueskyPosterHandles(prefill, posterHandles)) {
 			const byHandle = normalizeSourceUrl(blueskyPostUrl(handle, rkey));
 			if (byHandle) targets.add(byHandle);
 		}
@@ -862,7 +902,7 @@ async function findSourceClash(
 	const rootId = first.parentImageId ?? first.id;
 	// Always re-read the root row: the scan above only selected what the equality
 	// check needed, and the warning shows the operator the piece itself — its
-	// thumbnail, who drew it, and when it was uploaded.
+	// thumbnail, who drew it, and its size.
 	const root = await db
 		.select({
 			title: images.title,
@@ -870,13 +910,31 @@ async function findSourceClash(
 			imageUrl: images.imageUrl,
 			width: images.width,
 			height: images.height,
-			createdAt: images.createdAt,
 			artistName: artists.name
 		})
 		.from(images)
 		.leftJoin(artists, eq(images.artistId, artists.id))
 		.where(eq(images.id, rootId))
 		.get();
+	// Every variant under the piece, whatever its own source URL: the panel
+	// shows the count as the piece's ("3 variants"), and a variant saved with
+	// another post, or none, is still one of its variants. Read on its own: the
+	// clash is already known, and a failed count must not cost the operator the
+	// warning, so it comes back unknown (null) rather than as a wrong 0.
+	let variantCount: number | null = null;
+	try {
+		const variants = await db
+			.select({ n: count() })
+			.from(images)
+			.where(eq(images.parentImageId, rootId))
+			.get();
+		variantCount = variants?.n ?? 0;
+	} catch (e) {
+		console.warn(
+			'artist-lookup: variant count read failed',
+			e instanceof Error ? e.message : 'non-Error value'
+		);
+	}
 
 	return {
 		imageId: rootId,
@@ -885,18 +943,13 @@ async function findSourceClash(
 		// row saved before thumbnails existed still gets a picture.
 		thumbnailUrl: root?.thumbnailUrl ?? root?.imageUrl ?? null,
 		artistName: root?.artistName ?? null,
-		uploadedAt: root?.createdAt ?? null,
 		width: root?.width ?? null,
 		height: root?.height ?? null,
 		isVariant: first.parentImageId !== null,
 		parentImageId: first.parentImageId,
-		// Only the reported set's own rows, and only the variants among them. The
-		// root row itself is not always in the set — when just the variants carry
-		// the source URL, subtracting one for a root that never matched would
-		// undercount them. Two unrelated images that happen to carry the same
-		// source URL are separate clashes, and counting them here would tell the
-		// operator this one image has variants it doesn't have.
-		variantCount: clashing.filter((r) => (r.parentImageId ?? r.id) === rootId && r.id !== rootId)
-			.length
+		// Only the reported piece's own variants. Two unrelated images that happen
+		// to carry the same source URL are separate clashes, and counting them
+		// here would tell the operator this one image has variants it doesn't have.
+		variantCount
 	};
 }

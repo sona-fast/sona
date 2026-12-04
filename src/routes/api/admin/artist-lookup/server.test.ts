@@ -1376,7 +1376,6 @@ describe('artist-lookup — source-post clash', () => {
 			// No thumbnail column on the seeded row, so the full image stands in.
 			thumbnailUrl: 'https://cdn/1.png',
 			artistName: null,
-			uploadedAt: '2026-01-01',
 			// The seeded row has no size columns, so the meta line drops that part.
 			width: null,
 			height: null,
@@ -1387,8 +1386,8 @@ describe('artist-lookup — source-post clash', () => {
 	});
 
 	// The warning shows the operator the piece itself, so the row carries what it
-	// takes to recognize one: its thumbnail, who drew it, and when it landed.
-	it('carries the clashing piece thumbnail, artist, upload date and size', async () => {
+	// takes to recognize one: its thumbnail, who drew it, and its size.
+	it('carries the clashing piece thumbnail, artist and size', async () => {
 		const env = makeEnv({ FUZZYSEARCH_API_KEY: 'k' });
 		env.sqlite.exec(
 			`INSERT INTO artists (id, name, created_at) VALUES (7, 'Kuttoya', '2026-01-01');
@@ -1406,7 +1405,6 @@ describe('artist-lookup — source-post clash', () => {
 			imageId: 1,
 			thumbnailUrl: 'https://cdn/1-thumb.png',
 			artistName: 'Kuttoya',
-			uploadedAt: '2026-02-09',
 			width: 1600,
 			height: 900
 		});
@@ -1433,7 +1431,6 @@ describe('artist-lookup — source-post clash', () => {
 			title: 'Sparky at the beach',
 			thumbnailUrl: 'https://cdn/10.png',
 			artistName: null,
-			uploadedAt: '2026-01-01',
 			width: null,
 			height: null,
 			isVariant: true,
@@ -1478,6 +1475,42 @@ describe('artist-lookup — source-post clash', () => {
 		const body = (await res.json()) as { sourceClash: Record<string, unknown> };
 
 		expect(body.sourceClash).toMatchObject({ imageId: 1, variantCount: 1 });
+	});
+
+	// The panel shows the count as the piece's own ("2 variants"), so a variant
+	// saved with another post, or with none, still counts.
+	it('counts the variants that carry another source URL or none', async () => {
+		const env = clashSetup(
+			`INSERT INTO images (id, title, slug, image_url, source_post_url, parent_image_id, created_at)
+			 VALUES (5, 'Beach variant, other post', 'beach-v3', 'https://cdn/5.png',
+				 'https://twitter.com/kuttoya/status/1', 1, '2026-01-05'),
+				(6, 'Beach variant, no post', 'beach-v4', 'https://cdn/6.png', NULL, 1, '2026-01-06');`
+		);
+
+		const res = await POST(multipartEvent(env.platform, pngFile()));
+		const body = (await res.json()) as { sourceClash: Record<string, unknown> };
+
+		expect(body.sourceClash).toMatchObject({ imageId: 1, variantCount: 3 });
+	});
+
+	// The clash is already known when the count is read, so a failed count
+	// keeps the warning and reports the count as unknown, not as 0.
+	it('keeps the clash with an unknown count when only the variant count fails', async () => {
+		const { platform } = clashSetup();
+		const d1 = platform.env.DB as unknown as { prepare: (sql: string) => unknown };
+		const realPrepare = d1.prepare.bind(d1);
+		d1.prepare = (sql: string) => {
+			if (/count\(\*\)/i.test(sql) && /parent_image_id/i.test(sql)) {
+				throw new Error('D1_ERROR: database is locked');
+			}
+			return realPrepare(sql);
+		};
+
+		const res = await POST(multipartEvent(platform, pngFile()));
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({
+			sourceClash: { imageId: 1, title: 'Sparky at the beach', variantCount: null }
+		});
 	});
 
 	// The saved link carries Weasyl's title slug while this client builds the bare
@@ -1528,6 +1561,237 @@ describe('artist-lookup — source-post clash', () => {
 		});
 		const none = await POST(multipartEvent(platform, pngFile()));
 		expect(((await none.json()) as { sourceClash: unknown }).sourceClash).toBeNull();
+	});
+
+	// A possible match fills nothing until the operator accepts its offer, so
+	// its clash is reported apart from `sourceClash`, which opens the clash panel
+	// as soon as the result lands.
+	it('reports a possible match\'s clash apart, for when its offer is accepted', async () => {
+		const { platform } = clashSetup();
+		searchImage.mockResolvedValue({
+			ok: true,
+			matches: [{ ...FA_EXACT, distance: 5, band: 'possible' }]
+		});
+		const res = await POST(multipartEvent(platform, pngFile()));
+		const body = (await res.json()) as { sourceClash: unknown; possibleClash: unknown };
+		expect(body.sourceClash).toBeNull();
+		expect(body.possibleClash).toMatchObject({ imageId: 1, title: 'Sparky at the beach' });
+	});
+
+	it('reports no possible clash beside a confident match, or on a post nothing shares', async () => {
+		const { platform } = clashSetup();
+		// A possible row on a post the gallery holds (image 3), by the account the
+		// confident row names. Alone it would be offered, and its clash reported.
+		const possibleInGallery = {
+			...FA_EXACT,
+			siteId: '999',
+			distance: 5,
+			band: 'possible' as const,
+			postUrl: 'https://www.furaffinity.net/view/999/'
+		};
+		searchImage.mockResolvedValue({ ok: true, matches: [possibleInGallery] });
+		const alone = await POST(multipartEvent(platform, pngFile()));
+		expect(((await alone.json()) as { possibleClash: { imageId: number } | null }).possibleClash?.imageId).toBe(
+			3
+		);
+		// Beside a confident row, the confident row decides and nothing is offered.
+		// On another site, so the one-post-per-site rule cannot be what refuses it.
+		const twitterExact = {
+			...FA_EXACT,
+			site: 'Twitter' as const,
+			siteId: '777',
+			postUrl: 'https://twitter.com/kuttoya/status/777'
+		};
+		searchImage.mockResolvedValue({ ok: true, matches: [twitterExact, possibleInGallery] });
+		const confident = await POST(multipartEvent(platform, pngFile()));
+		// No offer, so no post was read: the answer does not claim a check.
+		expect(await confident.json()).toMatchObject({ possibleClash: null, possibleClashChecked: false });
+
+		searchImage.mockResolvedValue({
+			ok: true,
+			matches: [
+				{
+					...FA_EXACT,
+					distance: 5,
+					band: 'possible',
+					siteId: '55555',
+					postUrl: 'https://www.furaffinity.net/view/55555/'
+				}
+			]
+		});
+		const unshared = await POST(multipartEvent(platform, pngFile()));
+		// Checked and clear, not unchecked: an unchecked post hides the offer.
+		expect(await unshared.json()).toMatchObject({ possibleClash: null, possibleClashChecked: true });
+	});
+
+	// The panel offers nobody for an account that is two artists in the list, so
+	// there is no accept that could ever apply a clash on its post.
+	it('reports no possible clash when the account is two local artists', async () => {
+		const { platform } = clashSetup(
+			`INSERT INTO artists (id, name, furaffinity_url, created_at)
+			 VALUES (1, 'Kuttoya', 'https://www.furaffinity.net/user/kuttoya/', '2026-01-01'),
+				(2, 'Kuttoya Two', 'https://www.furaffinity.net/user/KUTTOYA/', '2026-01-01');`
+		);
+		searchImage.mockResolvedValue({
+			ok: true,
+			matches: [{ ...FA_EXACT, distance: 5, band: 'possible' }]
+		});
+		const res = await POST(multipartEvent(platform, pngFile()));
+		const body = (await res.json()) as {
+			localArtists: Array<{ artists: unknown[] }>;
+			possibleClash: unknown;
+		};
+		expect(body.localArtists[0]?.artists).toHaveLength(2);
+		expect(body.possibleClash).toBeNull();
+	});
+
+	// The gallery read for the possible post is the only thing that failed. The
+	// rows and the notices still come back as they did before that check
+	// existed; the response says the check did not run, and the panel then
+	// offers nothing on that post.
+	it('keeps the rows and notices when only the possible-clash read fails', async () => {
+		const { platform } = clashSetup();
+		const d1 = platform.env.DB as unknown as { prepare: (sql: string) => unknown };
+		const realPrepare = d1.prepare.bind(d1);
+		d1.prepare = (sql: string) => {
+			if (/source_post_url/i.test(sql)) throw new Error('D1_ERROR: database is locked');
+			return realPrepare(sql);
+		};
+		searchImage.mockResolvedValue({
+			ok: true,
+			matches: [{ ...FA_EXACT, distance: 5, band: 'possible' }]
+		});
+		searchSkyseek.mockResolvedValue({ ok: false, reason: 'rate_limited' });
+
+		const res = await POST(multipartEvent(platform, pngFile()));
+		const body = (await res.json()) as {
+			matches: Array<{ siteId: string }>;
+			possibleClash: unknown;
+			possibleClashChecked: boolean;
+			skyseekFailure: string | null;
+		};
+
+		expect(res.status).toBe(200);
+		expect(body.matches.map((x) => x.siteId)).toEqual(['12345']);
+		expect(body.skyseekFailure).toBe('rate_limited');
+		expect(body.possibleClash).toBeNull();
+		expect(body.possibleClashChecked).toBe(false);
+
+		// The same partial lookup with the gallery readable: the read runs and
+		// finds the seeded piece, so the false above is the failed read, not a
+		// read skipped because Skyseek failed.
+		d1.prepare = realPrepare;
+		const control = await POST(multipartEvent(platform, pngFile()));
+		expect(await control.json()).toMatchObject({
+			skyseekFailure: 'rate_limited',
+			possibleClash: { imageId: 1 },
+			possibleClashChecked: true
+		});
+	});
+
+	it('says the possible-clash check ran when it did', async () => {
+		const { platform } = clashSetup();
+		searchImage.mockResolvedValue({
+			ok: true,
+			matches: [{ ...FA_EXACT, distance: 5, band: 'possible' }]
+		});
+		const body = (await (await POST(multipartEvent(platform, pngFile()))).json()) as {
+			possibleClash: { imageId: number } | null;
+			possibleClashChecked: boolean;
+		};
+		// The seeded piece on that post, found by the read the flag speaks for.
+		expect(body.possibleClash?.imageId).toBe(1);
+		expect(body.possibleClashChecked).toBe(true);
+	});
+});
+
+// The panel's possible offer names the artist off `localArtists`, so the
+// endpoint has to send the hit for a possible row without promoting it.
+describe('artist-lookup — a possible row by an artist in the list', () => {
+	it('sends the artist for the row and leaves its band alone', async () => {
+		const { sqlite, platform } = makeEnv({ FUZZYSEARCH_API_KEY: 'k' });
+		sqlite.exec(
+			`INSERT INTO artists (id, name, twitter_url, created_at)
+			 VALUES (7, 'Bird Artist', 'https://twitter.com/birdartist', '2026-01-01');
+			 INSERT INTO images (id, title, slug, image_url, source_post_url, parent_image_id, created_at)
+			 VALUES (31, 'Bird piece', 'bird', 'https://cdn/31.png',
+				 'https://twitter.com/birdartist/status/99', NULL, '2026-01-01');`
+		);
+		searchImage.mockResolvedValue({
+			ok: true,
+			matches: [
+				{
+					...FA_EXACT,
+					site: 'Twitter' as const,
+					siteId: '99',
+					handles: ['birdartist'],
+					distance: 5,
+					band: 'possible' as const,
+					postUrl: 'https://twitter.com/birdartist/status/99'
+				}
+			]
+		});
+
+		const body = (await (await POST(multipartEvent(platform, pngFile()))).json()) as {
+			matches: Array<{ band: string | null }>;
+			localArtists: Array<{ matchIndex: number; artists: Array<{ id: number; name: string }> }>;
+			sourceClash: unknown;
+			possibleClash: { imageId: number } | null;
+		};
+
+		expect(body.matches.map((x) => x.band)).toEqual(['possible']);
+		expect(body.localArtists).toEqual([
+			{ matchIndex: 0, artists: [{ id: 7, name: 'Bird Artist', pieces: 0 }] }
+		]);
+		expect(body.sourceClash).toBeNull();
+		// The post is already in the gallery: reported apart, for the accept.
+		expect(body.possibleClash?.imageId).toBe(31);
+	});
+
+	// The artist is named on the FurAffinity row, but the offer is about the
+	// Twitter post the form fills from once it is accepted, so that is the post
+	// checked against the gallery.
+	it('checks the post the offer fills from, not the row that named the artist', async () => {
+		const { sqlite, platform } = makeEnv({ FUZZYSEARCH_API_KEY: 'k' });
+		sqlite.exec(
+			`INSERT INTO artists (id, name, furaffinity_url, created_at)
+			 VALUES (7, 'Bird Artist', 'https://www.furaffinity.net/user/birdartist/', '2026-01-01');
+			 INSERT INTO images (id, title, slug, image_url, source_post_url, parent_image_id, created_at)
+			 VALUES (31, 'Bird piece', 'bird', 'https://cdn/31.png',
+				 'https://twitter.com/birdartist/status/99', NULL, '2026-01-01');`
+		);
+		searchImage.mockResolvedValue({
+			ok: true,
+			matches: [
+				{
+					...FA_EXACT,
+					site: 'Twitter' as const,
+					siteId: '99',
+					handles: ['birdartist'],
+					distance: 4,
+					band: 'possible' as const,
+					postUrl: 'https://twitter.com/birdartist/status/99'
+				},
+				{
+					...FA_EXACT,
+					siteId: '4242',
+					handles: ['birdartist'],
+					distance: 5,
+					band: 'possible' as const,
+					postUrl: 'https://www.furaffinity.net/view/4242/'
+				}
+			]
+		});
+
+		const body = (await (await POST(multipartEvent(platform, pngFile()))).json()) as {
+			matches: Array<{ site: string }>;
+			localArtists: Array<{ matchIndex: number; artists: Array<{ id: number }> }>;
+			possibleClash: { imageId: number } | null;
+		};
+
+		expect(body.matches.map((x) => x.site)).toEqual(['Twitter', 'FurAffinity']);
+		expect(body.localArtists).toEqual([{ matchIndex: 1, artists: [expect.objectContaining({ id: 7 })] }]);
+		expect(body.possibleClash?.imageId).toBe(31);
 	});
 });
 
@@ -2088,6 +2352,70 @@ describe('artist-lookup — Bluesky posts from Skyseek', () => {
 		expect(body.localArtists).toEqual([
 			{ matchIndex: 0, artists: [{ id: 1, name: 'Sky Artist', pieces: 0 }] }
 		]);
+	});
+
+	// The same artist on a possible row with no handle: the panel offers them,
+	// so the post they would fill from is checked against the gallery.
+	it('checks a possible post for a clash when only its DID names the artist', async () => {
+		const { sqlite, platform } = makeEnv({ FUZZYSEARCH_API_KEY: 'k' });
+		sqlite.exec(
+			`INSERT INTO artists (id, name, bluesky_url, created_at)
+			 VALUES (1, 'Sky Artist', 'https://bsky.app/profile/${ARTIST_DID}', '2026-01-01');
+			 INSERT INTO images (id, title, slug, image_url, source_post_url, parent_image_id, created_at)
+			 VALUES (40, 'Sky piece', 'sky', 'https://cdn/40.png',
+				 '${blueskyPostUrl(ARTIST_DID, 'loose')}', NULL, '2026-01-01');`
+		);
+		searchSkyseek.mockResolvedValue({ ok: true, matches: [post(ARTIST_DID, 'loose', null, 5)] });
+
+		const body = (await (await POST(multipartEvent(platform, pngFile()))).json()) as Body & {
+			possibleClash: { imageId: number } | null;
+			possibleClashChecked: boolean;
+		};
+
+		expect(body.matches).toEqual([expect.objectContaining({ handles: [], band: 'possible' })]);
+		expect(body.localArtists).toEqual([
+			{ matchIndex: 0, artists: [{ id: 1, name: 'Sky Artist', pieces: 0 }] }
+		]);
+		expect(body.sourceClash).toBeNull();
+		expect(body.possibleClash?.imageId).toBe(40);
+		expect(body.possibleClashChecked).toBe(true);
+	});
+
+	// With no handle resolved, the post was compared under its DID spelling alone,
+	// and a piece saved under the handle spelling is the same post. No match there
+	// is not a clear post: the check could not cover it, so the panel offers
+	// nothing on it.
+	it('does not call a possible post clear when only its DID spelling was checked', async () => {
+		const { sqlite, platform } = makeEnv({ FUZZYSEARCH_API_KEY: 'k' });
+		sqlite.exec(
+			`INSERT INTO artists (id, name, bluesky_url, created_at)
+			 VALUES (1, 'Sky Artist', 'https://bsky.app/profile/${ARTIST_DID}', '2026-01-01');
+			 INSERT INTO images (id, title, slug, image_url, source_post_url, parent_image_id, created_at)
+			 VALUES (40, 'Sky piece', 'sky', 'https://cdn/40.png',
+				 '${blueskyPostUrl('artist.example', 'loose')}', NULL, '2026-01-01');`
+		);
+		searchSkyseek.mockResolvedValue({ ok: true, matches: [post(ARTIST_DID, 'loose', null, 5)] });
+
+		const body = (await (await POST(multipartEvent(platform, pngFile()))).json()) as Body & {
+			possibleClash: { imageId: number } | null;
+			possibleClashChecked: boolean;
+		};
+
+		expect(body.matches).toEqual([expect.objectContaining({ handles: [], band: 'possible' })]);
+		expect(body.localArtists).toEqual([
+			{ matchIndex: 0, artists: [{ id: 1, name: 'Sky Artist', pieces: 0 }] }
+		]);
+		expect(body.possibleClash).toBeNull();
+		expect(body.possibleClashChecked).toBe(false);
+
+		// The same post with its handle resolved is checked under both spellings.
+		resolveBlueskyHandles.mockResolvedValue(new Map([[ARTIST_DID, 'artist.example']]));
+		const resolved = (await (await POST(multipartEvent(platform, pngFile()))).json()) as {
+			possibleClash: { imageId: number } | null;
+			possibleClashChecked: boolean;
+		};
+		expect(resolved.possibleClash?.imageId).toBe(40);
+		expect(resolved.possibleClashChecked).toBe(true);
 	});
 
 	// The settings page's "your key stopped working" does not depend on whether

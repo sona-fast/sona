@@ -47,6 +47,9 @@ function matchedBody(over: Record<string, unknown> = {}) {
 		// Both services answered, as the endpoint says on every whole result. A
 		// body without it reads as "Bluesky was not searched" and draws that notice.
 		blueskySearched: true,
+		// The endpoint sends it on every result. A body without it reads as a
+		// possible post nobody checked against the gallery, and offers nothing.
+		possibleClashChecked: true,
 		...over
 	};
 }
@@ -82,6 +85,7 @@ function blueskyOnlyBody(match: Record<string, unknown>, over: Record<string, un
 		nameMatches: [],
 		sourceClash: null,
 		blueskySearched: true,
+		possibleClashChecked: true,
 		...over
 	};
 }
@@ -132,7 +136,6 @@ function sourceClash(imageId: number, title: string) {
 		variantCount: 0,
 		thumbnailUrl: null,
 		artistName: 'Test Artist',
-		uploadedAt: '2026-07-09T00:00:00.000Z',
 		width: 1200,
 		height: 900
 	};
@@ -1519,6 +1522,843 @@ test.describe('with a key saved', () => {
 		);
 	});
 
+	// A possible match on somebody else's post (SONA-243). It used to show the
+	// row and Close alone. It now offers the one account it names, and fills
+	// nothing until the operator clicks.
+	const POSSIBLE_POST = 'https://twitter.com/mossfern_art/status/1540000000000000001';
+	// The endpoint builds a Twitter post URL from the row's handle, so a row by
+	// another account carries that account's URL.
+	const possiblePost = (handle: string) => `https://twitter.com/${handle}/status/1540000000000000001`;
+	/** One Twitter row, a few bits off, by a made-up account. `artists` are the
+	 * local artists that account is. */
+	function possibleBody(
+		handle: string,
+		artists: Array<{ id: number; name: string }>,
+		over: Record<string, unknown> = {}
+	) {
+		return matchedBody({
+			matches: [
+				{
+					site: 'Twitter',
+					siteId: '1540000000000000001',
+					handles: [handle],
+					distance: 5,
+					band: 'possible',
+					postedAt: '2022-06-21T08:00:00Z',
+					rating: 'general',
+					postUrl: possiblePost(handle)
+				}
+			],
+			localArtists: artists.length ? [{ matchIndex: 0, artists }] : [],
+			...over
+		});
+	}
+	const POSSIBLE_CHECK =
+		'This is a possible match. Open the post to check that it shows this piece.';
+	/** Nothing on the form came from the lookup. */
+	async function expectNothingFilled(page: Page) {
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('');
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(dateInput(page)).toHaveValue('');
+		await expect(page.locator('#artist-lookup-tag')).toHaveCount(0);
+		await expect(page.locator('#source-lookup-tag')).toHaveCount(0);
+		await expect(page.locator('#commissioned-lookup-tag')).toHaveCount(0);
+	}
+
+	test('a possible match by an artist in the list offers Use, and fills on the click', async ({
+		page
+	}, testInfo) => {
+		await stubLookup(page, possibleBody('mossfern_art', [{ id: 1, name: 'Test Artist' }]));
+		await oneDoneTile(page);
+		await pill(page).click();
+
+		await expect(panel(page).locator('.outcome')).toHaveText(
+			'mossfern_art is already in your artist list as Test Artist.'
+		);
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveText(POSSIBLE_CHECK);
+		await expect(footerButtons(page)).toHaveText(['Use Test Artist', 'Close']);
+		// The button carries the check, for an operator who tabs straight to it.
+		await expect(panel(page).getByRole('button', { name: 'Use Test Artist' })).toHaveAccessibleDescription(
+			POSSIBLE_CHECK
+		);
+		// The offer is all the result did.
+		await expectNothingFilled(page);
+		await expect(panel(page).locator('p.lookup-status')).toHaveText([POSSIBLE_CHECK]);
+		await testInfo.attach('possible-known-artist', {
+			body: await panel(page).screenshot(),
+			contentType: 'image/png'
+		});
+
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+
+		// The click sets the artist as the operator's own pick, and fills the two
+		// fields from that post with their tags.
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('1');
+		await expect(page.locator('#artist-lookup-tag')).toHaveCount(0);
+		await expect(sourceInput(page)).toHaveValue(POSSIBLE_POST);
+		await expect(dateInput(page)).toHaveValue('2022-06-21');
+		await expect(page.locator('#source-lookup-tag')).toHaveText('From lookup');
+		await expect(page.locator('#commissioned-lookup-tag')).toHaveText('From lookup');
+		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toBeFocused();
+		await expect(panel(page)).toContainText(
+			'Sona filled the source post URL and commissioned date from the Twitter post. You can change both before you save.'
+		);
+		// The click was the check the sentence asked for.
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveCount(0);
+		await testInfo.attach('possible-known-artist-used', {
+			body: await panel(page).screenshot(),
+			contentType: 'image/png'
+		});
+	});
+
+	// A Bluesky post whose handle did not resolve, by an artist saved by DID, as
+	// the endpoint answers it. With no handle it can only compare the post under
+	// its DID spelling, so a free post comes back unchecked, and only a clash
+	// found under that spelling counts as checked.
+	function didOnlyPossibleBody(over: Record<string, unknown> = {}) {
+		const did = 'did:plc:aaaaaaaaaaaaaaaaaaaaaaaa';
+		return matchedBody({
+			matches: [
+				{
+					site: 'Bluesky',
+					siteId: `${did}/3possible`,
+					handles: [],
+					distance: 5,
+					band: 'possible',
+					postedAt: '2022-06-21T08:00:00Z',
+					rating: null,
+					postUrl: `https://bsky.app/profile/${did}/post/3possible`
+				}
+			],
+			localArtists: [{ matchIndex: 0, artists: [{ id: 1, name: 'Test Artist' }] }],
+			...over
+		});
+	}
+
+	// The offer names the artist alone: there is no handle to put in the line.
+	// The post is already in the gallery under its DID link, so accepting it
+	// opens the clash and fills no source link.
+	test('a possible Bluesky match with no handle offers the artist its DID names', async ({ page }, testInfo) => {
+		await stubLookup(page, didOnlyPossibleBody({ possibleClash: sourceClash(1, 'Test Image') }));
+		await oneDoneTile(page);
+		await pill(page).click();
+
+		await expect(panel(page).locator('.outcome')).toHaveText(
+			'This poster is already in your artist list as Test Artist.'
+		);
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveText(POSSIBLE_CHECK);
+		await expect(footerButtons(page)).toHaveText(['Use Test Artist', 'Close']);
+		await expectNothingFilled(page);
+		await testInfo.attach('possible-did-only-artist', {
+			body: await panel(page).screenshot(),
+			contentType: 'image/png'
+		});
+
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+		await expect(panel(page).locator('.lookup-eyebrow')).toHaveText('Source already in your gallery');
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('1');
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveCount(0);
+	});
+
+	// The same post with no clash under its DID link: the endpoint could not
+	// rule out a piece saved under the handle link, so the panel makes no offer.
+	test('a possible Bluesky match with no handle and no clash says the gallery check missed it', async ({
+		page
+	}) => {
+		await stubLookup(page, didOnlyPossibleBody({ possibleClashChecked: false }));
+		await oneDoneTile(page);
+		await pill(page).click();
+
+		await expect(panel(page).locator('.lookup-partial-lead')).toHaveText(
+			"Sona couldn't check this post against your gallery, so it can't offer the artist. Try again."
+		);
+		await expect(footerButtons(page)).toHaveText(['Try again', 'Close']);
+		await expect(panel(page).getByRole('button', { name: 'Use Test Artist' })).toHaveCount(0);
+		await expect(panel(page).locator('.outcome')).toHaveCount(0);
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveCount(0);
+		await expectNothingFilled(page);
+	});
+
+	// The row's small print wraps between its parts on a phone. Broken inside
+	// the date, it read "Posted 2022-" on one line and "06-21" on the next.
+	test('the row meta never breaks inside the date', async ({ page }, testInfo) => {
+		await stubLookup(page, possibleBody('mossfern_art', [{ id: 1, name: 'Test Artist' }]));
+		await oneDoneTile(page);
+		await pill(page).click();
+		const meta = panel(page).locator('.match-meta').first();
+		await expect(meta).toHaveText('Possible match · Posted 2022-06-21 · General');
+		/** The distinct line tops "Posted 2022-06-21" is drawn on. */
+		const dateLines = () =>
+			meta.evaluate((el) => {
+				const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+				for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+					const text = node.textContent ?? '';
+					const start = text.indexOf('Posted');
+					if (start === -1) continue;
+					const range = document.createRange();
+					range.setStart(node, start);
+					range.setEnd(node, text.indexOf('2022-06-21') + '2022-06-21'.length);
+					return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+				}
+				return 0;
+			});
+		for (let width = 320; width <= 480; width += 10) {
+			await page.setViewportSize({ width, height: 900 });
+			expect(await dateLines(), `the date at ${width}px`).toBe(1);
+		}
+		await page.setViewportSize({ width: 390, height: 900 });
+		await testInfo.attach('possible-row-meta-390', {
+			body: await panel(page).screenshot(),
+			contentType: 'image/png'
+		});
+	});
+
+	test('a possible match by an unknown account offers it as a new artist, and fills once it is saved', async ({
+		page
+	}, testInfo) => {
+		let creates = 0;
+		await page.route('**/api/artists', (route) => {
+			if (route.request().method() !== 'POST') return route.continue();
+			creates += 1;
+			return route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({ id: 78, name: 'inkpaw_art' })
+			});
+		});
+		await stubLookup(page, possibleBody('inkpaw_art', []));
+		await oneDoneTile(page);
+		await pill(page).click();
+
+		await expect(panel(page).locator('.outcome')).toHaveText(
+			"inkpaw_art isn't in your artist list yet."
+		);
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveText(POSSIBLE_CHECK);
+		await expect(footerButtons(page)).toHaveText(['Add inkpaw_art as a new artist', 'Close']);
+		await expect(
+			panel(page).getByRole('button', { name: 'Add inkpaw_art as a new artist' })
+		).toHaveAccessibleDescription(POSSIBLE_CHECK);
+		await expectNothingFilled(page);
+		await testInfo.attach('possible-new-artist', {
+			body: await panel(page).screenshot(),
+			contentType: 'image/png'
+		});
+
+		const addNew = panel(page).getByRole('button', { name: 'Add inkpaw_art as a new artist' });
+		await addNew.click();
+		await expect(page.locator('#new-artist-name')).toHaveValue('inkpaw_art');
+		// Opening the dialog is not the answer yet.
+		await expect(sourceInput(page)).toHaveValue('');
+		await page.getByRole('button', { name: 'Create Artist' }).click();
+
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('78');
+		await expect(sourceInput(page)).toHaveValue(possiblePost('inkpaw_art'));
+		await expect(dateInput(page)).toHaveValue('2022-06-21');
+		await expect(page.locator('#source-lookup-tag')).toHaveText('From lookup');
+		await expect(page.locator('#commissioned-lookup-tag')).toHaveText('From lookup');
+		// The offer is gone, so a second click cannot make the artist twice.
+		await expect(addNew).toHaveCount(0);
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveCount(0);
+		await expect(panel(page).getByRole('button', { name: 'Using inkpaw_art' })).toBeFocused();
+		expect(creates).toBe(1);
+	});
+
+	test('accepting a possible match leaves what the operator typed alone', async ({ page }) => {
+		await stubLookup(page, possibleBody('mossfern_art', [{ id: 1, name: 'Test Artist' }]));
+		await oneDoneTile(page);
+		await dateInput(page).fill('2020-01-02');
+		await page.locator('select[name="artistId"]').selectOption('2');
+		await pill(page).click();
+		await expect(panel(page).getByRole('button', { name: 'Use Test Artist' })).toBeVisible();
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('2');
+
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('1');
+		await expect(dateInput(page)).toHaveValue('2020-01-02');
+		await expect(page.locator('#commissioned-lookup-tag')).toHaveCount(0);
+		await expect(sourceInput(page)).toHaveValue(POSSIBLE_POST);
+		await expect(page.locator('#source-lookup-tag')).toHaveText('From lookup');
+	});
+
+	// The endpoint checks that post against the gallery and holds the answer
+	// until the offer is accepted. The source link then stays out, as on any
+	// clash, and the panel offers the variant.
+	test('accepting a possible match on a post already in the gallery fills no source link', async ({
+		page
+	}) => {
+		await stubLookup(
+			page,
+			possibleBody('mossfern_art', [{ id: 1, name: 'Test Artist' }], {
+				possibleClash: sourceClash(1, 'Test Image')
+			})
+		);
+		await oneDoneTile(page);
+		await pill(page).click();
+		// Not a clash while it is only an offer.
+		await expect(panel(page).locator('.lookup-eyebrow')).toHaveText('Found on 1 site');
+		await expect(footerButtons(page)).toHaveText(['Use Test Artist', 'Close']);
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveText(POSSIBLE_CHECK);
+
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+
+		await expect(panel(page).locator('.lookup-eyebrow')).toHaveText('Source already in your gallery');
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveCount(0);
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('1');
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(dateInput(page)).toHaveValue('2022-06-21');
+		await expect(footerButtons(page)).toHaveText(['Add as a variant', 'Using Test Artist', 'Close']);
+		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toBeFocused();
+	});
+
+	test('the edit page fills no source link when it accepts a possible match on a post in the gallery', async ({
+		page
+	}) => {
+		await stubLookup(
+			page,
+			possibleBody('mossfern_art', [{ id: 1, name: 'Test Artist' }], {
+				possibleClash: sourceClash(1, 'Test Image')
+			})
+		);
+		await gotoEditHydrated(page);
+		await pill(page).click();
+		await expect(panel(page).locator('.lookup-eyebrow')).toHaveText('Found on 1 site');
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveText(POSSIBLE_CHECK);
+
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+
+		await expect(panel(page).locator('.lookup-eyebrow')).toHaveText('Source already in your gallery');
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('1');
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(dateInput(page)).toHaveValue('2022-06-21');
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveCount(0);
+	});
+
+	/** The accepted post's date was cleared by the lookup that offered it, before
+	 * the click. The click fills the form again from that post, and the date it
+	 * has none for is still one this lookup emptied: the sentence says so rather
+	 * than that the date was left as it was (SONA-220). */
+	async function acceptingADatelessPossibleKeepsTheDateItCleared(page: Page) {
+		await pill(page).click();
+		await expect(sourceInput(page)).toHaveValue(POST_URL);
+		await expect(dateInput(page)).toHaveValue('2026-03-04');
+		await expect(page.locator('#commissioned-lookup-tag')).toBeVisible();
+
+		const artists = [{ id: 1, name: 'Test Artist' }];
+		const [row] = possibleBody('mossfern_art', artists).matches;
+		await stubLookup(
+			page,
+			possibleBody('mossfern_art', artists, { matches: [{ ...row, postedAt: null }] })
+		);
+		await pill(page).click();
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveText(POSSIBLE_CHECK);
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(dateInput(page)).toHaveValue('');
+		await expect(page.locator('#source-lookup-tag')).toHaveCount(0);
+		await expect(page.locator('#commissioned-lookup-tag')).toHaveCount(0);
+		await expect(panel(page)).toContainText(
+			'Sona cleared the source post URL and commissioned date the last lookup filled, because this lookup filled neither one.'
+		);
+
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+
+		await expect(sourceInput(page)).toHaveValue(POSSIBLE_POST);
+		await expect(dateInput(page)).toHaveValue('');
+		await expect(
+			panel(page).locator('p.lookup-status').filter({ hasText: 'source post URL' })
+		).toHaveText(
+			'Sona filled the source post URL from the Twitter post and cleared the commissioned date the last lookup filled, because that post has no date. You can change the URL before you save.'
+		);
+		await expect(panel(page)).not.toContainText('left the commissioned date as it was');
+	}
+
+	test('accepting a possible match with no date still says the date was cleared', async ({
+		page
+	}) => {
+		await stubLookup(page, matchedBody({ localArtists: [] }));
+		await oneDoneTile(page);
+		await acceptingADatelessPossibleKeepsTheDateItCleared(page);
+	});
+
+	test('the edit page still says the date was cleared after accepting a dateless possible match', async ({
+		page
+	}) => {
+		await stubLookup(page, matchedBody({ localArtists: [] }));
+		await gotoEditHydrated(page);
+		await acceptingADatelessPossibleKeepsTheDateItCleared(page);
+	});
+
+	/** The same accept, with a date typed into the field the lookup cleared and
+	 * deleted again before the click. The empty field is the operator's own from
+	 * then on, so accepting the same result must not say Sona cleared it. */
+	async function acceptingAfterTheOperatorEmptiedTheDate(page: Page) {
+		await pill(page).click();
+		await expect(dateInput(page)).toHaveValue('2026-03-04');
+
+		const artists = [{ id: 1, name: 'Test Artist' }];
+		const [row] = possibleBody('mossfern_art', artists).matches;
+		await stubLookup(
+			page,
+			possibleBody('mossfern_art', artists, { matches: [{ ...row, postedAt: null }] })
+		);
+		await pill(page).click();
+		await expect(dateInput(page)).toHaveValue('');
+		await expect(panel(page)).toContainText(
+			'Sona cleared the source post URL and commissioned date the last lookup filled'
+		);
+		await dateInput(page).fill('2020-01-02');
+		await dateInput(page).fill('');
+		await expect(panel(page)).not.toContainText('commissioned date the last lookup filled');
+
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+
+		await expect(sourceInput(page)).toHaveValue(POSSIBLE_POST);
+		await expect(dateInput(page)).toHaveValue('');
+		await expect(
+			panel(page).locator('p.lookup-status').filter({ hasText: 'source post URL' })
+		).toHaveText('Sona filled the source post URL from the Twitter post. You can change it before you save.');
+		await expect(panel(page)).not.toContainText('cleared the commissioned date');
+	}
+
+	test('accepting a possible match keeps a date the operator emptied as theirs', async ({ page }) => {
+		await stubLookup(page, matchedBody({ localArtists: [] }));
+		await oneDoneTile(page);
+		await acceptingAfterTheOperatorEmptiedTheDate(page);
+	});
+
+	test('the edit page keeps a date the operator emptied as theirs after accepting a possible match', async ({
+		page
+	}) => {
+		await stubLookup(page, matchedBody({ localArtists: [] }));
+		await gotoEditHydrated(page);
+		await acceptingAfterTheOperatorEmptiedTheDate(page);
+	});
+
+	// The gallery read for the possible post failed, so the panel cannot offer
+	// the artist. It says why rather than hiding the offer, and Try again asks
+	// again.
+	test('a possible match the gallery check missed says so, and Try again asks again', async ({
+		page
+	}, testInfo) => {
+		const artists = [{ id: 1, name: 'Test Artist' }];
+		await stubLookup(page, possibleBody('mossfern_art', artists, { possibleClashChecked: false }));
+		await oneDoneTile(page);
+		await pill(page).click();
+
+		await expect(panel(page).locator('.lookup-partial-lead')).toHaveText(
+			"Sona couldn't check this post against your gallery, so it can't offer the artist. Try again."
+		);
+		await expect(footerButtons(page)).toHaveText(['Try again', 'Close']);
+		await expect(panel(page).locator('.outcome')).toHaveCount(0);
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveCount(0);
+		await expectNothingFilled(page);
+		await testInfo.attach('possible-unchecked', {
+			body: await panel(page).screenshot(),
+			contentType: 'image/png'
+		});
+
+		await stubLookup(page, possibleBody('mossfern_art', artists));
+		await panel(page).getByRole('button', { name: 'Try again' }).click();
+		await expect(footerButtons(page)).toHaveText(['Use Test Artist', 'Close']);
+		await expect(panel(page).locator('.lookup-partial-lead')).toHaveCount(0);
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveText(POSSIBLE_CHECK);
+	});
+
+	// The offer fills from one post. With the account's posts on two sites, the
+	// check names the site of that post. Two posts on one site would leave the
+	// operator unable to tell which one, so they stay a list.
+	test('a possible offer names the site to check, and two posts on one site stay a list', async ({
+		page
+	}, testInfo) => {
+		const artists = [{ id: 1, name: 'Test Artist' }];
+		const twoSites = possibleBody('mossfern_art', artists);
+		twoSites.matches.push({
+			...twoSites.matches[0],
+			site: 'FurAffinity',
+			siteId: '424242',
+			postUrl: 'https://www.furaffinity.net/view/424242/'
+		});
+		await stubLookup(page, twoSites);
+		await oneDoneTile(page);
+		await pill(page).click();
+
+		const siteCheck = 'This is a possible match. Open the Twitter post to check that it shows this piece.';
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveText(siteCheck);
+		await expect(footerButtons(page)).toHaveText(['Use Test Artist', 'Close']);
+		await expect(panel(page).getByRole('button', { name: 'Use Test Artist' })).toHaveAccessibleDescription(
+			siteCheck
+		);
+		await testInfo.attach('possible-check-site', {
+			body: await panel(page).screenshot(),
+			contentType: 'image/png'
+		});
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+		await expect(sourceInput(page)).toHaveValue(POSSIBLE_POST);
+
+		const twoPosts = possibleBody('mossfern_art', artists);
+		twoPosts.matches.push({
+			...twoPosts.matches[0],
+			siteId: '1540000000000000002',
+			postUrl: 'https://twitter.com/mossfern_art/status/1540000000000000002'
+		});
+		await stubLookup(page, twoPosts);
+		await pill(page).click();
+		await expect(panel(page).locator('.match-list > li')).toHaveCount(2);
+		await expect(footerButtons(page)).toHaveText(['Close']);
+		await expect(panel(page).locator('.outcome')).toHaveCount(0);
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveCount(0);
+	});
+
+	// The same loss under a clash: the click fills the date back but never the
+	// URL, so the URL this lookup emptied is still said.
+	test('the edit page still says the URL was cleared after accepting a possible match on a post in the gallery', async ({
+		page
+	}) => {
+		await stubLookup(page, matchedBody({ localArtists: [] }));
+		await gotoEditHydrated(page);
+		await pill(page).click();
+		await expect(sourceInput(page)).toHaveValue(POST_URL);
+
+		await stubLookup(
+			page,
+			possibleBody('mossfern_art', [{ id: 1, name: 'Test Artist' }], {
+				possibleClash: sourceClash(1, 'Test Image')
+			})
+		);
+		await pill(page).click();
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(panel(page)).toContainText(
+			'Sona cleared the source post URL and commissioned date the last lookup filled'
+		);
+
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+
+		await expect(panel(page).locator('.lookup-eyebrow')).toHaveText('Source already in your gallery');
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(dateInput(page)).toHaveValue('2022-06-21');
+		await expect(panel(page).locator('#lookup-clash-status')).toHaveText(
+			'Sona filled the commissioned date and cleared the source post URL the last lookup filled. You can change the date.'
+		);
+	});
+
+	test('possible matches by two different accounts stay a list, as does one beside a confident match', async ({
+		page
+	}) => {
+		const two = possibleBody('mossfern_art', [{ id: 1, name: 'Test Artist' }]);
+		two.matches.push({
+			...two.matches[0],
+			site: 'FurAffinity',
+			siteId: '424242',
+			handles: ['inkpaw_art'],
+			postUrl: 'https://www.furaffinity.net/view/424242/'
+		});
+		await stubLookup(page, two);
+		await oneDoneTile(page);
+		await pill(page).click();
+		await expect(panel(page).locator('.match-list > li')).toHaveCount(2);
+		await expect(footerButtons(page)).toHaveText(['Close']);
+		await expect(panel(page).locator('.outcome')).toHaveCount(0);
+		await expectNothingFilled(page);
+
+		// A confident row decides the result. The possible row beside it names an
+		// artist in the list and still offers nobody.
+		const beside = matchedBody({ localArtists: [] });
+		beside.matches.push(two.matches[0]);
+		beside.localArtists = [{ matchIndex: 1, artists: [{ id: 2, name: 'Avatar Artist' }] }];
+		await stubLookup(page, beside);
+		await pill(page).click();
+		await expect(footerButtons(page)).toHaveText(['Add kuttoya as a new artist', 'Close']);
+		await expect(panel(page).getByRole('button', { name: /Avatar Artist/ })).toHaveCount(0);
+		// The confident footer hides the possible offer's button either way; the
+		// check line is what would show if the offer were still made.
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveCount(0);
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('');
+		await expect(sourceInput(page)).toHaveValue(POST_URL);
+	});
+
+	// The edit page mounts the same panel. The button sets the artist there the
+	// way "Use {name}" always has, and the click fills only what is empty.
+	test('the edit page offers the artist of a possible match too', async ({ page }) => {
+		await stubLookup(page, possibleBody('mossfern_art', [{ id: 1, name: 'Test Artist' }]));
+		await gotoEditHydrated(page);
+		const select = page.locator('select[name="artistId"]');
+		await expect(select).toHaveValue('2');
+		await expect(sourceInput(page)).toHaveValue('');
+
+		await pill(page).click();
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveText(POSSIBLE_CHECK);
+		await expect(footerButtons(page)).toHaveText(['Use Test Artist', 'Close']);
+		// The edit page says what the click does, as it does for a confident
+		// match, and the button carries that and the check.
+		await expect(panel(page).locator('#lookup-artist-hint')).toHaveText('Sets the artist to Test Artist.');
+		await expect(panel(page).getByRole('button', { name: 'Use Test Artist' })).toHaveAccessibleDescription(
+			`Sets the artist to Test Artist. ${POSSIBLE_CHECK}`
+		);
+		await expect(select).toHaveValue('2');
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(dateInput(page)).toHaveValue('');
+
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+		await expect(select).toHaveValue('1');
+		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toBeFocused();
+		await expect(sourceInput(page)).toHaveValue(POSSIBLE_POST);
+		await expect(page.locator('#source-lookup-tag')).toHaveText('From lookup');
+		await expect(dateInput(page)).toHaveValue('2022-06-21');
+		// The click was the check the sentence asked for.
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveCount(0);
+	});
+
+	// "Add {handle} as a new artist" is the operator's word that the post shows
+	// the piece, the same as "Use": the empty fields fill from that post, and the
+	// seed sentence says what went into the new artist's fields.
+	test('the edit page accepts a possible match when its account is added as a new artist', async ({
+		page
+	}) => {
+		await stubLookup(page, possibleBody('inkpaw_art', []));
+		await gotoEditHydrated(page);
+		await pill(page).click();
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveText(POSSIBLE_CHECK);
+		await expect(footerButtons(page)).toHaveText(['Add inkpaw_art as a new artist', 'Close']);
+		// Nothing filled on arrival.
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(dateInput(page)).toHaveValue('');
+		await expect(page.locator('#source-lookup-tag')).toHaveCount(0);
+		await expect(page.locator('#commissioned-lookup-tag')).toHaveCount(0);
+
+		await panel(page).getByRole('button', { name: 'Add inkpaw_art as a new artist' }).click();
+
+		// The form flips to a new artist, seeded from the account.
+		await expect(page.locator('select[name="artistId"]')).toHaveCount(0);
+		await expect(page.locator('input[name="artistName"]')).toHaveValue('inkpaw_art');
+		// The button clicked was swapped out, so focus lands on the field it seeded.
+		await expect(page.locator('input[name="artistName"]')).toBeFocused();
+		await expect(page.locator('#new-artist-twitter')).toHaveValue('https://twitter.com/inkpaw_art');
+		await expect(page.locator('#twitter-lookup-tag')).toHaveText('From lookup');
+		// And the two fields fill from the post, tagged.
+		await expect(sourceInput(page)).toHaveValue(possiblePost('inkpaw_art'));
+		await expect(dateInput(page)).toHaveValue('2022-06-21');
+		await expect(page.locator('#source-lookup-tag')).toHaveText('From lookup');
+		await expect(page.locator('#commissioned-lookup-tag')).toHaveText('From lookup');
+		await expect(panel(page)).toContainText(
+			"Sona filled the new artist's name and Twitter link."
+		);
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveCount(0);
+	});
+
+	// The confident 'new' outcome asks about an artist whose name matches the
+	// handle, and the possible offer asks the same, with the same two buttons.
+	test('a possible match whose handle names an artist in the list asks about them', async ({
+		page
+	}) => {
+		await stubLookup(
+			page,
+			possibleBody('mossfern_art', [], {
+				nameMatches: [{ matchIndex: 0, artists: [{ id: 1, name: 'Test Artist' }] }]
+			})
+		);
+		await oneDoneTile(page);
+		await pill(page).click();
+
+		await expect(panel(page).locator('.outcome')).toHaveText(
+			"mossfern_art isn't in your artist list yet."
+		);
+		await expect(panel(page).locator('.callout')).toHaveText(
+			'mossfern_art may already be in your list as Test Artist.'
+		);
+		await expect(footerButtons(page)).toHaveText([
+			'Use Test Artist',
+			'Add as a new artist instead',
+			'Close'
+		]);
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveText(POSSIBLE_CHECK);
+		// Both buttons accept the possible match, so both carry the check.
+		await expect(panel(page).getByRole('button', { name: 'Use Test Artist' })).toHaveAccessibleDescription(
+			POSSIBLE_CHECK
+		);
+		await expect(
+			panel(page).getByRole('button', { name: 'Add as a new artist instead' })
+		).toHaveAccessibleDescription(POSSIBLE_CHECK);
+		await expectNothingFilled(page);
+
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('1');
+		await expect(sourceInput(page)).toHaveValue(POSSIBLE_POST);
+		await expect(page.locator('#source-lookup-tag')).toHaveText('From lookup');
+		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toBeFocused();
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveCount(0);
+	});
+
+	test('the edit page uses a possible name match too', async ({ page }) => {
+		await stubLookup(
+			page,
+			possibleBody('mossfern_art', [], {
+				nameMatches: [{ matchIndex: 0, artists: [{ id: 1, name: 'Test Artist' }] }]
+			})
+		);
+		await gotoEditHydrated(page);
+		const select = page.locator('select[name="artistId"]');
+		await expect(select).toHaveValue('2');
+		await pill(page).click();
+
+		await expect(panel(page).locator('.callout')).toHaveText(
+			'mossfern_art may already be in your list as Test Artist.'
+		);
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveText(POSSIBLE_CHECK);
+
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+
+		await expect(select).toHaveValue('1');
+		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toBeFocused();
+		await expect(sourceInput(page)).toHaveValue(POSSIBLE_POST);
+		await expect(dateInput(page)).toHaveValue('2022-06-21');
+		await expect(page.locator('#source-lookup-tag')).toHaveText('From lookup');
+		await expect(page.locator('#commissioned-lookup-tag')).toHaveText('From lookup');
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveCount(0);
+	});
+
+	// The pair's other button: the account is added, and the post fills the form
+	// once the artist is saved, as the plain "Add {handle}" offer does.
+	test('a possible name match adds the account instead when asked', async ({ page }) => {
+		let creates = 0;
+		await page.route('**/api/artists', (route) => {
+			if (route.request().method() !== 'POST') return route.continue();
+			creates += 1;
+			return route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({ id: 79, name: 'mossfern_art' })
+			});
+		});
+		await stubLookup(
+			page,
+			possibleBody('mossfern_art', [], {
+				nameMatches: [{ matchIndex: 0, artists: [{ id: 1, name: 'Test Artist' }] }]
+			})
+		);
+		await oneDoneTile(page);
+		await pill(page).click();
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveText(POSSIBLE_CHECK);
+
+		await panel(page).getByRole('button', { name: 'Add as a new artist instead' }).click();
+		await expect(page.locator('#new-artist-name')).toHaveValue('mossfern_art');
+		await page.getByRole('button', { name: 'Create Artist' }).click();
+
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('79');
+		await expect(sourceInput(page)).toHaveValue(POSSIBLE_POST);
+		await expect(page.locator('#source-lookup-tag')).toHaveText('From lookup');
+		await expect(dateInput(page)).toHaveValue('2022-06-21');
+		await expect(page.locator('#commissioned-lookup-tag')).toHaveText('From lookup');
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveCount(0);
+		expect(creates).toBe(1);
+	});
+
+	test('the edit page adds a possible name match as a new artist too', async ({ page }) => {
+		await stubLookup(
+			page,
+			possibleBody('mossfern_art', [], {
+				nameMatches: [{ matchIndex: 0, artists: [{ id: 1, name: 'Test Artist' }] }]
+			})
+		);
+		await gotoEditHydrated(page);
+		await pill(page).click();
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveText(POSSIBLE_CHECK);
+
+		await panel(page).getByRole('button', { name: 'Add as a new artist instead' }).click();
+
+		await expect(page.locator('input[name="artistName"]')).toHaveValue('mossfern_art');
+		await expect(page.locator('input[name="artistName"]')).toBeFocused();
+		await expect(page.locator('#new-artist-twitter')).toHaveValue('https://twitter.com/mossfern_art');
+		await expect(page.locator('#twitter-lookup-tag')).toHaveText('From lookup');
+		await expect(sourceInput(page)).toHaveValue(POSSIBLE_POST);
+		await expect(dateInput(page)).toHaveValue('2022-06-21');
+		await expect(page.locator('#source-lookup-tag')).toHaveText('From lookup');
+		await expect(page.locator('#commissioned-lookup-tag')).toHaveText('From lookup');
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveCount(0);
+	});
+
+	// A name match on a post already in the gallery. Use turns the panel into the
+	// clash panel, whose row drew no button for a name-matched artist: the one
+	// clicked went, focus fell to <body>, and nothing said the artist applied.
+	function possibleNameClashBody(imageId: number, title: string) {
+		return possibleBody('mossfern_art', [], {
+			nameMatches: [{ matchIndex: 0, artists: [{ id: 1, name: 'Test Artist' }] }],
+			possibleClash: sourceClash(imageId, title)
+		});
+	}
+
+	test('a possible name match on a post in the gallery keeps Using in the clash row', async ({
+		page
+	}) => {
+		await stubLookup(page, possibleNameClashBody(1, 'Test Image'));
+		await oneDoneTile(page);
+		await pill(page).click();
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveText(POSSIBLE_CHECK);
+
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+
+		await expect(panel(page).locator('.lookup-eyebrow')).toHaveText('Source already in your gallery');
+		await expect(footerButtons(page)).toHaveText(['Add as a variant', 'Using Test Artist', 'Close']);
+		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toBeFocused();
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('1');
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(dateInput(page)).toHaveValue('2022-06-21');
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveCount(0);
+	});
+
+	test('the edit page keeps Using in the clash row after a possible name match', async ({
+		page
+	}) => {
+		await stubLookup(page, possibleNameClashBody(1, 'Test Image'));
+		await gotoEditHydrated(page);
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('2');
+		await pill(page).click();
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveText(POSSIBLE_CHECK);
+
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+
+		await expect(panel(page).locator('.lookup-eyebrow')).toHaveText('Source already in your gallery');
+		await expect(footerButtons(page)).toHaveText(['Add as a variant', 'Using Test Artist', 'Close']);
+		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toBeFocused();
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('1');
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(dateInput(page)).toHaveValue('2022-06-21');
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveCount(0);
+
+		// Image 1 already has a variant, so its row has no variant offer, and the
+		// applied button is all that stands before Close.
+		await stubLookup(page, possibleNameClashBody(10, 'Lookup Edit Target'));
+		await gotoEditHydrated(page, '/admin/images/1/edit');
+		await pill(page).click();
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+
+		await expect(panel(page)).toContainText(
+			"The image you're editing already has variants of its own"
+		);
+		await expect(footerButtons(page)).toHaveText(['Using Test Artist', 'Close']);
+		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toBeFocused();
+	});
+
+	// A confident name match under a clash still offers no Use: the clash body
+	// draws no name-match callout to explain one.
+	test('a confident name match under a clash offers only the variant and Close', async ({
+		page
+	}) => {
+		await stubLookup(
+			page,
+			matchedBody({
+				localArtists: [],
+				nameMatches: [{ matchIndex: 0, artists: [{ id: 1, name: 'Test Artist' }] }],
+				sourceClash: sourceClash(1, 'Test Image')
+			})
+		);
+		await oneDoneTile(page);
+		await pill(page).click();
+		await expect(panel(page).locator('.lookup-eyebrow')).toHaveText('Source already in your gallery');
+		await expect(footerButtons(page)).toHaveText(['Add as a variant', 'Close']);
+	});
+
 	test('a lookup never replaces an artist the operator already picked', async ({ page }) => {
 		await stubLookup(page, creditedKnownBody());
 		await oneDoneTile(page);
@@ -1750,40 +2590,190 @@ test.describe('with a key saved', () => {
 	// The clash row renders the same Use button from the same snippet, so it
 	// destroys its own button too. The landing spot lives in the panel rather
 	// than in either page, which is what makes both rows behave the same.
+	// The select holds the operator's own pick here, which a lookup never
+	// replaces, so the button is still the way to take the artist the post names.
 	test('Use under a clash lands focus on the applied button too', async ({ page }) => {
+		await stubLookup(page, matchedBody({ sourceClash: sourceClash(1, 'Test Image') }));
+		await oneDoneTile(page);
+		const select = page.locator('select[name="artistId"]');
+		await select.selectOption('2');
+		await pill(page).click();
+		await expect(panel(page)).toBeVisible();
+		// The clash row's own action is there, so this is the clash branch and not
+		// the plain "existing artist" one.
+		await expect(panel(page).getByRole('button', { name: 'Add as a variant' })).toBeVisible();
+		await expect(select).toHaveValue('2');
+		await expect(page.locator('#artist-lookup-tag')).toHaveCount(0);
+
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+
+		await expect(select).toHaveValue('1');
+		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toBeFocused();
+	});
+
+	// The panel for a post that is already the source of a piece (SONA-243). The
+	// piece and the post are one list, the piece's title is the link that opens
+	// it, one short line says what to do, and the artist the post names is
+	// selected like on any other result, so the row is the variant offer and
+	// Close.
+	test('a clash selects the artist and offers the variant and Close', async ({ page }, testInfo) => {
 		await stubLookup(
 			page,
 			matchedBody({
 				sourceClash: {
-					imageId: 1,
-					title: 'Test Image',
-					isVariant: false,
-					parentImageId: null,
-					variantCount: 0,
-					thumbnailUrl: null,
-					artistName: 'Test Artist',
-					uploadedAt: '2026-07-01T00:00:00.000Z',
-					width: 1200,
-					height: 900
+					...sourceClash(1, 'Test Image'),
+					variantCount: 2,
+					// A grey square, so the screenshot shows the thumbnail's slot filled.
+					thumbnailUrl:
+						"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'%3E%3Crect width='40' height='40' fill='%23888'/%3E%3C/svg%3E"
 				}
 			})
 		);
 		await oneDoneTile(page);
 		await pill(page).click();
 		await expect(panel(page)).toBeVisible();
-		// The clash row's own action is there, so this is the clash branch and not
-		// the plain "existing artist" one.
-		await expect(panel(page).getByRole('button', { name: 'Add as a variant' })).toBeVisible();
-		// The row's link to the piece it collided with is the fourth new-tab link
-		// in the feature, and it says so in its name like the other three.
-		const clashOpen = panel(page).getByRole('link', { name: 'Open Test Image' });
-		await expect(clashOpen).toHaveAttribute('target', '_blank');
-		await expect(clashOpen).toHaveAccessibleName('Open Test Image (opens in a new tab)');
+		await expect(panel(page).locator('.lookup-eyebrow')).toHaveText('Source already in your gallery');
 
-		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
-
+		// The artist: selected with no click, tagged, and said so by the panel,
+		// in the one status line a clash draws.
 		await expect(page.locator('select[name="artistId"]')).toHaveValue('1');
-		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toBeFocused();
+		await expect(page.locator('#artist-lookup-tag')).toHaveText('From lookup');
+		await expect(dateInput(page)).toHaveValue('2026-03-04');
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(panel(page).locator('p.lookup-status')).toHaveText([
+			'Sona set the artist to Test Artist and filled the commissioned date. You can change both.'
+		]);
+		// So the row has nothing left to apply: the variant offer, then Close.
+		await expect(footerButtons(page)).toHaveText(['Add as a variant', 'Close']);
+		await expect(panel(page).getByRole('button', { name: /Test Artist/ })).toHaveCount(0);
+
+		// The piece's title opens the piece, in a new tab, and says so in its name.
+		const title = panel(page).getByRole('link', { name: 'Test Image' });
+		await expect(title).toHaveAttribute('href', '/admin/images/1/edit');
+		await expect(title).toHaveAttribute('target', '_blank');
+		await expect(title).toHaveAttribute('rel', 'noopener noreferrer');
+		await expect(title).toHaveAccessibleName('Test Image (opens in a new tab)');
+		await expect(title.locator('svg')).toHaveAttribute('aria-hidden', 'true');
+		// It replaced the action row's own link to the piece.
+		await expect(panel(page).getByRole('link', { name: /^Open / })).toHaveCount(0);
+		// The piece comes first, in the same list as the post, with its variants
+		// counted on its own line.
+		const rows = panel(page).locator('.match-list > li');
+		await expect(rows).toHaveCount(2);
+		await expect(rows.nth(0)).toContainText('Test Image');
+		// A screen reader hears which row is the piece and which is the post.
+		await expect(rows.nth(0)).toContainText('In your gallery: Test Image');
+		await expect(rows.nth(0).locator('.match-meta')).toHaveText(
+			'Test Artist · 1200 × 900 · 2 variants'
+		);
+		await expect(rows.nth(1)).toContainText('kuttoya on FurAffinity');
+
+		// One short instruction, and the title printed once, as the link.
+		await expect(panel(page).locator('.lookup-lead')).toHaveText(
+			'If this is a new version, add it as a variant.'
+		);
+		await expect(panel(page).getByText('Test Image')).toHaveCount(1);
+		await expect(panel(page)).not.toContainText('already the source of');
+		await expect(panel(page)).not.toContainText('Uploaded');
+
+		// One leading column: the title and the handle start on the same edge.
+		const left = async (selector: string) => {
+			const box = await panel(page).locator(selector).boundingBox();
+			if (!box) throw new Error(`${selector} has no box`);
+			return box.x;
+		};
+		expect(Math.abs((await left('.clash-title')) - (await left('.match-who')))).toBeLessThanOrEqual(1);
+		await testInfo.attach('clash-panel', {
+			body: await panel(page).screenshot(),
+			contentType: 'image/png'
+		});
+
+		// At the narrowest phone width the row still fits: "View post" stays inside
+		// the panel and the page does not scroll sideways.
+		await page.setViewportSize({ width: 320, height: 900 });
+		expect(Math.abs((await left('.clash-title')) - (await left('.match-who')))).toBeLessThanOrEqual(1);
+		const panelBox = await panel(page).boundingBox();
+		const linkBox = await panel(page).locator('.match-link').boundingBox();
+		if (!panelBox || !linkBox) throw new Error('the panel or its View post link has no box');
+		expect(linkBox.x + linkBox.width).toBeLessThanOrEqual(panelBox.x + panelBox.width + 1);
+		const overflow = await page.evaluate(() => {
+			const el = document.scrollingElement;
+			return el ? el.scrollWidth - el.clientWidth : 0;
+		});
+		expect(overflow).toBeLessThanOrEqual(0);
+		await testInfo.attach('clash-panel-320', {
+			body: await panel(page).screenshot(),
+			contentType: 'image/png'
+		});
+	});
+
+	// Which post is already a source has to be readable from the panel: the
+	// FurAffinity post sits with the piece, and the Twitter post the same search
+	// found goes under its own label instead of a third row in one list.
+	test('a clash keeps the gallery post with the piece and labels the other posts', async ({
+		page
+	}, testInfo) => {
+		const body = matchedBody({ sourceClash: sourceClash(1, 'Test Image') });
+		body.matches.push({
+			site: 'Twitter',
+			siteId: '4242',
+			handles: ['kuttoya'],
+			distance: 2,
+			band: 'strong',
+			postedAt: '2026-03-05T10:00:00Z',
+			rating: 'general',
+			postUrl: 'https://twitter.com/kuttoya/status/4242'
+		});
+		await stubLookup(page, body);
+		await oneDoneTile(page);
+		await pill(page).click();
+		await expect(panel(page).locator('.lookup-eyebrow')).toHaveText('Source already in your gallery');
+
+		const groups = panel(page).locator('ul.match-list');
+		await expect(groups).toHaveCount(2);
+		const first = groups.nth(0).locator(':scope > li');
+		await expect(first).toHaveCount(2);
+		await expect(first.nth(0)).toContainText('In your gallery: Test Image');
+		await expect(first.nth(1)).toContainText('kuttoya on FurAffinity');
+
+		const others = panel(page).getByRole('list', { name: 'Other matches' });
+		await expect(others).toBeVisible();
+		await expect(others.locator(':scope > li')).toHaveCount(1);
+		await expect(others).toContainText('kuttoya on Twitter');
+		await expect(others.getByRole('link', { name: /View post/ })).toHaveAttribute(
+			'href',
+			'https://twitter.com/kuttoya/status/4242'
+		);
+		// Written to the output folder, so a passing run keeps it to look at.
+		const shot = testInfo.outputPath('clash-other-matches.png');
+		await panel(page).screenshot({ path: shot });
+		await testInfo.attach('clash-other-matches', { path: shot, contentType: 'image/png' });
+
+		// Without a clash the same two posts are one list with no label.
+		await stubLookup(page, { ...body, sourceClash: null });
+		await panel(page).getByRole('button', { name: 'Close' }).click();
+		await pill(page).click();
+		await expect(panel(page).locator('.lookup-eyebrow')).not.toHaveText('Source already in your gallery');
+		await expect(panel(page).locator('ul.match-list')).toHaveCount(1);
+		await expect(panel(page).locator('ul.match-list > li')).toHaveCount(2);
+		await expect(panel(page).getByText('Other matches')).toHaveCount(0);
+	});
+
+	// The edit page never sets the artist itself, so under a clash the click is
+	// still the operator's and the button stays.
+	test('the edit page still offers Use under a clash', async ({ page }) => {
+		await stubLookup(page, matchedBody({ sourceClash: sourceClash(1, 'Test Image') }));
+		await gotoEditHydrated(page);
+		const select = page.locator('select[name="artistId"]');
+		await expect(select).toHaveValue('2');
+
+		await pill(page).click();
+		await expect(panel(page)).toBeVisible();
+		await expect(select).toHaveValue('2');
+		await expect(footerButtons(page)).toHaveText(['Add as a variant', 'Use Test Artist', 'Close']);
+		await expect(
+			panel(page).getByRole('link', { name: 'Test Image (opens in a new tab)', exact: true })
+		).toHaveAttribute('href', '/admin/images/1/edit');
 	});
 
 	// The third row that applies an artist: the handle is in nobody's list, but
@@ -2284,11 +3274,10 @@ test.describe('with a key saved', () => {
 	test('a clash after a lookup says it emptied the field, not that it was empty', async ({
 		page
 	}) => {
-		// The clash sentence turns on what was in the field when the prefill ran.
 		// The previous lookup's value is nobody's to keep, so it is not "your" URL
-		// — and it is not an empty field either: this result blanked it under the
-		// operator, and "left the source post URL empty" would quietly claim it had
-		// been empty all along (SONA-220).
+		// — and this result blanked it under the operator, so the clash sentence
+		// has to say it cleared the field rather than claim the date alone
+		// (SONA-220).
 		await stubLookup(page, xMatchBody());
 		await oneDoneTile(page);
 
@@ -2301,11 +3290,10 @@ test.describe('with a key saved', () => {
 		await stubLookup(page, { ...xMatchBody(), sourceClash: sourceClash(9001, 'Clash Piece') });
 		await pill(page).click();
 
-		await expect(panel(page)).toContainText(
-			'cleared the source post URL the last lookup filled, because the post Sona just found is already the source of Clash Piece'
+		await expect(panel(page).locator('#lookup-clash-status')).toHaveText(
+			'Sona set the artist to Test Artist, filled the commissioned date, and cleared the source post URL the last lookup filled. You can change the artist and date.'
 		);
 		await expect(panel(page)).not.toContainText('left your source post URL as it was');
-		await expect(panel(page)).not.toContainText('left the source post URL empty');
 		// And drawn as a report of what just happened to the field, like every
 		// other sentence that says one went blank, rather than in the muted colour
 		// the advice lines use.
@@ -2320,14 +3308,12 @@ test.describe('with a key saved', () => {
 		await expect(page.locator('#source-lookup-tag')).toHaveCount(0);
 
 		// The operator types a URL into the field the clash emptied. The clearing
-		// is no longer theirs to be told about — but the plain clash sentence says
-		// the URL was "left empty", which the text they just typed contradicts, so
-		// the kept one answers instead (SONA-220).
+		// is no longer theirs to be told about, so the line claims the date and
+		// the artist and says nothing about the URL (SONA-220).
 		await sourceInput(page).fill('https://www.furaffinity.net/view/999999/');
-		await expect(panel(page)).toContainText(
-			'left your source post URL as it was, because that post is already the source of Clash Piece'
+		await expect(panel(page).locator('#lookup-clash-status')).toHaveText(
+			'Sona set the artist to Test Artist and filled the commissioned date. You can change both.'
 		);
-		await expect(panel(page)).not.toContainText('left the source post URL empty');
 		await expect(panel(page)).not.toContainText('cleared the source post URL');
 		await expect(sourceInput(page)).toHaveValue('https://www.furaffinity.net/view/999999/');
 	});
@@ -2541,7 +3527,7 @@ test.describe('with a key saved', () => {
 	const isNotLeftAsItWasByAClash = {
 		refill: xMatchBody(),
 		closing: { ...xMatchBody(), sourceClash: sourceClash(9001, 'Clash Piece') },
-		says: 'Sona filled the commissioned date from the Twitter post and cleared the source post URL the last lookup filled, because the post Sona just found is already the source of Clash Piece.',
+		says: 'Sona filled the commissioned date and cleared the source post URL the last lookup filled. You can change the date.',
 		absent: 'left your source post URL as it was'
 	};
 
@@ -2559,10 +3545,15 @@ test.describe('with a key saved', () => {
 		await aRefilledUrlIsStillSonas(page, goesBackToBeingSonas);
 	});
 
+	// The upload page selected the artist the clash names, so its one line says
+	// that as well.
 	test('and a clash after one does not say it left their URL as it was', async ({ page }) => {
 		await stubLookup(page, xMatchBody());
 		await oneDoneTile(page);
-		await aRefilledUrlIsStillSonas(page, isNotLeftAsItWasByAClash);
+		await aRefilledUrlIsStillSonas(page, {
+			...isNotLeftAsItWasByAClash,
+			says: 'Sona set the artist to Test Artist, filled the commissioned date, and cleared the source post URL the last lookup filled. You can change the artist and date.'
+		});
 	});
 
 	test('the edit page does not say it either', async ({ page }) => {
@@ -2715,6 +3706,9 @@ test.describe('with a key saved', () => {
 
 		await pill(page).click();
 		await expect(panel(page)).toBeVisible();
+		// Settled, not just open: a result still pending when Private is ticked
+		// would let a live-checkbox regression pass both absence checks.
+		await expect(panel(page)).toContainText('kuttoya on FurAffinity');
 		await expect(panel(page)).not.toContainText('Sona sent this file to FuzzySearch');
 
 		await page.check('input[name="published"]');
@@ -2768,6 +3762,9 @@ test.describe('with a key saved', () => {
 		// And the parent tile, never looked up, never claims a send.
 		await tileLookup(page).nth(0).click();
 		await expect(panel(page)).toBeVisible();
+		// Settled on the parent's own result before the absence check, like the
+		// two tests above: a pending lookup would pass it either way.
+		await expect(panel(page).locator('.lookup-eyebrow')).toContainText('front.png');
 		await expect(panel(page)).not.toContainText('Sona sent this file to FuzzySearch');
 	});
 
@@ -2809,6 +3806,9 @@ test.describe('with a key saved', () => {
 
 		await pill(page).click();
 		await expect(panel(page)).toBeVisible();
+		// Settled, not just open: a result still pending when Private is ticked
+		// would let a live-checkbox regression pass both absence checks.
+		await expect(panel(page)).toContainText('kuttoya on FurAffinity');
 		await expect(panel(page)).not.toContainText('Sona sent this file to FuzzySearch');
 
 		await page.locator('input[name="published"]').check();
@@ -3013,7 +4013,6 @@ test.describe('with a key saved', () => {
 					variantCount: 0,
 					thumbnailUrl: null,
 					artistName: 'Avatar Artist',
-					uploadedAt: '2026-07-05T00:00:00.000Z',
 					width: 900,
 					height: 700
 				}
@@ -3027,6 +4026,8 @@ test.describe('with a key saved', () => {
 		await expect(panel(page)).toContainText(
 			"The image you're editing already has variants of its own"
 		);
+		// That sentence stands in for the instruction to add a variant.
+		await expect(panel(page)).not.toContainText('add it as a variant');
 		await expect(panel(page).getByRole('button', { name: 'Add as a variant' })).toHaveCount(0);
 	});
 
@@ -3058,7 +4059,6 @@ test.describe('with a key saved', () => {
 					variantCount: 0,
 					thumbnailUrl: null,
 					artistName: 'Test Artist',
-					uploadedAt: '2026-07-01T00:00:00.000Z',
 					width: 1200,
 					height: 900
 				}
@@ -3110,7 +4110,6 @@ test.describe('with a key saved', () => {
 					variantCount: 0,
 					thumbnailUrl: null,
 					artistName: 'Test Artist',
-					uploadedAt: '2026-07-01T00:00:00.000Z',
 					width: 1200,
 					height: 900
 				}
@@ -3126,16 +4125,15 @@ test.describe('with a key saved', () => {
 		// The URL the operator pasted is still there, untagged and unclaimed.
 		await expect(sourceInput(page)).toHaveValue(pasted);
 		await expect(page.locator('#source-lookup-tag')).toHaveCount(0);
-		await expect(panel(page)).toContainText(
-			'left your source post URL as it was, because that post is already the source of Test Image'
-		);
-		await expect(panel(page)).not.toContainText('left the source post URL empty');
+		// A field the lookup left alone gets no sentence: the line is the date.
+		const status = panel(page).locator('#lookup-clash-status');
+		await expect(status).toHaveText('Sona filled the commissioned date. You can change it.');
 
 		// The sentence describes what the lookup did, once. Clearing the field now
 		// is the operator's doing, and the panel must not restate it as Sona's.
 		await sourceInput(page).fill('');
-		await expect(panel(page)).toContainText('left your source post URL as it was');
-		await expect(panel(page)).not.toContainText('left the source post URL empty');
+		await expect(status).toHaveText('Sona filled the commissioned date. You can change it.');
+		await expect(panel(page)).not.toContainText('source post URL');
 	});
 
 	// The parent options are built when the page loads. A clash piece uploaded in
@@ -3155,7 +4153,6 @@ test.describe('with a key saved', () => {
 					variantCount: 0,
 					thumbnailUrl: null,
 					artistName: 'Test Artist',
-					uploadedAt: '2026-07-09T00:00:00.000Z',
 					width: 1200,
 					height: 900
 				}
@@ -4643,6 +5640,43 @@ test.describe('with a key saved', () => {
 		);
 	});
 
+	// A round trip that empties both fields, takes the artist out and fills
+	// nothing back says so in the one sentence the removal path says.
+	test('returning to a new set names the fields and artist it cleared in one sentence', async ({
+		page
+	}) => {
+		await stubLookup(page, matchedBody());
+		await oneDoneTile(page);
+		const select = page.locator('select[name="artistId"]');
+		await pill(page).click();
+		await expect(select).toHaveValue('1');
+		await expect(sourceInput(page)).toHaveValue(POST_URL);
+
+		// Looked up again outside a new set: the post is another piece's source,
+		// it carries no date, and it names no local artist, so the way back puts
+		// nothing in place of what the first lookup filled.
+		const base = matchedBody();
+		await stubLookup(
+			page,
+			matchedBody({
+				matches: [{ ...base.matches[0], postedAt: null }],
+				localArtists: [],
+				sourceClash: sourceClash(9001, 'Clash Piece')
+			})
+		);
+		await page.getByRole('radio', { name: 'Add as variants of an existing piece' }).check();
+		await tileLookup(page).nth(0).click();
+		await expect(tileLookup(page).nth(0)).toHaveAttribute('aria-busy', 'false');
+
+		await page.getByRole('radio', { name: 'New piece' }).check();
+		await expect(select).toHaveValue('');
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(dateInput(page)).toHaveValue('');
+		await expect(page.locator(LIVE_REGION)).toHaveText(
+			'Sona cleared the source post URL and commissioned date the last lookup filled, and the artist it selected.'
+		);
+	});
+
 	// Outside a new set, removing the parent file does not re-derive anything,
 	// so the removed file's artist stayed selected and tagged, and saved with
 	// the piece unless the operator went back to a new set first. The removal
@@ -4661,13 +5695,16 @@ test.describe('with a key saved', () => {
 		await page.getByRole('button', { name: 'Remove front.png' }).click();
 
 		// Still outside a new set: the panel is not rendered, so the live region
-		// is the only place that says why the select went empty.
+		// is the only place that says why the select went empty. The same lookup
+		// filled the two fields, which go in the same removal and the same line.
 		const moved =
 			'Sona cleared the artist the last lookup selected. You can pick one before you save.';
 		await expect(existing).toBeChecked();
 		await expect(select).toHaveValue('');
 		await expect(page.locator('#artist-lookup-tag')).toHaveCount(0);
-		await expect(page.locator(LIVE_REGION)).toHaveText(moved);
+		await expect(page.locator(LIVE_REGION)).toHaveText(
+			'Sona cleared the source post URL and commissioned date the last lookup filled, and the artist it selected.'
+		);
 
 		await page.getByRole('radio', { name: 'New piece' }).check();
 		await expect(select).toHaveValue('');
@@ -4819,17 +5856,19 @@ test.describe('with a key saved', () => {
 		await expect(sourceInput(page)).toHaveValue('');
 		await expect(dateInput(page)).toHaveValue('2026-03-04');
 		const sentence =
-			'Sona filled the commissioned date from the FurAffinity post and cleared the source post URL the last lookup filled, because the post Sona just found is already the source of Clash Piece. You can change the date before you save.';
-		// One sentence, in both places: the panel renders it and the region says
-		// it, off the same mapping. A clash names no artist, so the round trip also
-		// takes out the one the first lookup selected, said in the same line.
-		await expect(panel(page)).toContainText(sentence);
-		await expect(page.locator(LIVE_REGION)).toHaveText(
-			`${sentence} Sona cleared the artist the last lookup selected. You can pick one before you save.`
+			'Sona filled the commissioned date and cleared the source post URL the last lookup filled. You can change the date.';
+		// The region says what the round trip did to the fields, off the same
+		// mapping the panel reads. The clash names the artist the first lookup
+		// selected, so the round trip puts the same one back and the region says
+		// nothing about the select. The panel's one clash line names that artist
+		// too, in the sentence that covers both.
+		await expect(page.locator(LIVE_REGION)).toHaveText(sentence);
+		await expect(panel(page).locator('#lookup-clash-status')).toHaveText(
+			'Sona set the artist to Test Artist, filled the commissioned date, and cleared the source post URL the last lookup filled. You can change the artist and date.'
 		);
-		// Neither of them calls a field Sona just blanked "left empty", and
-		// neither blames a match with no link when Sona found one and declined it.
-		await expect(panel(page)).not.toContainText('left the source post URL empty');
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('1');
+		await expect(page.locator('#artist-lookup-tag')).toHaveText('From lookup');
+		// Neither blames a match with no link when Sona found one and declined it.
 		await expect(page.locator(LIVE_REGION)).not.toContainText('no link to put there');
 		// The date it filled is not the subject: the field that went blank is, so
 		// the line is drawn as a report rather than as advice.
@@ -5088,6 +6127,10 @@ test.describe('with a key saved', () => {
 		const answered = page.waitForResponse('**/api/admin/artist-lookup');
 		await tileLookup(page).nth(1).click();
 		await answered;
+		// Rendered on its tile, not just answered: a result still landing after
+		// the mode switch below could empty the fields itself and hide a removal
+		// that left them in place.
+		await expect(page.locator('.tile-result')).toBeVisible();
 
 		await expect(async () => {
 			await page.getByRole('radio', { name: 'Add as variants of an existing piece' }).check();
@@ -5095,6 +6138,11 @@ test.describe('with a key saved', () => {
 		await expect(page.getByRole('combobox', { name: 'Variant of' })).toBeVisible();
 		await page.getByRole('button', { name: 'Remove front.png' }).click();
 		await expect(page.getByRole('button', { name: 'Remove front.png' })).toHaveCount(0);
+		// The removal empties them, still in existing-piece mode, where they
+		// would save with the files that remain. Going back to a new piece is
+		// not what clears them.
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(dateInput(page)).toHaveValue('');
 		await expect(async () => {
 			await page.getByRole('radio', { name: 'New piece' }).check();
 		}).toPass({ timeout: 10_000 });
@@ -5308,27 +6356,61 @@ test.describe('with a key saved', () => {
 		await expect(page.locator(LIVE_REGION)).not.toContainText('the last lookup filled');
 	});
 
-	// In the existing-piece mode no tile is the parent: the panel is not rendered
-	// and nothing owns the shared fields, so removing the tile that parentIndex
-	// still points at used to re-derive from a tile whose lookup is idle. That
-	// cleared the lookup-filled source URL and date that had survived the flip
-	// out of the new-set mode and wrote nothing back, erasing them silently.
-	test('removing the old parent in existing mode keeps the shared fields', async ({ page }) => {
+	// In the existing-piece mode no tile is the parent and the panel is not
+	// rendered, but the two fields are still on the form and still submitted. A
+	// removed file's lookup-filled source URL and date used to stay there, tagged
+	// "From lookup", and save with the files that remained (SONA-243). The
+	// removal takes them out now, with the artist that lookup selected, and says
+	// all of it in one line.
+	test('removing the file whose lookup filled the fields outside a new set clears them', async ({
+		page
+	}) => {
 		await stubLookup(page, matchedBody());
-		await page.route('**/api/upload', (route) =>
-			route.fulfill({ contentType: 'application/json', body: JSON.stringify({ url: '/x1.png' }) })
-		);
-		await page.goto('/admin/upload');
-		await waitForDropAttachment(page, '.dropzone');
-		await dropOn(page, '.dropzone', [
-			{ name: 'first.png', type: 'image/png' },
-			{ name: 'second.png', type: 'image/png' }
-		]);
-		await expect(page.locator('input[name="imageUrl_1"]')).toHaveValue('/x1.png', {
-			timeout: 15_000
-		});
+		await twoDoneTiles(page);
 
 		// The first tile is the parent, and its result fills the shared fields.
+		await tileLookup(page).first().click();
+		await expect(sourceInput(page)).toHaveValue(POST_URL);
+		await expect(dateInput(page)).toHaveValue('2026-03-04');
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('1');
+
+		await expect(async () => {
+			await page.getByRole('radio', { name: 'Add as variants of an existing piece' }).check();
+		}).toPass({ timeout: 10_000 });
+		await expect(page.getByRole('combobox', { name: 'Variant of' })).toBeVisible();
+
+		await page.getByRole('button', { name: 'Remove front.png' }).click();
+		await expect(page.getByRole('button', { name: 'Remove front.png' })).toHaveCount(0);
+
+		// Still outside a new set, where a save would have carried them.
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(dateInput(page)).toHaveValue('');
+		await expect(page.locator('#source-lookup-tag')).toHaveCount(0);
+		await expect(page.locator('#commissioned-lookup-tag')).toHaveCount(0);
+		// The whole text of the region: one sentence for the fields and the artist.
+		const fields = 'Sona cleared the source post URL and commissioned date the last lookup filled.';
+		await expect(page.locator(LIVE_REGION)).toHaveText(
+			'Sona cleared the source post URL and commissioned date the last lookup filled, and the artist it selected.'
+		);
+
+		// The surviving tile has no result, so the way back refills nothing, and
+		// the panel it mounts shows what the removal emptied.
+		await expect(async () => {
+			await page.getByRole('radio', { name: 'New piece' }).check();
+		}).toPass({ timeout: 10_000 });
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(dateInput(page)).toHaveValue('');
+		await expect(page.locator('#source-lookup-tag')).toHaveCount(0);
+		await expect(page.locator('#commissioned-lookup-tag')).toHaveCount(0);
+		await expect(panel(page)).toContainText(fields);
+	});
+
+	// The fields describe the first file, so a different file going leaves them.
+	test('removing another file outside a new set leaves the lookup-filled fields', async ({
+		page
+	}) => {
+		await stubLookup(page, matchedBody());
+		await twoDoneTiles(page);
 		await tileLookup(page).first().click();
 		await expect(sourceInput(page)).toHaveValue(POST_URL);
 		await expect(dateInput(page)).toHaveValue('2026-03-04');
@@ -5338,21 +6420,422 @@ test.describe('with a key saved', () => {
 		}).toPass({ timeout: 10_000 });
 		await expect(page.getByRole('combobox', { name: 'Variant of' })).toBeVisible();
 
-		await page.getByRole('button', { name: 'Remove first.png' }).click();
-		await expect(page.getByRole('button', { name: 'Remove first.png' })).toBeHidden();
+		await page.getByRole('button', { name: 'Remove back.png' }).click();
+		await expect(page.getByRole('button', { name: 'Remove back.png' })).toHaveCount(0);
 
 		await expect(sourceInput(page)).toHaveValue(POST_URL);
 		await expect(dateInput(page)).toHaveValue('2026-03-04');
 		await expect(page.locator('#source-lookup-tag')).toHaveText('From lookup');
+		await expect(page.locator('#commissioned-lookup-tag')).toHaveText('From lookup');
+		await expect(page.locator('select[name="artistId"]')).toHaveValue('1');
+		await expect(page.locator(LIVE_REGION)).not.toContainText('cleared');
+	});
 
-		// And the flip back is unchanged: the surviving tile's lookup is idle, so
-		// returnToNewSet leaves the fields alone rather than clearing them.
+	// The record of what the first removal cleared is the panel's sentence on the
+	// way back to a new piece. A second removal, of a file whose lookup filled
+	// nothing, has nothing of its own to record and must not wipe that one.
+	test('removing a second file outside a new set keeps what the first removal cleared', async ({
+		page
+	}) => {
+		await stubLookup(page, matchedBody({ localArtists: [] }));
+		await page.route('**/api/upload', (route) =>
+			route.fulfill({ contentType: 'application/json', body: JSON.stringify({ url: '/x1.png' }) })
+		);
+		await expect(async () => {
+			await page.goto('/admin/upload');
+			await waitForDropAttachment(page, '.dropzone');
+			await dropOn(page, '.dropzone', [
+				{ name: 'first.png', type: 'image/png' },
+				{ name: 'middle.png', type: 'image/png' },
+				{ name: 'last.png', type: 'image/png' }
+			]);
+			await expect(page.locator('input[name="imageUrl_2"]')).toHaveValue('/x1.png', {
+				timeout: 15_000
+			});
+		}).toPass({ timeout: 30_000 });
+
+		await tileLookup(page).first().click();
+		await expect(sourceInput(page)).toHaveValue(POST_URL);
+		await expect(dateInput(page)).toHaveValue('2026-03-04');
+
+		await expect(async () => {
+			await page.getByRole('radio', { name: 'Add as variants of an existing piece' }).check();
+		}).toPass({ timeout: 10_000 });
+		await expect(page.getByRole('combobox', { name: 'Variant of' })).toBeVisible();
+
+		const fields = 'Sona cleared the source post URL and commissioned date the last lookup filled.';
+		await page.getByRole('button', { name: 'Remove first.png' }).click();
+		await expect(page.getByRole('button', { name: 'Remove first.png' })).toHaveCount(0);
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(dateInput(page)).toHaveValue('');
+		await expect(page.locator(LIVE_REGION)).toHaveText(fields);
+
+		// Every write to the region from here on. The announcer keys its node on
+		// each say(), so even the same line said again is a mutation.
+		await page.evaluate((selector) => {
+			const region = document.querySelector(selector)!;
+			const w = window as unknown as { __regionWrites: number };
+			w.__regionWrites = 0;
+			new MutationObserver((records) => {
+				w.__regionWrites += records.length;
+			}).observe(region, { childList: true, characterData: true, subtree: true });
+		}, LIVE_REGION);
+		await page.getByRole('button', { name: 'Remove middle.png' }).click();
+		await expect(page.getByRole('button', { name: 'Remove middle.png' })).toHaveCount(0);
+		// Nothing new said: the region still holds the first removal's line, and
+		// nothing was written to it, not even that line again.
+		await expect(page.locator(LIVE_REGION)).toHaveText(fields);
+		expect(
+			await page.evaluate(() => (window as unknown as { __regionWrites: number }).__regionWrites)
+		).toBe(0);
+
 		await expect(async () => {
 			await page.getByRole('radio', { name: 'New piece' }).check();
 		}).toPass({ timeout: 10_000 });
+		await expect(panel(page)).toContainText(fields);
+	});
+
+	// A date the operator typed after the removal is theirs. The way back lands on
+	// a file whose result fills nothing, and its one line names only the field
+	// the removal emptied that is still empty, not the date on screen.
+	test('returning to a new set does not call a date typed after a removal cleared', async ({
+		page
+	}) => {
+		await stubLookup(page, matchedBody({ localArtists: [] }));
+		await twoDoneTiles(page);
+		await tileLookup(page).first().click();
 		await expect(sourceInput(page)).toHaveValue(POST_URL);
 		await expect(dateInput(page)).toHaveValue('2026-03-04');
+
+		// The second file's result is a possible match: it fills nothing.
+		await stubLookup(
+			page,
+			matchedBody({
+				matches: [
+					{
+						site: 'FurAffinity',
+						siteId: '12345',
+						handles: ['kuttoya'],
+						distance: 6,
+						band: 'possible',
+						postedAt: '2026-03-04T10:00:00Z',
+						rating: 'general',
+						postUrl: POST_URL
+					}
+				],
+				localArtists: []
+			})
+		);
+		await tileLookup(page).nth(1).click();
+		await expect(tileLookup(page).nth(1)).toHaveAttribute('aria-busy', 'false');
+		await expect(sourceInput(page)).toHaveValue(POST_URL);
+
+		await expect(async () => {
+			await page.getByRole('radio', { name: 'Add as variants of an existing piece' }).check();
+		}).toPass({ timeout: 10_000 });
+		await expect(page.getByRole('combobox', { name: 'Variant of' })).toBeVisible();
+
+		await page.getByRole('button', { name: 'Remove front.png' }).click();
+		await expect(page.getByRole('button', { name: 'Remove front.png' })).toHaveCount(0);
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(dateInput(page)).toHaveValue('');
+		await expect(page.locator(LIVE_REGION)).toHaveText(
+			'Sona cleared the source post URL and commissioned date the last lookup filled.'
+		);
+
+		await dateInput(page).fill('2025-01-02');
+
+		await expect(async () => {
+			await page.getByRole('radio', { name: 'New piece' }).check();
+		}).toPass({ timeout: 10_000 });
+		await expect(dateInput(page)).toHaveValue('2025-01-02');
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(page.locator(LIVE_REGION)).toHaveText(
+			'Sona cleared the source post URL the last lookup filled.'
+		);
+	});
+
+	// An artist the operator picked by hand is theirs, whichever file's lookup
+	// selected the one it replaced. Removing that file takes its fields only.
+	test('removing the looked-up file outside a new set keeps an artist picked by hand', async ({
+		page
+	}) => {
+		await stubLookup(page, matchedBody());
+		await twoDoneTiles(page);
+		const select = page.locator('select[name="artistId"]');
+		await tileLookup(page).first().click();
+		await expect(select).toHaveValue('1');
+		await expect(page.locator('#artist-lookup-tag')).toHaveText('From lookup');
+
+		await select.selectOption('2');
+		await expect(page.locator('#artist-lookup-tag')).toHaveCount(0);
+
+		await expect(async () => {
+			await page.getByRole('radio', { name: 'Add as variants of an existing piece' }).check();
+		}).toPass({ timeout: 10_000 });
+		await expect(page.getByRole('combobox', { name: 'Variant of' })).toBeVisible();
+
+		await page.getByRole('button', { name: 'Remove front.png' }).click();
+		await expect(page.getByRole('button', { name: 'Remove front.png' })).toHaveCount(0);
+
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(dateInput(page)).toHaveValue('');
+		await expect(select).toHaveValue('2');
+		await expect(page.locator('#artist-lookup-tag')).toHaveCount(0);
+		await expect(page.locator(LIVE_REGION)).toHaveText(
+			'Sona cleared the source post URL and commissioned date the last lookup filled.'
+		);
+	});
+
+	// "Use Test Artist" is the operator's own pick, so the removal keeps it in the
+	// select. The file that stays has a possible match of its own naming the same
+	// artist, and nobody has checked that post: the panel keeps it an offer with
+	// its check, because accepting it fills the date and URL from that post.
+	test('removing the looked-up file outside a new set keeps the other file\'s possible match an offer', async ({
+		page
+	}) => {
+		await stubLookup(page, possibleBody('mossfern_art', [{ id: 1, name: 'Test Artist' }]));
+		await twoDoneTiles(page);
+		const select = page.locator('select[name="artistId"]');
+		await tileLookup(page).nth(0).click();
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+		await expect(select).toHaveValue('1');
+		await expect(sourceInput(page)).toHaveValue(POSSIBLE_POST);
+		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toBeVisible();
+
+		// The file that stays has a result naming the same artist, so the panel
+		// offers them again once it is the parent.
+		const answered = page.waitForResponse('**/api/admin/artist-lookup');
+		await tileLookup(page).nth(1).click();
+		await answered;
+
+		await expect(async () => {
+			await page.getByRole('radio', { name: 'Add as variants of an existing piece' }).check();
+		}).toPass({ timeout: 10_000 });
+		await expect(page.getByRole('combobox', { name: 'Variant of' })).toBeVisible();
+		await page.getByRole('button', { name: 'Remove front.png' }).click();
+		await expect(page.getByRole('button', { name: 'Remove front.png' })).toHaveCount(0);
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(select).toHaveValue('1');
+
+		await expect(async () => {
+			await page.getByRole('radio', { name: 'New piece' }).check();
+		}).toPass({ timeout: 10_000 });
+		await expect(select).toHaveValue('1');
+		const use = panel(page).getByRole('button', { name: 'Use Test Artist' });
+		await expect(use).toBeVisible();
+		await expect(use).toHaveAccessibleDescription(POSSIBLE_CHECK);
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveText(POSSIBLE_CHECK);
+		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toHaveCount(0);
+		await expect(sourceInput(page)).toHaveValue('');
+
+		// The click is the check: it fills from this file's post and says so.
+		await use.click();
+		await expect(sourceInput(page)).toHaveValue(POSSIBLE_POST);
+		await expect(dateInput(page)).toHaveValue('2022-06-21');
+		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toBeVisible();
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveCount(0);
+	});
+
+	// The same removal where the file that stays has a confident result naming
+	// that artist: the panel keeps saying the operator's pick is in use, where it
+	// read "Use Test Artist" over a select that already held them.
+	test('removing the looked-up file outside a new set keeps "Using" on an artist the operator chose', async ({
+		page
+	}) => {
+		await stubLookup(page, possibleBody('mossfern_art', [{ id: 1, name: 'Test Artist' }]));
+		await twoDoneTiles(page);
+		const select = page.locator('select[name="artistId"]');
+		await tileLookup(page).nth(0).click();
+		await panel(page).getByRole('button', { name: 'Use Test Artist' }).click();
+		await expect(select).toHaveValue('1');
+		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toBeVisible();
+
+		await page.unroute('**/api/admin/artist-lookup');
+		await stubLookup(page, xMatchBody(SECOND_POST));
+		const answered = page.waitForResponse('**/api/admin/artist-lookup');
+		await tileLookup(page).nth(1).click();
+		await answered;
+
+		await expect(async () => {
+			await page.getByRole('radio', { name: 'Add as variants of an existing piece' }).check();
+		}).toPass({ timeout: 10_000 });
+		await expect(page.getByRole('combobox', { name: 'Variant of' })).toBeVisible();
+		await page.getByRole('button', { name: 'Remove front.png' }).click();
+		await expect(page.getByRole('button', { name: 'Remove front.png' })).toHaveCount(0);
+		await expect(select).toHaveValue('1');
+
+		await expect(async () => {
+			await page.getByRole('radio', { name: 'New piece' }).check();
+		}).toPass({ timeout: 10_000 });
+		await expect(select).toHaveValue('1');
+		await expect(panel(page).getByRole('button', { name: 'Using Test Artist' })).toBeVisible();
+		await expect(panel(page).getByRole('button', { name: 'Use Test Artist' })).toHaveCount(0);
+	});
+
+	// The tag is the record that a field is still the lookup's. A URL the
+	// operator typed over is theirs, so only the date goes, and the line names
+	// only the date. No artist in this result, so the line is that one sentence.
+	test('a field the operator typed over stays when its file is removed outside a new set', async ({
+		page
+	}) => {
+		await stubLookup(page, matchedBody({ localArtists: [] }));
+		await twoDoneTiles(page);
+		await tileLookup(page).first().click();
+		await expect(sourceInput(page)).toHaveValue(POST_URL);
+		await expect(dateInput(page)).toHaveValue('2026-03-04');
+
+		const own = 'https://art.example/posts/77';
+		await sourceInput(page).fill(own);
+		await expect(page.locator('#source-lookup-tag')).toHaveCount(0);
+
+		await expect(async () => {
+			await page.getByRole('radio', { name: 'Add as variants of an existing piece' }).check();
+		}).toPass({ timeout: 10_000 });
+		await expect(page.getByRole('combobox', { name: 'Variant of' })).toBeVisible();
+
+		await page.getByRole('button', { name: 'Remove front.png' }).click();
+		await expect(page.getByRole('button', { name: 'Remove front.png' })).toHaveCount(0);
+
+		await expect(sourceInput(page)).toHaveValue(own);
+		await expect(dateInput(page)).toHaveValue('');
+		await expect(page.locator('#commissioned-lookup-tag')).toHaveCount(0);
+		await expect(page.locator(LIVE_REGION)).toHaveText(
+			'Sona cleared the commissioned date the last lookup filled.'
+		);
+
+		await expect(async () => {
+			await page.getByRole('radio', { name: 'New piece' }).check();
+		}).toPass({ timeout: 10_000 });
+		await expect(sourceInput(page)).toHaveValue(own);
+		await expect(dateInput(page)).toHaveValue('');
+	});
+
+	// The file that remains has a result of its own, read while it was a variant.
+	// Back in a new set it is the parent, and the fields take its post and date
+	// in place of the ones the removal emptied.
+	test("a remaining file's own result fills the fields on the way back to a new set", async ({
+		page
+	}) => {
+		await stubLookup(page, matchedBody());
+		await twoDoneTiles(page);
+		await tileLookup(page).nth(0).click();
+		await expect(sourceInput(page)).toHaveValue(POST_URL);
+
+		await page.unroute('**/api/admin/artist-lookup');
+		await stubLookup(page, xMatchBody(SECOND_POST));
+		const answered = page.waitForResponse('**/api/admin/artist-lookup');
+		await tileLookup(page).nth(1).click();
+		await answered;
+		// Applied, not only answered: the fields below must come from the way back
+		// to a new set, not from a lookup that lands after the switch.
+		await expect(page.locator('.tile-result')).toBeVisible();
+		await expect(sourceInput(page)).toHaveValue(POST_URL);
+
+		await expect(async () => {
+			await page.getByRole('radio', { name: 'Add as variants of an existing piece' }).check();
+		}).toPass({ timeout: 10_000 });
+		await expect(page.getByRole('combobox', { name: 'Variant of' })).toBeVisible();
+		await page.getByRole('button', { name: 'Remove front.png' }).click();
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(dateInput(page)).toHaveValue('');
+
+		await expect(async () => {
+			await page.getByRole('radio', { name: 'New piece' }).check();
+		}).toPass({ timeout: 10_000 });
+		await expect(sourceInput(page)).toHaveValue(X_POST_2);
+		await expect(dateInput(page)).toHaveValue('2026-03-05');
 		await expect(page.locator('#source-lookup-tag')).toHaveText('From lookup');
+	});
+
+	// The removal emptied both fields, and the remaining file's post has a URL
+	// but no date. The way back fills the URL, and the date is still one the
+	// removal cleared: the panel must not say it was left as it was.
+	test("the way back to a new set still says the removal cleared a date the remaining file's post lacks", async ({
+		page
+	}) => {
+		await stubLookup(page, matchedBody());
+		await twoDoneTiles(page);
+		await tileLookup(page).nth(0).click();
+		await expect(dateInput(page)).toHaveValue('2026-03-04');
+
+		await page.unroute('**/api/admin/artist-lookup');
+		await stubLookup(page, xMatchBody({ ...SECOND_POST, postedAt: null }));
+		await tileLookup(page).nth(1).click();
+		await expect(page.locator('.tile-result')).toBeVisible();
+
+		await expect(async () => {
+			await page.getByRole('radio', { name: 'Add as variants of an existing piece' }).check();
+		}).toPass({ timeout: 10_000 });
+		await expect(page.getByRole('combobox', { name: 'Variant of' })).toBeVisible();
+		await page.getByRole('button', { name: 'Remove front.png' }).click();
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(dateInput(page)).toHaveValue('');
+
+		await expect(async () => {
+			await page.getByRole('radio', { name: 'New piece' }).check();
+		}).toPass({ timeout: 10_000 });
+		await expect(sourceInput(page)).toHaveValue(X_POST_2);
+		await expect(dateInput(page)).toHaveValue('');
+		await expect(panel(page)).toContainText(
+			'Sona filled the source post URL from the Twitter post and cleared the commissioned date the last lookup filled, because that post has no date.'
+		);
+		await expect(panel(page)).not.toContainText('left the commissioned date as it was');
+		// The live region says the same: the operator never touched the date.
+		await expect(page.locator(LIVE_REGION)).toContainText(
+			'cleared the commissioned date the last lookup filled'
+		);
+
+		// A second round trip with nothing changed: the panel still draws the
+		// record, but the live region does not report the same clear again.
+		await expect(async () => {
+			await page.getByRole('radio', { name: 'Add as variants of an existing piece' }).check();
+		}).toPass({ timeout: 10_000 });
+		await expect(page.getByRole('combobox', { name: 'Variant of' })).toBeVisible();
+		await expect(async () => {
+			await page.getByRole('radio', { name: 'New piece' }).check();
+		}).toPass({ timeout: 10_000 });
+		await expect(sourceInput(page)).toHaveValue(X_POST_2);
+		await expect(panel(page)).toContainText('cleared the commissioned date the last lookup filled');
+		await expect(page.locator(LIVE_REGION)).toContainText('Sona filled the source post URL');
+		await expect(page.locator(LIVE_REGION)).not.toContainText('cleared the commissioned date');
+	});
+
+	// The same way back, with a date typed into the emptied field and deleted
+	// again before it. The empty date is the operator's from then on, so neither
+	// the panel nor the live region may say Sona cleared it.
+	test('the way back to a new set keeps a date the operator emptied after the removal as theirs', async ({
+		page
+	}) => {
+		await stubLookup(page, matchedBody());
+		await twoDoneTiles(page);
+		await tileLookup(page).nth(0).click();
+		await expect(dateInput(page)).toHaveValue('2026-03-04');
+
+		await page.unroute('**/api/admin/artist-lookup');
+		await stubLookup(page, xMatchBody({ ...SECOND_POST, postedAt: null }));
+		await tileLookup(page).nth(1).click();
+		await expect(page.locator('.tile-result')).toBeVisible();
+
+		await expect(async () => {
+			await page.getByRole('radio', { name: 'Add as variants of an existing piece' }).check();
+		}).toPass({ timeout: 10_000 });
+		await expect(page.getByRole('combobox', { name: 'Variant of' })).toBeVisible();
+		await page.getByRole('button', { name: 'Remove front.png' }).click();
+		await expect(sourceInput(page)).toHaveValue('');
+		await expect(dateInput(page)).toHaveValue('');
+
+		await dateInput(page).fill('2020-01-02');
+		await dateInput(page).fill('');
+
+		await expect(async () => {
+			await page.getByRole('radio', { name: 'New piece' }).check();
+		}).toPass({ timeout: 10_000 });
+		await expect(sourceInput(page)).toHaveValue(X_POST_2);
+		await expect(dateInput(page)).toHaveValue('');
+		await expect(page.locator(LIVE_REGION)).toContainText('Sona filled the source post URL');
+		await expect(panel(page)).not.toContainText('cleared the commissioned date');
+		await expect(page.locator(LIVE_REGION)).not.toContainText('cleared the commissioned date');
 	});
 
 	// The declined-duplicate path used to drop the tile with a bare array filter,
@@ -5435,7 +6918,6 @@ test.describe('with a key saved', () => {
 					variantCount: 0,
 					thumbnailUrl: null,
 					artistName: 'Test Artist',
-					uploadedAt: '2026-07-09T00:00:00.000Z',
 					width: 1200,
 					height: 900
 				}

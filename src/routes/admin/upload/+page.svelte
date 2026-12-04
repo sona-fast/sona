@@ -13,12 +13,14 @@
 	import {
 		LOOKUP_RESULT_THREW,
 		clearedLine,
+		joinLines,
 		creditsSeveral,
 		matchHandle,
 		matchHandles,
 		pickPrefillMatch,
 		prefillForResult,
 		autoSelectArtist,
+		withConfirmedPossible,
 		resultKeepsLastPrefill,
 		profileUrlFor,
 		seedColumn,
@@ -391,22 +393,46 @@
 			if (parentIndex >= tiles.length) parentIndex = 0;
 			// The parent itself is gone: the shared fields described it, so
 			// re-derive them from whichever tile the radio landed on. Only in the
-			// new-set mode, where a tile really is the parent. In 'existing' no
-			// tile owns the shared fields and the panel is not even rendered, so
-			// re-deriving would clear a lookup-tagged source URL and date that
-			// survived the flip out of 'new' and write nothing back, erasing them
-			// with none of the announcement returnToNewSet makes. The flip back
-			// to 'new' goes through returnToNewSet, which re-derives them there.
+			// new-set mode, where a tile really is the parent and the panel under
+			// the fields says what the move emptied. In 'existing' no tile is the
+			// parent and the panel is not rendered, so the block below takes out
+			// what the removed file's lookup left and says so itself.
 			if (groupMode !== 'existing') pickParent(parentIndex);
 		}
-		// The artist a lookup selected describes the file that lookup read. The
-		// new-set mode takes it out through pickParent above. Outside a new set
-		// nothing is re-derived, so without this the removed file's artist stays
-		// selected and saves with the piece. Said out loud because the panel is
-		// not rendered in this mode. The source URL and date are left alone.
-		if (groupMode === 'existing' && artistTagged && key === artistOwnerKey) {
-			dropLookupArtist();
-			announcer.say(m.admin_lookup_status_artist_moved());
+		// What a lookup put on the form describes the file that lookup read: the
+		// source post URL and commissioned date it filled, and the artist it
+		// selected. The new-set mode takes them out through pickParent above.
+		// Outside a new set nothing is re-derived, and the two fields and the
+		// select are still on the form and still submitted, so left alone the
+		// removed file's post, date and artist save with the files that remain.
+		// They go here, at the removal, and not on the way back to a new piece:
+		// the operator can save without ever going back. Only what is still
+		// tagged goes. A field the operator typed over, or an artist they picked,
+		// is theirs and stays.
+		if (groupMode === 'existing') {
+			const artistWasTagged = artistTagged;
+			const ownsPrefill = key === prefillOwnerKey;
+			// The reset below lets go of "Using {name}" with the result. An artist
+			// the operator picked stays in the select, so the label stays with it,
+			// or a new set shows "Use {name}" over a select that already holds them.
+			const held = appliedArtist;
+			const emptied = ownsPrefill ? resetSharedPrefill() : {};
+			if (held && !artistTagged && Number(selectedArtistId) === held.id) appliedArtist = held;
+			if (artistTagged && key === artistOwnerKey) dropLookupArtist();
+			// Kept for the panel, which draws it beside the artist sentence if the
+			// operator goes back to a new piece. resetSharedPrefill has lowered the
+			// latches that would drop it. Only when this file's lookup filled the
+			// fields: any other removal emptied nothing, and the record of an
+			// earlier removal that did is still the panel's to draw.
+			if (ownsPrefill) {
+				sharedCleared = emptied;
+				saidCarriedClear = null;
+			}
+			// One sentence for the whole removal: the panel is not rendered in this
+			// mode, so the live region is the only thing that says why the fields
+			// went blank, and a second say() would overwrite the first (4.1.3).
+			const said = clearedLine(emptied, {}, { artist: artistWasTagged && !artistTagged }) ?? '';
+			if (said) announcer.say(said);
 		}
 	}
 
@@ -509,6 +535,10 @@
 			}
 			return;
 		}
+		// An artist added from a possible match accepts that match, like "Use
+		// {name}" does. The select already holds the new artist as the operator's
+		// own pick, which the fill never replaces.
+		confirmPossible(tile);
 		tile.lookup = { ...tile.lookup, data: withCreatedArtist(tile.lookup.data, artist, seedHandle) };
 		// That swap destroys the button the dialog captured as its opener, so its
 		// onDestroy has nothing connected to restore focus to and the operator
@@ -565,19 +595,22 @@
 	// that keeps the last prefill may only keep its own tile's: another tile's
 	// URL and date describe another file.
 	let prefillOwnerKey: number | null = null;
-	// Held-ness of the source post URL at the moment the prefill ran, beside the
-	// record of what it wrote. Read live, the clash sentence flips as the
-	// operator types: clearing a pasted URL afterwards would make the panel say
-	// Sona left the field empty, which the operator did, not Sona.
-	let sharedUrlHeld = $state(false);
 	// The other half of that record: which of the two fields this result EMPTIED,
 	// because the last lookup filled it and this one has no post or no date to
 	// put back (SONA-220). Without it the status line says a field was left as it
 	// was while the operator watched it go blank (4.1.3).
 	let sharedCleared = $state<LookupCleared>({});
+	// The part of a removal's clear record that a return to a new set has
+	// already announced. The record rides along on every later return, for the
+	// panel to keep drawing, but the live region says it once: a second mode
+	// switch with nothing changed would otherwise report the same clear again.
+	// Not reactive: only returnToNewSet reads it.
+	let saidCarriedClear: LookupCleared | null = null;
 	// Whether the operator has text of their own in each field. Each one rises on
 	// input to its own field, is recomputed against the fields in applyShared when
-	// a result lands, and is lowered in resetSharedPrefill. See sharedEdited.
+	// a result lands, and is lowered in resetSharedPrefill. A write that carries
+	// the cleared record keeps it with that record: see keepingEditLatches and
+	// sharedEdited.
 	let sourceTypedIn = $state(false);
 	let dateTypedIn = $state(false);
 	// Not $state: nothing renders it. See takePendingCleared.
@@ -593,7 +626,8 @@
 	// emptied, and the panel re-attributes their own deletion to Sona (SONA-220).
 	// Each latch lives exactly as long as the cleared record it speaks for: it
 	// rises on input to its own field, and applyShared recomputes it against the
-	// fields as each result lands. See the recompute there for why.
+	// fields as each result lands, except where keepingEditLatches carries it
+	// with the record. See the recompute there for why.
 	const sharedEdited = $derived({
 		sourcePostUrl: !sourceTagged && (sharedFilled.sourcePostUrl !== undefined || sourceTypedIn),
 		commissionedAt: !dateTagged && (sharedFilled.commissionedAt !== undefined || dateTypedIn)
@@ -611,7 +645,8 @@
 	let artistCleared = $state(false);
 	// The tile whose result selected the artist, read only while artistTagged
 	// is up. A parent file removed outside a new set re-derives nothing, so
-	// removeTile checks this to take that file's artist out.
+	// removeTile checks this to take that file's artist out, the way it checks
+	// prefillOwnerKey for the two fields.
 	let artistOwnerKey: number | null = null;
 	// What the New Artist dialog opens prefilled with, when a lookup opened it.
 	// `tileKey` is the tile whose result offered the handle, carried inside the
@@ -689,6 +724,7 @@
 			// returns on a searching tile rather than restarting it, which is also
 			// why the record that move parks in `pendingCleared` survives this.
 			sharedCleared = {};
+			saidCarriedClear = null;
 			resetSharedResult();
 		}
 		// What runLookup settled on, so the catch below can keep this lookup's own
@@ -972,7 +1008,6 @@
 		dateTagged = false;
 		prefillOwnerKey = null;
 		sharedFilled = {};
-		sharedUrlHeld = false;
 		sharedCleared = {};
 		sourceTypedIn = false;
 		dateTypedIn = false;
@@ -984,6 +1019,10 @@
 		// An empty select blocks the save until somebody chooses. applyShared
 		// selects again when the tile the radio landed on has a result that
 		// names one artist. One the operator picked is not tagged and stays.
+		// No artistOwnerKey check: only applyShared stamps it and prefillOwnerKey,
+		// both from the same parent, and only in a new set, where every parent
+		// move runs this reset first. Outside a new set nothing stamps either, so
+		// a tagged artist is always from the file the two fields describe.
 		if (artistTagged) dropLookupArtist();
 		return emptied;
 	}
@@ -1029,11 +1068,6 @@
 		// the value is kept until here rather than blanked when the search started.
 		const ownSource = sourceTagged ? '' : sourcePostUrl;
 		const ownDate = dateTagged ? '' : commissionedAt;
-		// One answer to "is the operator's own URL in that field", read by the
-		// latch recompute just below and by `sharedUrlHeld`, the clash sentence's
-		// snapshot: computed twice, the two could disagree about whose text the
-		// field holds.
-		const sourceHeld = ownSource.trim() !== '';
 		// Each latch is recomputed here, against THIS result, so it describes the
 		// operator's text relative to the record it speaks for. Raised once and
 		// left alone, a latch outlives the cleared record it belongs to: a lookup
@@ -1048,7 +1082,7 @@
 		// URL and deleted again, and then a failure leaves the latch down and the
 		// panel says Sona cleared the URL. That is the accepted trade — the move
 		// did clear it, and the sentence matches the empty field on screen.
-		sourceTypedIn = sourceHeld;
+		sourceTypedIn = ownSource.trim() !== '';
 		dateTypedIn = ownDate.trim() !== '';
 		// What a reset the caller ran took out of the fields, kept raw. A field
 		// the operator has typed into since is handled by the latch above feeding
@@ -1082,7 +1116,6 @@
 			sharedCleared = { ...emptied };
 			return wrote;
 		}
-		sharedUrlHeld = sourceHeld;
 		const fields: LookupFields =
 			next.kind === 'results'
 				? prefillForResult(next.data, { sourcePostUrl: ownSource, commissionedAt: ownDate })
@@ -1237,12 +1270,31 @@
 		// same one back.
 		const heldArtistId = selectedArtistId;
 		const heldTagged = artistTagged;
-		const { wrote, cleared } = onParentChanged(parentIndex);
+		// What a removal outside the new set already emptied rides into the
+		// re-derivation. The reset in it finds those fields empty and untagged, so
+		// without this a result that refills only the URL reads as having left the
+		// date as it was. applyShared drops a flag for a field it refills. A field
+		// the operator typed into since keeps that latch with the flag, before the
+		// lines below read it for the announcement.
+		const carried = { ...sharedCleared };
+		const wrote = keepingEditLatches(() => onParentChanged(parentIndex, sharedCleared).wrote);
+		const cleared = sharedCleared;
+		// What this return reports as cleared: the record, less what an earlier
+		// return already said from the same carried removal. The panel still
+		// draws the whole record; only the live region skips the repeat.
+		const repeat = (field: keyof LookupCleared) => !!saidCarriedClear?.[field] && !!carried[field];
+		const announced: LookupCleared = {
+			sourcePostUrl: cleared.sourcePostUrl && !repeat('sourcePostUrl'),
+			commissionedAt: cleared.commissionedAt && !repeat('commissionedAt')
+		};
 		if (held && Number(selectedArtistId) === held.id) appliedArtist = held;
+		const artistSet =
+			artistTagged && !!appliedArtist && String(selectedArtistId) !== String(heldArtistId);
+		const artistMoved = !artistSet && heldTagged && artistCleared;
 		const artistLine =
-			artistTagged && appliedArtist && String(selectedArtistId) !== String(heldArtistId)
+			artistSet && appliedArtist
 				? m.admin_lookup_status_artist_set({ name: appliedArtist.name })
-				: heldTagged && artistCleared
+				: artistMoved
 					? m.admin_lookup_status_artist_moved()
 					: '';
 		// Exactly one line. The round trip can refill one field and leave the
@@ -1256,16 +1308,16 @@
 			statusLineKind(sharedFilled, {
 				clash: !!data.sourceClash,
 				edited: sharedEdited,
-				urlHeld: sharedUrlHeld,
-				cleared
+				cleared: announced
 			}),
-			site,
-			{ title: data.sourceClash?.title ?? '' }
+			site
 		);
 		const refilledOne =
-			(wrote.sourcePostUrl && cleared.commissionedAt) ||
-			(wrote.commissionedAt && cleared.sourcePostUrl);
+			(wrote.sourcePostUrl && announced.commissionedAt) ||
+			(wrote.commissionedAt && announced.sourcePostUrl);
 		let line: string;
+		// Whether `line` already names the artist this round trip took out.
+		let namesArtist = false;
 		if (refilledOne && mixed) {
 			line = mixed;
 		} else if (wrote.sourcePostUrl && wrote.commissionedAt) {
@@ -1275,14 +1327,16 @@
 		} else if (wrote.commissionedAt) {
 			line = m.admin_lookup_announce_shared_refilled_date();
 		} else {
-			line = clearedLine(cleared, {}) ?? '';
+			// The removal path's one sentence for the fields and the artist.
+			// Read with the edit flags: a field the operator typed into since the
+			// removal is theirs, not one Sona cleared, as the panel already says.
+			line = clearedLine(announced, sharedEdited, { artist: artistMoved }) ?? '';
+			namesArtist = artistMoved;
 		}
 		// The artist joins the same say(): a second one would overwrite the first.
-		const said =
-			line && artistLine
-				? m.admin_lookup_partial_join({ first: line, second: artistLine })
-				: line || artistLine;
+		const said = joinLines(line, namesArtist ? '' : artistLine);
 		if (said) announcer.say(said);
+		if (carried.sourcePostUrl || carried.commissionedAt) saidCarriedClear = carried;
 	}
 
 	/** The parent moved: the shared fields describe whatever the parent is now.
@@ -1292,12 +1346,15 @@
 	 * caller gets the record and picks the one sentence for it. A tile that is
 	 * gone is read as idle: the fields empty with no result on its way, which is
 	 * what applyShared does with a lookup that never ran. */
-	function onParentChanged(index: number): {
+	function onParentChanged(
+		index: number,
+		carried: LookupCleared = {}
+	): {
 		wrote: { sourcePostUrl: boolean; commissionedAt: boolean };
 		cleared: LookupCleared;
 	} {
 		parentIndex = index;
-		const emptied = resetSharedPrefill();
+		const emptied = { ...carried, ...resetSharedPrefill() };
 		const tile = tiles[parentIndex];
 		// A move onto a tile still searching has a result on its way, and that
 		// result calls applyShared again knowing nothing about this move. Held
@@ -1342,7 +1399,41 @@
 		onParentChanged(index);
 	}
 
+	/** Accept a possible match's offer on the parent tile: the click is the
+	 * operator's word that the post shows this piece, so the result counts as
+	 * confident from here and the two fields fill from it under the rules every
+	 * result follows. Nothing was filled when it arrived, but it may have emptied
+	 * what the last lookup filled: that record goes in as the seed, or a date this
+	 * result cleared and the accepted post has none for reads as "left as it was"
+	 * (SONA-220). */
+	function confirmPossible(tile: Tile | null) {
+		if (!tile || tile.lookup.kind !== 'results') return;
+		const confirmed = withConfirmedPossible(tile.lookup.data);
+		if (confirmed === tile.lookup.data) return;
+		tile.lookup = { ...tile.lookup, data: confirmed };
+		if (!isParent(tile.key)) return;
+		// The same result, accepted, with the cleared record it already holds.
+		keepingEditLatches(() => applyShared(tile.lookup, sharedCleared));
+	}
+
+	/** Run a write that carries the cleared record into applyShared, keeping the
+	 * edit latch of each field it does not write. applyShared recomputes each
+	 * latch from the field, so a date the operator typed and deleted since the
+	 * record was made would read as one Sona cleared. A field the write refills
+	 * is the lookup's again; any other keeps the latch it had (SONA-220). */
+	function keepingEditLatches(write: () => { sourcePostUrl: boolean; commissionedAt: boolean }) {
+		const typed = { sourcePostUrl: sourceTypedIn, commissionedAt: dateTypedIn };
+		const wrote = write();
+		if (!wrote.sourcePostUrl && typed.sourcePostUrl) sourceTypedIn = true;
+		if (!wrote.commissionedAt && typed.commissionedAt) dateTypedIn = true;
+		return wrote;
+	}
+
 	function useLookupArtist(artist: { id: number; name: string }) {
+		// "Use {name}" on a possible match fills the form from that post too.
+		// Before the select is set below: the fill selects the artist as a
+		// lookup's pick, and this click makes it the operator's.
+		confirmPossible(parentTile);
 		// The options were built when the page loaded. An artist created in another
 		// tab since then comes back as a candidate with no option of their own, so
 		// the button would flip to "Using {name}" over an empty select and the save
@@ -1414,6 +1505,7 @@
 		// record left standing kept the panel open as a bordered card holding the
 		// sentence after the operator asked for it to go (SONA-220).
 		sharedCleared = {};
+		saidCarriedClear = null;
 		artistCleared = false;
 		if (options.focus !== false) focusLookupOrigin();
 	}
@@ -1436,7 +1528,7 @@
 	function unansweredTileLine(data: Parameters<typeof unansweredNotice>[0]): string | null {
 		const notice = unansweredNotice(data);
 		if (!notice) return null;
-		return notice.rest ? m.admin_lookup_partial_join({ first: notice.lead, second: notice.rest }) : notice.lead;
+		return joinLines(notice.lead, notice.rest);
 	}
 
 	/** Everything a variant tile shows from its own result. One guard and one
@@ -1988,7 +2080,6 @@
 				filled={sharedFilled}
 				edited={sharedEdited}
 				cleared={sharedCleared}
-				sourceUrlHeld={sharedUrlHeld}
 				{appliedArtist}
 				artistSelected={artistTagged}
 				{artistCleared}
