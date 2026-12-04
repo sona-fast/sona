@@ -2067,6 +2067,9 @@ test.describe('with a key saved', () => {
 		await pill(page).click();
 		await expect(footerButtons(page)).toHaveText(['Add kuttoya as a new artist', 'Close']);
 		await expect(panel(page).getByRole('button', { name: /Avatar Artist/ })).toHaveCount(0);
+		// The confident footer hides the possible offer's button either way; the
+		// check line is what would show if the offer were still made.
+		await expect(panel(page).locator('#lookup-possible-check')).toHaveCount(0);
 		await expect(page.locator('select[name="artistId"]')).toHaveValue('');
 		await expect(sourceInput(page)).toHaveValue(POST_URL);
 	});
@@ -2699,6 +2702,58 @@ test.describe('with a key saved', () => {
 			body: await panel(page).screenshot(),
 			contentType: 'image/png'
 		});
+	});
+
+	// Which post is already a source has to be readable from the panel: the
+	// FurAffinity post sits with the piece, and the Twitter post the same search
+	// found goes under its own label instead of a third row in one list.
+	test('a clash keeps the gallery post with the piece and labels the other posts', async ({
+		page
+	}, testInfo) => {
+		const body = matchedBody({ sourceClash: sourceClash(1, 'Test Image') });
+		body.matches.push({
+			site: 'Twitter',
+			siteId: '4242',
+			handles: ['kuttoya'],
+			distance: 2,
+			band: 'strong',
+			postedAt: '2026-03-05T10:00:00Z',
+			rating: 'general',
+			postUrl: 'https://twitter.com/kuttoya/status/4242'
+		});
+		await stubLookup(page, body);
+		await oneDoneTile(page);
+		await pill(page).click();
+		await expect(panel(page).locator('.lookup-eyebrow')).toHaveText('Source already in your gallery');
+
+		const groups = panel(page).locator('ul.match-list');
+		await expect(groups).toHaveCount(2);
+		const first = groups.nth(0).locator(':scope > li');
+		await expect(first).toHaveCount(2);
+		await expect(first.nth(0)).toContainText('In your gallery: Test Image');
+		await expect(first.nth(1)).toContainText('kuttoya on FurAffinity');
+
+		const others = panel(page).getByRole('list', { name: 'Other matches' });
+		await expect(others).toBeVisible();
+		await expect(others.locator(':scope > li')).toHaveCount(1);
+		await expect(others).toContainText('kuttoya on Twitter');
+		await expect(others.getByRole('link', { name: /View post/ })).toHaveAttribute(
+			'href',
+			'https://twitter.com/kuttoya/status/4242'
+		);
+		// Written to the output folder, so a passing run keeps it to look at.
+		const shot = testInfo.outputPath('clash-other-matches.png');
+		await panel(page).screenshot({ path: shot });
+		await testInfo.attach('clash-other-matches', { path: shot, contentType: 'image/png' });
+
+		// Without a clash the same two posts are one list with no label.
+		await stubLookup(page, { ...body, sourceClash: null });
+		await panel(page).getByRole('button', { name: 'Close' }).click();
+		await pill(page).click();
+		await expect(panel(page).locator('.lookup-eyebrow')).not.toHaveText('Source already in your gallery');
+		await expect(panel(page).locator('ul.match-list')).toHaveCount(1);
+		await expect(panel(page).locator('ul.match-list > li')).toHaveCount(2);
+		await expect(panel(page).getByText('Other matches')).toHaveCount(0);
 	});
 
 	// The edit page never sets the artist itself, so under a clash the click is

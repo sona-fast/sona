@@ -2137,6 +2137,7 @@
 	"admin_lookup_clash_eyebrow": "Source already in your gallery",
 	"admin_lookup_clash_body": "If this is a new version, add it as a variant.",
 	"admin_lookup_clash_piece_sr": "In your gallery:",
+	"admin_lookup_clash_other_matches": "Other matches",
 	"admin_lookup_variants": [
 		{
 			"declarations": [

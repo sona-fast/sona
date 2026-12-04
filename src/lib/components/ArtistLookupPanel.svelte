@@ -144,6 +144,13 @@
 	const crossSite = $derived(data ? isCrossSiteAmbiguity(data) : false);
 	const nameHits = $derived(data ? nameMatchArtists(data) : []);
 	const clash = $derived(data?.sourceClash ?? null);
+	// Under a clash the post the endpoint checked is the prefill row: the
+	// confident one, or the possible one once its offer is accepted. It sits with
+	// the piece it is already the source of; any other post goes under its own
+	// heading, so the operator can tell which post the eyebrow is about.
+	const clashPost = $derived(clash && prefill ? prefill : null);
+	const mainRows = $derived(data ? (clashPost ? [clashPost] : data.matches) : []);
+	const otherRows = $derived(data && clashPost ? data.matches.filter((x) => x !== clashPost) : []);
 	// The one account the possible rows name, when no confident row offers
 	// anybody. The button is all it does: the pages fill the form from that post
 	// only once the operator clicks, and the result then reads as confident.
@@ -534,49 +541,64 @@
 							</span>
 						</li>
 					{/if}
-					{#each data.matches as match (matchKey(match))}
-						{@const handles = matchHandles(match)}
-						<li class="match-row">
-							<!-- The brand mark, decorative: the line beside it names the site
-							     in words. Weasyl and e621 have no mark here, so they get the
-							     neutral globe rather than two letters of their name. -->
-							<span class="match-site" aria-hidden="true">
-								{#if match.site === 'FurAffinity'}
-									<FurAffinityIcon size={14} />
-								{:else if match.site === 'Twitter'}
-									<TwitterIcon size={14} />
-								{:else if match.site === 'Bluesky'}
-									<BlueskyIcon size={14} />
-								{:else}
-									<Globe size={14} />
-								{/if}
-							</span>
-							<span class="match-id">
-								{#if matchWhoKind(match) === 'mentioned'}
-									<span class="match-who">{m.admin_lookup_match_credited({ handles })}</span>
-								{:else if matchWhoKind(match) === 'mentioned_unnamed'}
-									<!-- Not "Unknown poster": the poster is the operator, and the row
-									     stands for an account they mentioned whose handle did not resolve. -->
-									<span class="match-who muted">{m.admin_lookup_match_credited_unknown()}</span>
-								{:else if handles}
-									<span class="match-who">{m.admin_lookup_match_line({ handles, site: siteLabel(match.site) })}</span>
-								{:else}
-									<span class="match-who muted">{m.admin_lookup_match_unknown({ site: siteLabel(match.site) })}</span>
-								{/if}
-								<span class="match-meta"
-									>{#each metaFor(match) as part, i}{#if i}{' · '}{/if}<span class="meta-part"
-											>{part}</span
-										>{/each}</span
-								>
-							</span>
-							<a class="match-link" href={match.postUrl} target="_blank" rel="noopener noreferrer">
-								{m.admin_lookup_view_post()}<ExternalLink size={12} aria-hidden="true" /><span class="sr-only"
-									>{m.admin_lookup_view_post_site({ site: siteLabel(match.site) })}</span
-								>
-							</a>
-						</li>
+					{#each mainRows as match (matchKey(match))}
+						{@render matchRow(match)}
 					{/each}
 				</ul>
+				<!-- Posts beside the one already in the gallery: still evidence about
+				     the artist, so they stay on screen, but under their own label so the
+				     eyebrow plainly belongs to the piece and its post above. -->
+				{#if otherRows.length}
+					<p class="other-matches-head" id="lookup-other-matches">{m.admin_lookup_clash_other_matches()}</p>
+					<ul class="match-list with-piece" aria-labelledby="lookup-other-matches">
+						{#each otherRows as match (matchKey(match))}
+							{@render matchRow(match)}
+						{/each}
+					</ul>
+				{/if}
+
+				{#snippet matchRow(match: LookupMatch)}
+					{@const handles = matchHandles(match)}
+					<li class="match-row">
+						<!-- The brand mark, decorative: the line beside it names the site
+						     in words. Weasyl and e621 have no mark here, so they get the
+						     neutral globe rather than two letters of their name. -->
+						<span class="match-site" aria-hidden="true">
+							{#if match.site === 'FurAffinity'}
+								<FurAffinityIcon size={14} />
+							{:else if match.site === 'Twitter'}
+								<TwitterIcon size={14} />
+							{:else if match.site === 'Bluesky'}
+								<BlueskyIcon size={14} />
+							{:else}
+								<Globe size={14} />
+							{/if}
+						</span>
+						<span class="match-id">
+							{#if matchWhoKind(match) === 'mentioned'}
+								<span class="match-who">{m.admin_lookup_match_credited({ handles })}</span>
+							{:else if matchWhoKind(match) === 'mentioned_unnamed'}
+								<!-- Not "Unknown poster": the poster is the operator, and the row
+								     stands for an account they mentioned whose handle did not resolve. -->
+								<span class="match-who muted">{m.admin_lookup_match_credited_unknown()}</span>
+							{:else if handles}
+								<span class="match-who">{m.admin_lookup_match_line({ handles, site: siteLabel(match.site) })}</span>
+							{:else}
+								<span class="match-who muted">{m.admin_lookup_match_unknown({ site: siteLabel(match.site) })}</span>
+							{/if}
+							<span class="match-meta"
+								>{#each metaFor(match) as part, i}{#if i}{' · '}{/if}<span class="meta-part"
+										>{part}</span
+									>{/each}</span
+							>
+						</span>
+						<a class="match-link" href={match.postUrl} target="_blank" rel="noopener noreferrer">
+							{m.admin_lookup_view_post()}<ExternalLink size={12} aria-hidden="true" /><span class="sr-only"
+								>{m.admin_lookup_view_post_site({ site: siteLabel(match.site) })}</span
+							>
+						</a>
+					</li>
+				{/snippet}
 
 				<!-- Directly under the rows it is about and above the offer, clash or
 				     not: the outcome is unchanged and nothing is applied until the
@@ -1238,6 +1260,14 @@
 	}
 	/* The sentence follows the list here, where every other lead sits above
 	   it, so its space goes on top. */
+	/* The label over the other posts under a clash: muted, like the row meta,
+	   with the list gap above it so the two groups read apart. */
+	.other-matches-head {
+		margin: 16px 0 6px;
+		font-size: 12px;
+		font-weight: 600;
+		color: var(--muted-foreground);
+	}
 	.lookup-lead.clash-body {
 		margin: 12px 0 0;
 	}

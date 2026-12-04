@@ -1665,6 +1665,7 @@
 	"admin_lookup_clash_eyebrow": "投稿元がギャラリーにすでにあります",
 	"admin_lookup_clash_body": "別バージョンなら、バリエーションとして追加してください。",
 	"admin_lookup_clash_piece_sr": "ギャラリー内:",
+	"admin_lookup_clash_other_matches": "ほかの一致",
 	"admin_lookup_variants": "バリエーション{count}件",
 	"admin_lookup_clash_dimensions": "{width} × {height}",
 	"admin_lookup_clash_add_variant": "バリエーションとして追加",
