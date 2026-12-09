@@ -2612,5 +2612,19 @@
 	"admin_commissions_pick_error_linked": "This entry already has a piece. Reload the page to see it.",
 	"admin_commissions_pick_error_none": "Pick a piece first.",
 	"admin_commissions_link_piece_failed": "Couldn't link the piece. Try again.",
-	"admin_commissions_unlink_failed": "Couldn't unlink the piece. Try again."
+	"admin_commissions_unlink_failed": "Couldn't unlink the piece. Try again.",
+	"admin_source_clash_title_one": "Another piece already uses this source link",
+	"admin_source_clash_title_other": "{count} other pieces already use this source link",
+	"admin_source_clash_link_sr": "Source link:",
+	"admin_source_clash_body_add_one": "Open the piece in a new tab to check it. If it's the same art, add this as a variant of it, or fix the source link on one of them.",
+	"admin_source_clash_body_add_other": "Open each piece in a new tab to check it. One post can hold several different pieces, so this may be fine. If it's the same art as one of them, add this as a variant of it, or fix the source link on one of them.",
+	"admin_source_clash_body_make_one": "Open the piece in a new tab to check it. If it's the same art, make this image a variant of it, or fix the source link on one of them.",
+	"admin_source_clash_body_make_other": "Open each piece in a new tab to check it. One post can hold several different pieces, so this may be fine. If it's the same art as one of them, make this image a variant of it, or fix the source link on one of them.",
+	"admin_source_clash_body_fix_one": "Open the piece in a new tab to check it. If it's the same art, fix the source link on one of them.",
+	"admin_source_clash_body_fix_other": "Open each piece in a new tab to check it. One post can hold several different pieces, so this may be fine. If it's the same art as one of them, fix the source link on one of them.",
+	"admin_source_clash_added": "Added {date}",
+	"admin_source_clash_make_variant": "Make this a variant",
+	"admin_source_clash_variant_of_sr": "of {title}",
+	"admin_source_clash_keep_editing": "Keep editing",
+	"admin_source_clash_save_anyway": "Save anyway"
 }

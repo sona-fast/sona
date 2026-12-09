@@ -90,6 +90,25 @@ npm run setup
 
 Deploy from CI by pushing to `main`, not with a local `wrangler pages deploy`.
 
+## Read before upgrading: saving checks for a duplicate source link (SONA-245)
+
+When you save a piece on the upload page or the edit page, Sona now checks
+whether another piece already uses the same source link. If one does, a dialog
+lists those pieces, and you pick **Save anyway** or **Keep editing**.
+
+When the source link is a Bluesky post, Sona may ask Bluesky's public API which
+account the link names, so a post saved under a handle matches the same post
+saved under its DID. Sona asks at most once per save, and only when another
+piece's link names the same post under a different handle or DID. If Bluesky
+doesn't answer within 3 seconds, Sona compares the links as written.
+
+The built-in privacy policy describes this already. If you pasted your own
+privacy text in Settings, Legal, **it was not updated**. In your privacy
+policy's list of feature integrations, replace your FuzzySearch and Skyseek
+entry with this one:
+
+- `FuzzySearch and Skyseek (finding where a piece was posted; when the site owner asks for a lookup, a copy of that image is sent to both, including images not published on this site, and Skyseek also receives this site's hostname with each lookup; during a lookup, the site asks Bluesky for the current handles of the accounts that posted a match; when the site owner saves a piece whose source link is a Bluesky post, the site may also ask Bluesky which account the link names, to check for other pieces saved with the same post)`
+
 ## Read before upgrading: the artist lookup also searches Bluesky (SONA-243)
 
 **Look up artist** now sends the image to two services at once: FuzzySearch, as
@@ -106,7 +125,7 @@ privacy text in Settings, Legal, **it was not updated**, and your policy won't
 mention a service your site now sends images to. In your privacy policy's list
 of feature integrations, replace your FuzzySearch entry with this one:
 
-- `FuzzySearch and Skyseek (finding where a piece was posted; when the site owner asks for a lookup, a copy of that image is sent to both, including images not published on this site, and Skyseek also receives this site's hostname with each lookup; during a lookup, the site asks Bluesky for the current handles of the accounts that posted a match)`
+- `FuzzySearch and Skyseek (finding where a piece was posted; when the site owner asks for a lookup, a copy of that image is sent to both, including images not published on this site, and Skyseek also receives this site's hostname with each lookup; during a lookup, the site asks Bluesky for the current handles of the accounts that posted a match; when the site owner saves a piece whose source link is a Bluesky post, the site may also ask Bluesky which account the link names, to check for other pieces saved with the same post)`
 
 ## Nothing to do: two more themes (SONA-227)
 

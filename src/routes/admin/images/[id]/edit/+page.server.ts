@@ -1,6 +1,7 @@
 import { error, fail, redirect } from '@sveltejs/kit';
 import { getDb } from '$lib/server/db';
 import { checkUnhide, clearKeepPrivate } from '$lib/server/artist-visibility';
+import { checkSourceClash } from '$lib/server/source-clash';
 import { images, artists, collections, tags, imageTags, characters, imageCharacters, commissions } from '$lib/server/db/schema';
 import { eq, and, isNull, ne } from 'drizzle-orm';
 import { resolveAvatarUrl } from '$lib/server/avatar';
@@ -217,6 +218,14 @@ export const actions = {
 				if (linked) return fail(400, { error: m.admin_image_linked_cannot_be_variant() });
 			}
 		}
+
+		// Another piece already using this source link is likely the same art, so
+		// ask before saving, on every save, changed link or not (SONA-245). Before
+		// the artist below is created, so a refused save writes nothing. The piece's
+		// own set is the one this save leaves it in: the parent it's being made a
+		// variant of, or the piece itself.
+		const sourceClash = await checkSourceClash(db, data, sourcePostUrl, { root: parentImageId ?? id, id });
+		if (sourceClash) return sourceClash;
 
 		// Resolve or create artist
 		let resolvedArtistId: number;
