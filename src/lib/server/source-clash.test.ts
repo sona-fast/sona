@@ -171,9 +171,9 @@ describe('checkSourceClash', () => {
 				(20, 'Pool party, page 3', 'https://cdn/20.png', '${url}', NULL);
 		`);
 		const result = await checkSourceClash(db, form(), url, { root: null }, noFetch());
-		// 5 before 3: the order is the first matching row's, and 3's set first
-		// matches at its variant 8.
-		expect(pieces(result)).toEqual([5, 3, 20]);
+		// The pieces' own ids, though 3's set only matches at its variants, 8 and 9,
+		// which come after piece 5.
+		expect(pieces(result)).toEqual([3, 5, 20]);
 		expect(result?.data.sourceClash.pieces.find((p) => p.imageId === 3)).toMatchObject({
 			title: 'Pool party',
 			variantCount: 2,

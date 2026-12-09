@@ -100,14 +100,14 @@ export async function sourceTargets(
 
 /**
  * One entry per variant set among `matched` (rows from matchSourceRows), in the
- * order of each set's first matching row, describing the set's root: what the
+ * order of the root's id, describing the set's root: what the
  * owner needs to recognize the piece. A failed variant count leaves the counts
  * unknown (null) rather than failing: the duplicate is already known.
  */
 export async function describeDuplicates(db: Database, matched: SourceRow[]): Promise<SourceDuplicate[]> {
 	const firstByRoot = new Map<number, SourceRow>();
 	for (const row of matched) if (!firstByRoot.has(rootOf(row))) firstByRoot.set(rootOf(row), row);
-	const rootIds = [...firstByRoot.keys()];
+	const rootIds = [...firstByRoot.keys()].sort((a, b) => a - b);
 	if (rootIds.length === 0) return [];
 
 	const roots = new Map(
