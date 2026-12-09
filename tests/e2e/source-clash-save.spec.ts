@@ -200,6 +200,46 @@ test('upload: two other pieces are listed in id order, and Save anyway then Make
 	await expect(imageRows(page, title)).toHaveCount(1);
 });
 
+// CodeRabbit on #541: the answer is for the link the 409 named. A link edited
+// behind the dialog must be checked again, not saved on the old answer.
+test('upload: Save anyway after the link changed behind the dialog checks the new link', async ({ page, baseURL }) => {
+	await loginRetrying(page, PASSWORD);
+	await page.waitForLoadState('load');
+	const fox = await artist(page, 'Clash Edited');
+	const linkA = freshLink();
+	const linkB = freshLink();
+	const titleA = `Edited A ${Date.now()}`;
+	const titleB = `Edited B ${Date.now()}`;
+	await piece(page, baseURL!, { title: titleA, artistId: String(fox.id), sourcePostUrl: linkA });
+	await piece(page, baseURL!, { title: titleB, artistId: String(fox.id), sourcePostUrl: linkB });
+
+	const title = `Edited new ${Date.now()}`;
+	await fillUpload(page, { title, artist: fox.name, link: linkA });
+	const dialog = page.getByRole('dialog', { name: ONE });
+	await page.getByRole('button', { name: 'Upload Artwork' }).click();
+	await expect(dialog).toBeVisible();
+	await expect(dialog.getByRole('link', { name: new RegExp(titleA) })).toBeVisible();
+
+	// The field sits behind the modal, so it's set the way typing would set it.
+	await page.evaluate((link) => {
+		const field = document.querySelector<HTMLInputElement>('input[name="sourcePostUrl"]')!;
+		field.value = link;
+		field.dispatchEvent(new Event('input', { bubbles: true }));
+	}, linkB);
+	await dialog.getByRole('button', { name: 'Save anyway' }).click();
+
+	// Asked again, about B and the piece that uses it, and nothing saved yet.
+	await expect(dialog.getByRole('link', { name: new RegExp(titleB) })).toBeVisible();
+	await expect(dialog).toContainText(linkB);
+	await expect(page).toHaveURL(/\/admin\/upload$/);
+
+	// Answering for B saves, with B.
+	await dialog.getByRole('button', { name: 'Save anyway' }).click();
+	await expect(page).toHaveURL(/\/admin\/images$/);
+	await gotoRetrying(page, '/admin/images?sort=uploaded&dir=desc');
+	await expect(imageRows(page, title)).toHaveCount(1);
+});
+
 test('edit: Make this a variant fills only the empty fields, and the save then goes through', async ({
 	page,
 	baseURL

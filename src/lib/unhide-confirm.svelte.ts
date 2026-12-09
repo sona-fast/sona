@@ -15,12 +15,22 @@ import type { ActionResult } from '@sveltejs/kit';
  * it again. The answers last until the save ends: any result that asks nothing
  * (it saved, or failed for another reason) and any cancel clear them, so a later
  * save, after the owner has changed the form, asks again.
+ *
+ * An answer is about what the 409 saw. The owner can edit the form while the
+ * request is out, or behind a later question, so `stillHolds[key]` says
+ * whether the form as it is now still matches that payload. An answer that no
+ * longer holds isn't sent, and the server checks again. Keys without one
+ * always hold.
  */
-export function createSaveConfirm<K extends string>(asks: Record<K, string>) {
+export function createSaveConfirm<K extends string>(
+	asks: Record<K, string>,
+	options: { stillHolds?: Partial<Record<K, (form: HTMLFormElement, data: unknown) => boolean>> } = {}
+) {
 	let pending = $state<{ form: HTMLFormElement; submitter: HTMLElement | null; key: K; data: unknown } | null>(
 		null
 	);
-	let answered = new Set<string>();
+	/** Each answer so far, by its field, with the payload it answered. */
+	let answered = new Map<string, { key: K; data: unknown }>();
 	const keys = Object.keys(asks) as K[];
 	return {
 		/** The open question's payload when it is `key`, else null. */
@@ -31,7 +41,7 @@ export function createSaveConfirm<K extends string>(asks: Record<K, string>) {
 			const data = result.type === 'failure' ? (result.data as Record<string, unknown> | undefined) : undefined;
 			const key = data ? keys.find((k) => data[k] != null) : undefined;
 			if (!key) {
-				answered = new Set();
+				answered = new Map();
 				return false;
 			}
 			pending = { form, submitter, key, data: data![key] };
@@ -41,10 +51,14 @@ export function createSaveConfirm<K extends string>(asks: Record<K, string>) {
 			const p = pending;
 			pending = null;
 			if (!p) return;
-			answered.add(asks[p.key]);
+			answered.set(asks[p.key], { key: p.key, data: p.data });
+			for (const [name, answer] of answered) {
+				const holds = options.stillHolds?.[answer.key];
+				if (holds && !holds(p.form, answer.data)) answered.delete(name);
+			}
 			// The enhance handler reads the form's fields when the submit event
 			// fires, so the fields only have to exist for requestSubmit.
-			const fields = [...answered].map((name) => {
+			const fields = [...answered.keys()].map((name) => {
 				const field = document.createElement('input');
 				field.type = 'hidden';
 				field.name = name;
@@ -60,7 +74,7 @@ export function createSaveConfirm<K extends string>(asks: Record<K, string>) {
 		cancel(options: { focus?: boolean } = {}) {
 			const p = pending;
 			pending = null;
-			answered = new Set();
+			answered = new Map();
 			if (options.focus === false) return;
 			// A submit button the page disables while the request is out loses
 			// focus, so the dialog's own focus return finds nothing to go back to.

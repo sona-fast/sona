@@ -3,7 +3,13 @@
 	import UnhideArtistDialog from '$lib/components/UnhideArtistDialog.svelte';
 	import SourceClashDialog from '$lib/components/SourceClashDialog.svelte';
 	import { createSaveConfirm } from '$lib/unhide-confirm.svelte';
-	import { variantBlockReason, variantFill, type SourceClashRefusal, type SourceDuplicate } from '$lib/source-clash';
+	import {
+		sourceClashStillHolds,
+		variantBlockReason,
+		variantFill,
+		type SourceClashRefusal,
+		type SourceDuplicate
+	} from '$lib/source-clash';
 	import { tick, untrack } from 'svelte';
 	import { Loader2, Search } from 'lucide-svelte';
 	import TagSuggestions from '$lib/components/TagSuggestions.svelte';
@@ -40,7 +46,15 @@
 	// A save asks first when another piece already uses its source link
 	// (SONA-245), and when it would publish a Keep private artist (SONA-236).
 	// One record for both, so answering the second keeps the first answer.
-	const asks = createSaveConfirm({ sourceClash: 'confirmSourceClash', confirmUnhide: 'confirmUnhide' });
+	const asks = createSaveConfirm(
+		{ sourceClash: 'confirmSourceClash', confirmUnhide: 'confirmUnhide' },
+		{
+			stillHolds: {
+				sourceClash: (form, data) =>
+					sourceClashStillHolds(String(new FormData(form).get('sourcePostUrl') ?? ''), data)
+			}
+		}
+	);
 	const unhideNames = $derived.by(() => {
 		const names = asks.data('confirmUnhide');
 		return Array.isArray(names) ? names.map(String) : null;

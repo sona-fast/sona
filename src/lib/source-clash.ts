@@ -31,6 +31,29 @@ export interface SourceClashRefusal {
 /** The form field that says the owner chose "Save anyway". */
 export const CONFIRM_SOURCE_CLASH = 'confirmSourceClash';
 
+/**
+ * Whether a "Save anyway" still answers the 409 it was given: the source field
+ * as it is now becomes the same link the server checked (`refusal.url`). The
+ * owner can edit the field while the save is out or behind a second question,
+ * and an answer for the old link must not skip the check for the new one.
+ *
+ * Mirrors what sanitizeUrl does to the field before the check: C0 controls
+ * and DEL stripped, trimmed, and https:// added to a link typed without a
+ * scheme. It has to, or an unchanged link typed without https:// would never
+ * match and every Save anyway would ask again. Anything else counts as
+ * changed, which costs one more ask.
+ */
+export function sourceClashStillHolds(currentValue: string, refusal: unknown): boolean {
+	const url = refusal && typeof refusal === 'object' ? (refusal as { url?: unknown }).url : undefined;
+	if (typeof url !== 'string' || !url) return false;
+	const cleaned = currentValue.replace(/[\u0000-\u001F\u007F]/g, '').trim();
+	if (!cleaned) return false;
+	const lower = cleaned.toLowerCase();
+	const rootRelative = cleaned.startsWith('/') && !cleaned.startsWith('//') && !cleaned.startsWith('/\\');
+	const hasScheme = lower.startsWith('http://') || lower.startsWith('https://');
+	return (rootRelative || hasScheme ? cleaned : `https://${cleaned}`) === url;
+}
+
 /** Why the edit page's "Make this a variant" can't apply to the piece being
  * edited, or null when it can. Each reason is one the save refuses: a piece
  * with variants of its own, and, for a piece that isn't a variant yet, one
