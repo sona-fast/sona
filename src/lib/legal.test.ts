@@ -329,3 +329,21 @@ describe('LEGAL_DEFAULTS_UPDATED tracks the default text', () => {
 		).toBe(RECORDED_UPDATED);
 	});
 });
+
+describe('UPDATING.md custom privacy lines', () => {
+	// An owner with custom privacy text pastes this line in place of their own, so
+	// it must say everything the built-in entry says, or the paste drops a
+	// disclosure their site still makes.
+	it('give the built-in FuzzySearch and Skyseek entry word for word', () => {
+		const builtIn = defaultPrivacyPolicy(withEmail)
+			.flatMap((s) => s.body)
+			.join('\n')
+			.match(/FuzzySearch and Skyseek \(.*?\), and the shared artist registry/)?.[0]
+			.replace(/, and the shared artist registry$/, '');
+		expect(builtIn).toBeTruthy();
+		const updating = readFileSync(new URL('../../UPDATING.md', import.meta.url), 'utf-8');
+		const pasted = [...updating.matchAll(/^- `(FuzzySearch and Skyseek \(.*\))`$/gm)].map((m) => m[1]);
+		expect(pasted.length).toBeGreaterThan(0);
+		for (const line of pasted) expect(line).toBe(builtIn);
+	});
+});

@@ -107,7 +107,7 @@ privacy text in Settings, Legal, **it was not updated**. In your privacy
 policy's list of feature integrations, replace your FuzzySearch and Skyseek
 entry with this one:
 
-- `FuzzySearch and Skyseek (finding where a piece was posted; when the site owner asks for a lookup, a copy of that image is sent to both, including images not published on this site, and Skyseek also receives this site's hostname with each lookup; during a lookup, the site asks Bluesky for the current handles of the accounts that posted a match; when the site owner saves a piece whose source link is a Bluesky post, the site may also ask Bluesky which account the link names, to check for other pieces saved with the same post)`
+- `FuzzySearch and Skyseek (finding where a piece was posted; when the site owner asks for a lookup, a copy of that image is sent to both, including images not published on this site, and Skyseek also receives this site's hostname with each lookup; during a lookup, the site asks Bluesky for the site owner's own matching posts and the replies to them, and for the current handles of the accounts that posted a match or that the site owner mentions in those posts and in their own replies; when the site owner saves a piece whose source link is a Bluesky post, the site may also ask Bluesky which account the link names, to check for other pieces saved with the same post)`
 
 ## Read before upgrading: the artist lookup also searches Bluesky (SONA-243)
 
@@ -125,7 +125,7 @@ privacy text in Settings, Legal, **it was not updated**, and your policy won't
 mention a service your site now sends images to. In your privacy policy's list
 of feature integrations, replace your FuzzySearch entry with this one:
 
-- `FuzzySearch and Skyseek (finding where a piece was posted; when the site owner asks for a lookup, a copy of that image is sent to both, including images not published on this site, and Skyseek also receives this site's hostname with each lookup; during a lookup, the site asks Bluesky for the current handles of the accounts that posted a match; when the site owner saves a piece whose source link is a Bluesky post, the site may also ask Bluesky which account the link names, to check for other pieces saved with the same post)`
+- `FuzzySearch and Skyseek (finding where a piece was posted; when the site owner asks for a lookup, a copy of that image is sent to both, including images not published on this site, and Skyseek also receives this site's hostname with each lookup; during a lookup, the site asks Bluesky for the site owner's own matching posts and the replies to them, and for the current handles of the accounts that posted a match or that the site owner mentions in those posts and in their own replies; when the site owner saves a piece whose source link is a Bluesky post, the site may also ask Bluesky which account the link names, to check for other pieces saved with the same post)`
 
 ## Nothing to do: two more themes (SONA-227)
 
