@@ -117,8 +117,11 @@ test('upload: the dialog links the other piece, Keep editing keeps the form, and
 	await expect
 		.poll(() => dialog.locator('img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0))
 		.toBe(true);
-	const theme = (mode: 'dark' | 'light') =>
-		page.evaluate((m) => document.documentElement.setAttribute('data-theme', m), mode);
+	// .btn eases its fill over 150ms on a theme switch, so the shot waits it out.
+	const theme = async (mode: 'dark' | 'light') => {
+		await page.evaluate((m) => document.documentElement.setAttribute('data-theme', m), mode);
+		await page.waitForTimeout(400);
+	};
 	await page.setViewportSize({ width: 1280, height: 900 });
 	await theme('dark');
 	await page.screenshot({ path: testInfo.outputPath('upload-dialog-dark.png') });
