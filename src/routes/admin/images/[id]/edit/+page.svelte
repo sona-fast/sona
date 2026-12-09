@@ -4,7 +4,6 @@
 	import SourceClashDialog from '$lib/components/SourceClashDialog.svelte';
 	import { createSaveConfirm } from '$lib/unhide-confirm.svelte';
 	import {
-		sourceClashStillHolds,
 		variantBlockReason,
 		variantFill,
 		type SourceClashRefusal,
@@ -48,12 +47,9 @@
 	// One record for both, so answering the second keeps the first answer.
 	const asks = createSaveConfirm(
 		{ sourceClash: 'confirmSourceClash', confirmUnhide: 'confirmUnhide' },
-		{
-			stillHolds: {
-				sourceClash: (form, data) =>
-					sourceClashStillHolds(String(new FormData(form).get('sourcePostUrl') ?? ''), data)
-			}
-		}
+		// Each answer is about these fields as sent; one edited since is asked
+		// again. The artist is the select, or the new-artist name.
+		{ bindTo: { sourceClash: ['sourcePostUrl'], confirmUnhide: ['artistId', 'artistName'] } }
 	);
 	const unhideNames = $derived.by(() => {
 		const names = asks.data('confirmUnhide');
@@ -222,6 +218,8 @@
 	});
 
 	function resetForImage() {
+		// An open question, and every answer, was about the previous image.
+		asks.cancel({ focus: false });
 		lookupAbort?.abort();
 		lookupAbort = null;
 		lookup = { kind: 'idle' };
@@ -662,10 +660,17 @@
 	     expression's value changes, so without this an operator's edit to one of
 	     them carries over to the next image whenever the two share a value. -->
 	{#key data.image.id}
-		<form method="POST" action="?/save" use:enhance={({ formElement, submitter }) => {
+		<form method="POST" action="?/save" use:enhance={({ formData, formElement, submitter }) => {
 			saving = true;
+			// A result for another image (the owner moved on while it was out) has
+			// nothing to say about this one's form.
+			const submittedFor = data.image.id;
 			return async ({ result, update }) => {
-				if (!asks.take(result, formElement, submitter)) await update();
+				if (submittedFor !== data.image.id) {
+					saving = false;
+					return;
+				}
+				if (!asks.take(result, formElement, submitter, formData)) await update();
 				saving = false;
 			};
 		}} class="edit-form">

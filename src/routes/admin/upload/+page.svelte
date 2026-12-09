@@ -3,7 +3,7 @@
 	import UnhideArtistDialog from '$lib/components/UnhideArtistDialog.svelte';
 	import SourceClashDialog from '$lib/components/SourceClashDialog.svelte';
 	import { createSaveConfirm } from '$lib/unhide-confirm.svelte';
-	import { sourceClashStillHolds, type SourceClashRefusal } from '$lib/source-clash';
+	import type { SourceClashRefusal } from '$lib/source-clash';
 	import { tick } from 'svelte';
 	import { CircleAlert, ClipboardList, CloudUpload, Check, FileBox, Loader2, Plus, Search, X } from 'lucide-svelte';
 	import NewArtistDialog from '$lib/components/NewArtistDialog.svelte';
@@ -94,12 +94,9 @@
 	// One record for both, so answering the second keeps the first answer.
 	const asks = createSaveConfirm(
 		{ sourceClash: 'confirmSourceClash', confirmUnhide: 'confirmUnhide' },
-		{
-			stillHolds: {
-				sourceClash: (form, data) =>
-					sourceClashStillHolds(String(new FormData(form).get('sourcePostUrl') ?? ''), data)
-			}
-		}
+		// Each answer is about these fields as sent; one edited since is asked
+		// again. From an entry the artist is the same select.
+		{ bindTo: { sourceClash: ['sourcePostUrl'], confirmUnhide: ['artistId'] } }
 	);
 	const unhideNames = $derived.by(() => {
 		const names = asks.data('confirmUnhide');
@@ -1673,7 +1670,7 @@
 	if (prefill) formData.set('commissionDeliveredOn', localToday());
 	saving = true;
 	return async ({ result, update }) => {
-		if (!asks.take(result, formElement, submitter)) await update();
+		if (!asks.take(result, formElement, submitter, formData)) await update();
 		saving = false;
 	};
 }} class="upload-form">

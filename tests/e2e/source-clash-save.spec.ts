@@ -240,6 +240,133 @@ test('upload: Save anyway after the link changed behind the dialog checks the ne
 	await expect(imageRows(page, title)).toHaveCount(1);
 });
 
+// CodeRabbit on #541, round 2: "Make public" is about the artist the request
+// named. An artist changed behind the dialog is asked about again, not
+// published on the first artist's answer.
+test('upload: Make public after the artist changed behind the dialog asks about the new artist', async ({
+	page,
+	baseURL
+}) => {
+	await loginRetrying(page, PASSWORD);
+	await page.waitForLoadState('load');
+	const owner = await artist(page, 'Clash Seed');
+	const first = await artist(page, 'Clash Quiet One', true);
+	const second = await artist(page, 'Clash Quiet Two', true);
+	const link = freshLink();
+	await piece(page, baseURL!, { title: `Artist swap seed ${Date.now()}`, artistId: String(owner.id), sourcePostUrl: link });
+
+	const title = `Artist swap ${Date.now()}`;
+	await fillUpload(page, { title, artist: first.name, link });
+	await page.getByRole('button', { name: 'Upload Artwork' }).click();
+	const clash = page.getByRole('dialog', { name: ONE });
+	await expect(clash).toBeVisible();
+	await clash.getByRole('button', { name: 'Save anyway' }).click();
+	const unhide = page.getByRole('dialog', { name: 'Make a private artist public?' });
+	await expect(unhide).toContainText(first.name);
+
+	// The select sits behind the modal, so it's set the way picking would set it.
+	await page.evaluate((id) => {
+		const select = document.querySelector<HTMLSelectElement>('select[name="artistId"]')!;
+		select.value = id;
+		select.dispatchEvent(new Event('change', { bubbles: true }));
+	}, String(second.id));
+	await unhide.getByRole('button', { name: 'Make public' }).click();
+
+	// Asked again, about the second artist, and nothing saved yet. The link's
+	// answer still holds, so the duplicate question doesn't come back.
+	await expect(unhide).toContainText(second.name);
+	await expect(unhide).not.toContainText(first.name);
+	await expect(clash).toHaveCount(0);
+	await expect(page).toHaveURL(/\/admin\/upload$/);
+
+	await unhide.getByRole('button', { name: 'Make public' }).click();
+	await expect(page).toHaveURL(/\/admin\/images$/);
+	await gotoRetrying(page, '/admin/images?sort=uploaded&dir=desc');
+	await expect(imageRows(page, title)).toHaveCount(1);
+});
+
+// CodeRabbit on #541, round 2: the dialog is about the image it was opened
+// on. A client-side move to another image's edit page closes it.
+test("edit: Back from one image's dialog to another image's edit page closes the dialog", async ({ page, baseURL }) => {
+	await loginRetrying(page, PASSWORD);
+	await page.waitForLoadState('load');
+	const owner = await artist(page, 'Clash Back');
+	const link = freshLink();
+	await piece(page, baseURL!, { title: `Back other ${Date.now()}`, artistId: String(owner.id), sourcePostUrl: link });
+	const clashingId = await piece(page, baseURL!, { title: `Back clashing ${Date.now()}`, artistId: String(owner.id), sourcePostUrl: link });
+	const plainTitle = `Back plain ${Date.now()}`;
+	const plainId = await piece(page, baseURL!, { title: plainTitle, artistId: String(owner.id) });
+
+	await gotoRetrying(page, `/admin/images/${plainId}/edit`);
+	await waitForHydration(page);
+	// A client-side move: SvelteKit routes an in-app link click without a reload,
+	// so Back later reuses the same page component.
+	await page.evaluate((href) => {
+		const a = document.createElement('a');
+		a.href = href;
+		a.textContent = 'go';
+		document.body.append(a);
+		a.click();
+	}, `/admin/images/${clashingId}/edit`);
+	await expect(page).toHaveURL(new RegExp(`/admin/images/${clashingId}/edit$`));
+	await page.getByRole('button', { name: 'Save Changes' }).click();
+	const dialog = page.getByRole('dialog', { name: ONE });
+	await expect(dialog).toBeVisible();
+
+	await page.goBack();
+	await expect(page).toHaveURL(new RegExp(`/admin/images/${plainId}/edit$`));
+	await expect(page.locator('input[name="title"]')).toHaveValue(plainTitle);
+	await expect(dialog).toHaveCount(0);
+});
+
+// The same move while the save is still out: its 409 lands after the page has
+// moved to the other image, and must not open a dialog there.
+test("edit: a save's answer that lands after a move to another image opens no dialog", async ({ page, baseURL }) => {
+	await loginRetrying(page, PASSWORD);
+	await page.waitForLoadState('load');
+	const owner = await artist(page, 'Clash Late');
+	const link = freshLink();
+	await piece(page, baseURL!, { title: `Late other ${Date.now()}`, artistId: String(owner.id), sourcePostUrl: link });
+	const clashingId = await piece(page, baseURL!, { title: `Late clashing ${Date.now()}`, artistId: String(owner.id), sourcePostUrl: link });
+	const plainTitle = `Late plain ${Date.now()}`;
+	const plainId = await piece(page, baseURL!, { title: plainTitle, artistId: String(owner.id) });
+
+	await gotoRetrying(page, `/admin/images/${plainId}/edit`);
+	await waitForHydration(page);
+	await page.evaluate((href) => {
+		const a = document.createElement('a');
+		a.href = href;
+		a.textContent = 'go';
+		document.body.append(a);
+		a.click();
+	}, `/admin/images/${clashingId}/edit`);
+	await expect(page).toHaveURL(new RegExp(`/admin/images/${clashingId}/edit$`));
+
+	// Hold the save's answer until the page has moved on.
+	let release!: () => void;
+	const held = new Promise<void>((resolve) => (release = resolve));
+	let answered!: () => void;
+	const delivered = new Promise<void>((resolve) => (answered = resolve));
+	await page.route(
+		(url) => url.pathname === `/admin/images/${clashingId}/edit` && url.search.includes('/save'),
+		async (route) => {
+			await held;
+			await route.continue();
+			answered();
+		}
+	);
+	await page.getByRole('button', { name: 'Save Changes' }).click();
+	await page.goBack();
+	await expect(page).toHaveURL(new RegExp(`/admin/images/${plainId}/edit$`));
+	await expect(page.locator('input[name="title"]')).toHaveValue(plainTitle);
+	release();
+	await delivered;
+	// Long enough for the result callback to run on the answer.
+	await page.waitForTimeout(1000);
+	await expect(page.getByRole('dialog', { name: ONE })).toHaveCount(0);
+	await expect(page).toHaveURL(new RegExp(`/admin/images/${plainId}/edit$`));
+});
+
 test('edit: Make this a variant fills only the empty fields, and the save then goes through', async ({
 	page,
 	baseURL
