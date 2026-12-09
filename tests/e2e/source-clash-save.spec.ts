@@ -1,0 +1,306 @@
+import { test, expect, type Page } from '@playwright/test';
+import { gotoAfterLogin, gotoRetrying, loginRetrying, waitForHydration } from './admin-login';
+
+// The duplicate source link check on save (SONA-245). The upload and edit
+// actions answer 409 with every other piece using the link; the page shows the
+// dialog, Keep editing keeps the form, Save anyway resubmits once with
+// confirmSourceClash=1, and the row button moves this piece under the other
+// one. The unit suite covers the actions and the matching; only a browser
+// proves the enhance callbacks, the dialog, and the resubmits line up,
+// including a second question (Keep private) on the same save.
+//
+// Runs on the registry-sync project (playwright.config.ts), beside
+// unhide-private-artist: that server's specs already write pieces and artists,
+// and its one worker keeps these saves from racing anything else. Every link is
+// a FurAffinity one, so the save makes no Bluesky request.
+
+// Matches ADMIN_PASSWORD in tests/e2e/wrangler.e2e-registry.toml (throwaway value).
+const PASSWORD = 'e2e-admin-password';
+const ONE = 'Another piece already uses this source link';
+// A real picture on the dev server, so the dialog's thumbnails render.
+const PICTURE = '/e2e-face.png';
+
+/** A FurAffinity post no other run has used. */
+const freshLink = () => `https://www.furaffinity.net/view/${Date.now()}${Math.floor(Math.random() * 1000)}/`;
+
+async function artist(page: Page, label: string, ledgerPrivate = false) {
+	const name = `${label} ${Date.now()}`;
+	const created = await page.request.post('/api/artists', { data: { name, ledgerPrivate } });
+	expect(created.ok()).toBe(true);
+	const { id } = (await created.json()) as { id: number };
+	return { id, name };
+}
+
+/** A piece saved through the upload action; returns its id. */
+async function piece(page: Page, baseURL: string, fields: Record<string, string> & { title?: string }): Promise<number> {
+	const upload = await page.request.post('/admin/upload', {
+		form: { count: '1', imageUrl_0: PICTURE, width_0: '2400', height_0: '3200', confirmSourceClash: '1', ...fields },
+		headers: { origin: baseURL },
+		maxRedirects: 0
+	});
+	// Without Accept: text/html SvelteKit answers the action as JSON, a 200 whose
+	// body says what the action did; with it, a plain 302. Either way it saved.
+	const saved =
+		upload.status() === 302 ||
+		(upload.status() === 200 && ((await upload.json()) as { type?: string }).type === 'redirect');
+	expect(saved, `seed upload answered ${upload.status()}: ${await upload.text()}`).toBe(true);
+	// A variant has no title of its own to find it by, and no caller needs its id.
+	if (fields.existingParentId) return 0;
+	await gotoAfterLogin(page, '/admin/images?sort=uploaded&dir=desc');
+	const href = await page
+		.getByRole('table')
+		.getByRole('row')
+		.filter({ hasText: fields.title! })
+		.first()
+		.getByRole('link', { name: 'Edit image' })
+		.getAttribute('href');
+	return Number(/\/admin\/images\/(\d+)\/edit/.exec(href!)![1]);
+}
+
+function imageRows(page: Page, title: string) {
+	return page.getByRole('table').getByRole('row').filter({ hasText: title });
+}
+
+// A 1x1 PNG, so the upload page's dimension probe decodes it.
+const PNG = Buffer.from(
+	'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+	'base64'
+);
+
+/** The upload page with one tile uploaded, the title, artist and link filled. */
+async function fillUpload(page: Page, fields: { title: string; artist: string; link: string }) {
+	await page.route('**/api/upload', (route) =>
+		route.fulfill({ contentType: 'application/json', body: JSON.stringify({ url: PICTURE }) })
+	);
+	await gotoAfterLogin(page, '/admin/upload');
+	await waitForHydration(page);
+	// setInputFiles' own change event doesn't reach Svelte's delegated handler
+	// (see upload.spec.ts), so dispatch one.
+	await page.setInputFiles('input[type="file"]', { name: 'clash.png', mimeType: 'image/png', buffer: PNG });
+	await page.evaluate(() =>
+		document.querySelector('input[type="file"]')!.dispatchEvent(new Event('change', { bubbles: true }))
+	);
+	await expect(page.locator('input[name="imageUrl_0"]')).toHaveValue(PICTURE);
+	await page.locator('input[name="title"]').fill(fields.title);
+	await page.locator('select[name="artistId"]').selectOption({ label: fields.artist });
+	await page.locator('input[name="sourcePostUrl"]').fill(fields.link);
+}
+
+test('upload: the dialog links the other piece, Keep editing keeps the form, and Add as a variant saves under it', async ({
+	page,
+	baseURL
+}, testInfo) => {
+	await loginRetrying(page, PASSWORD);
+	await page.waitForLoadState('load');
+	const kirin = await artist(page, 'Clash Kirin');
+	const link = freshLink();
+	const existingTitle = `Beach day ${Date.now()}`;
+	const existingId = await piece(page, baseURL!, { title: existingTitle, artistId: String(kirin.id), sourcePostUrl: link });
+
+	const title = `Beach day again ${Date.now()}`;
+	// Another spelling of the same post: no www, no trailing slash, a query.
+	const typed = link.replace('https://www.', 'http://').replace(/\/$/, '?view=full');
+	await fillUpload(page, { title, artist: kirin.name, link: typed });
+	const submit = page.getByRole('button', { name: 'Upload Artwork' });
+	const dialog = page.getByRole('dialog', { name: ONE });
+
+	await submit.click();
+	await expect(dialog).toBeVisible();
+	await expect(dialog.getByRole('button', { name: 'Keep editing' })).toBeFocused();
+	await expect(dialog).toContainText(typed);
+	const pieceLink = dialog.getByRole('link', { name: new RegExp(existingTitle) });
+	await expect(pieceLink).toHaveAttribute('href', `/admin/images/${existingId}/edit`);
+	await expect(pieceLink).toHaveAttribute('target', '_blank');
+	await expect(dialog).toContainText(`${kirin.name} · 2400 × 3200`);
+	await expect(dialog).toContainText(/Added \d{4}-\d{2}-\d{2}/);
+	// The thumbnail is the piece's own picture, decoded before the shots.
+	await expect
+		.poll(() => dialog.locator('img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0))
+		.toBe(true);
+	const theme = (mode: 'dark' | 'light') =>
+		page.evaluate((m) => document.documentElement.setAttribute('data-theme', m), mode);
+	await page.setViewportSize({ width: 1280, height: 900 });
+	await theme('dark');
+	await page.screenshot({ path: testInfo.outputPath('upload-dialog-dark.png') });
+	await theme('light');
+	await page.screenshot({ path: testInfo.outputPath('upload-dialog-light.png') });
+	await theme('dark');
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.screenshot({ path: testInfo.outputPath('upload-dialog-mobile.png') });
+	await page.setViewportSize({ width: 1280, height: 900 });
+
+	// Keep editing: nothing saved, every field as typed, the tile still there.
+	await dialog.getByRole('button', { name: 'Keep editing' }).click();
+	await expect(dialog).toHaveCount(0);
+	await expect(page).toHaveURL(/\/admin\/upload$/);
+	await expect(page.locator('input[name="imageUrl_0"]')).toHaveValue(PICTURE);
+	await expect(page.locator('input[name="title"]')).toHaveValue(title);
+	await expect(page.locator('input[name="sourcePostUrl"]')).toHaveValue(typed);
+	await expect(submit).toBeEnabled();
+	await expect(submit).toBeFocused();
+
+	// Add as a variant: the form switches to that piece as the parent, and the
+	// save then goes through without asking, as one of its variants.
+	await submit.click();
+	await expect(dialog).toBeVisible();
+	await dialog.getByRole('button', { name: `Add as a variant of ${existingTitle}` }).click();
+	await expect(dialog).toHaveCount(0);
+	await expect(page.getByRole('radio', { name: 'Add as variants of an existing piece' })).toBeChecked();
+	const parentSelect = page.getByRole('combobox', { name: 'Variant of' });
+	await expect(parentSelect).toHaveValue(String(existingId));
+	await expect(parentSelect).toBeFocused();
+	await submit.click();
+	await expect(page).toHaveURL(/\/admin\/images$/);
+	await gotoRetrying(page, '/admin/images?sort=uploaded&dir=desc');
+	// Saved as the piece's first variant, under its title, and not as a piece
+	// of its own.
+	await expect(imageRows(page, `${existingTitle} (Variant 1)`)).toHaveCount(1);
+	await expect(imageRows(page, title)).toHaveCount(0);
+});
+
+test('upload: two other pieces are listed in id order, and Save anyway then Make public saves one piece', async ({
+	page,
+	baseURL
+}, testInfo) => {
+	await loginRetrying(page, PASSWORD);
+	await page.waitForLoadState('load');
+	const moth = await artist(page, 'Clash Moth');
+	const link = freshLink();
+	const first = `Pool party ${Date.now()}`;
+	const second = `Pool party, page 2 ${Date.now()}`;
+	const firstId = await piece(page, baseURL!, { title: first, artistId: String(moth.id), sourcePostUrl: link });
+	const secondId = await piece(page, baseURL!, { title: second, artistId: String(moth.id), sourcePostUrl: link });
+	expect(secondId).toBeGreaterThan(firstId);
+
+	// A Keep private artist with nothing public, so this save asks twice.
+	const quiet = await artist(page, 'Clash Private', true);
+	const title = `Pool party, page 3 ${Date.now()}`;
+	await fillUpload(page, { title, artist: quiet.name, link });
+	const dialog = page.getByRole('dialog', { name: '2 other pieces already use this source link' });
+	await page.getByRole('button', { name: 'Upload Artwork' }).click();
+	await expect(dialog).toBeVisible();
+	await expect(dialog).toContainText('One post can hold several different pieces, so this may be fine.');
+	const titles = await dialog.getByRole('listitem').getByRole('link').allTextContents();
+	expect(titles.map((t) => t.replace(/\s*\(opens in a new tab\)$/, ''))).toEqual([first, second]);
+	await expect(dialog.getByRole('button', { name: /^Add as a variant of/ })).toHaveCount(2);
+	await page.screenshot({ path: testInfo.outputPath('upload-two-pieces.png') });
+
+	// Save anyway, then the Keep private question, then one save: the first
+	// answer rides on the second resubmit instead of being asked again.
+	await dialog.getByRole('button', { name: 'Save anyway' }).click();
+	const unhide = page.getByRole('dialog', { name: 'Make a private artist public?' });
+	await expect(unhide).toBeVisible();
+	await expect(dialog).toHaveCount(0);
+	await unhide.getByRole('button', { name: 'Make public' }).click();
+	await expect(page).toHaveURL(/\/admin\/images$/);
+	await gotoRetrying(page, '/admin/images?sort=uploaded&dir=desc');
+	await expect(imageRows(page, title)).toHaveCount(1);
+});
+
+test('edit: Make this a variant fills only the empty fields, and the save then goes through', async ({
+	page,
+	baseURL
+}, testInfo) => {
+	await loginRetrying(page, PASSWORD);
+	await page.waitForLoadState('load');
+	const tavi = await artist(page, 'Clash Tavi');
+	const other = await artist(page, 'Clash Other');
+	const link = freshLink();
+	const parentTitle = `Night market ${Date.now()}`;
+	const parentId = await piece(page, baseURL!, {
+		title: parentTitle,
+		artistId: String(tavi.id),
+		sourcePostUrl: link,
+		commissionedAt: '2025-08-14'
+	});
+	const title = `Night market (wip) ${Date.now()}`;
+	const id = await piece(page, baseURL!, { title, artistId: String(other.id), sourcePostUrl: link });
+
+	await gotoRetrying(page, `/admin/images/${id}/edit`);
+	await waitForHydration(page);
+	const save = page.getByRole('button', { name: 'Save Changes' });
+	const dialog = page.getByRole('dialog', { name: ONE });
+	const date = page.locator('input[name="commissionedAt"]');
+	const artistSelect = page.locator('select[name="artistId"]');
+	await expect(date).toHaveValue('');
+
+	// The link didn't change, and the save still asks.
+	await page.locator('input[name="title"]').fill(`${title} renamed`);
+	await save.click();
+	await expect(dialog).toBeVisible();
+	await expect(dialog).toContainText('make this image a variant of it');
+	await expect(dialog.getByRole('link', { name: new RegExp(parentTitle) })).toHaveAttribute(
+		'href',
+		`/admin/images/${parentId}/edit`
+	);
+	await page.screenshot({ path: testInfo.outputPath('edit-dialog.png') });
+
+	await dialog.getByRole('button', { name: `Make this a variant of ${parentTitle}` }).click();
+	await expect(dialog).toHaveCount(0);
+	const parentSelect = page.locator('select[name="parentImageId"]');
+	await expect(parentSelect).toHaveValue(String(parentId));
+	await expect(parentSelect).toBeFocused();
+	// The empty date takes the parent's; the artist this piece has stays.
+	await expect(date).toHaveValue('2025-08-14');
+	await expect(artistSelect).toHaveValue(String(other.id));
+	await expect(page.locator('input[name="title"]')).toHaveValue(`${title} renamed`);
+
+	await save.click();
+	await expect(page).toHaveURL(/\/admin\/images$/);
+	await gotoRetrying(page, `/admin/images/${id}/edit`);
+	await waitForHydration(page);
+	await expect(page.locator('select[name="parentImageId"]')).toHaveValue(String(parentId));
+	await expect(page.locator('input[name="title"]')).toHaveValue(`${title} renamed`);
+});
+
+test('edit: a piece with variants of its own gets the has-variants line instead of the button', async ({
+	page,
+	baseURL
+}, testInfo) => {
+	await loginRetrying(page, PASSWORD);
+	await page.waitForLoadState('load');
+	const tavi = await artist(page, 'Clash Parent');
+	const link = freshLink();
+	const otherTitle = `Lantern ${Date.now()}`;
+	await piece(page, baseURL!, { title: otherTitle, artistId: String(tavi.id), sourcePostUrl: link });
+	const title = `Lantern set ${Date.now()}`;
+	const id = await piece(page, baseURL!, { title, artistId: String(tavi.id), sourcePostUrl: link });
+	// A variant under it, with no link of its own.
+	await piece(page, baseURL!, { artistId: String(tavi.id), existingParentId: String(id) });
+
+	await gotoRetrying(page, `/admin/images/${id}/edit`);
+	await waitForHydration(page);
+	await page.getByRole('button', { name: 'Save Changes' }).click();
+	const dialog = page.getByRole('dialog', { name: ONE });
+	await expect(dialog).toBeVisible();
+	await expect(dialog).toContainText(
+		"The image you're editing already has variants of its own, so it can't become a variant of another piece."
+	);
+	await expect(dialog).toContainText("If it's the same art, fix the source link on one of them.");
+	await expect(dialog.getByRole('button', { name: /variant/ })).toHaveCount(0);
+	await page.screenshot({ path: testInfo.outputPath('edit-has-variants.png') });
+
+	// Escape is Keep editing.
+	await page.keyboard.press('Escape');
+	await expect(dialog).toHaveCount(0);
+	await expect(page).toHaveURL(new RegExp(`/admin/images/${id}/edit$`));
+});
+
+test('the dialog reads in Japanese', async ({ page, baseURL }, testInfo) => {
+	await loginRetrying(page, PASSWORD);
+	await page.waitForLoadState('load');
+	const kirin = await artist(page, 'Clash JA');
+	const link = freshLink();
+	await piece(page, baseURL!, { title: `JA one ${Date.now()}`, artistId: String(kirin.id), sourcePostUrl: link });
+	const id = await piece(page, baseURL!, { title: `JA two ${Date.now()}`, artistId: String(kirin.id), sourcePostUrl: link });
+	await page.context().addCookies([{ name: 'PARAGLIDE_LOCALE', value: 'ja', domain: 'localhost', path: '/' }]);
+	await gotoRetrying(page, `/admin/images/${id}/edit`);
+	await waitForHydration(page);
+	await page.locator('form.edit-form button[type="submit"]').click();
+	const dialog = page.getByRole('dialog', { name: 'この投稿元リンクはほかの作品ですでに使われています' });
+	await expect(dialog).toBeVisible();
+	await expect(dialog.getByRole('button', { name: '編集を続ける' })).toBeFocused();
+	await expect(dialog.getByRole('button', { name: 'このまま保存' })).toBeVisible();
+	await expect(dialog.getByRole('button', { name: /^バリエーションにする/ })).toBeVisible();
+	await page.screenshot({ path: testInfo.outputPath('ja-dialog.png') });
+});
