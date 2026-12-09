@@ -289,6 +289,42 @@ test('edit: a piece with variants of its own gets the has-variants line instead 
 	await expect(page).toHaveURL(new RegExp(`/admin/images/${id}/edit$`));
 });
 
+test("edit: the owner's reference sheet gets a line instead of the button, since the save would refuse it", async ({
+	page,
+	baseURL
+}, testInfo) => {
+	await loginRetrying(page, PASSWORD);
+	await page.waitForLoadState('load');
+	const owner = await artist(page, 'Clash Ref');
+	const link = freshLink();
+	await piece(page, baseURL!, { title: `Ref other ${Date.now()}`, artistId: String(owner.id), sourcePostUrl: link });
+	const id = await piece(page, baseURL!, { title: `Ref sheet ${Date.now()}`, artistId: String(owner.id), sourcePostUrl: link });
+
+	await gotoRetrying(page, `/admin/images/${id}/edit`);
+	await waitForHydration(page);
+	await page.getByRole('button', { name: /^Use as .+'s reference sheet$/ }).click();
+	const clear = page.getByRole('button', { name: 'Clear reference sheet' });
+	await expect(clear).toBeVisible();
+	try {
+		await page.getByRole('button', { name: 'Save Changes' }).click();
+		const dialog = page.getByRole('dialog', { name: ONE });
+		await expect(dialog).toBeVisible();
+		await expect(dialog).toContainText(/This image is .+'s reference sheet, so it can't become a variant of another piece\. Clear the reference sheet first\./);
+		await expect(dialog).toContainText("If it's the same art, fix the source link on one of them.");
+		await expect(dialog.getByRole('button', { name: /variant/ })).toHaveCount(0);
+		await page.screenshot({ path: testInfo.outputPath('edit-reference-sheet.png') });
+		await dialog.getByRole('button', { name: 'Keep editing' }).click();
+		await expect(dialog).toHaveCount(0);
+	} finally {
+		// Give the designation back to the image the seed set (fixtures/seed.sql
+		// sets image 5), so nothing else on this server sees it moved.
+		await gotoRetrying(page, '/admin/images/5/edit');
+		await waitForHydration(page);
+		await page.getByRole('button', { name: /^Use as .+'s reference sheet$/ }).click();
+		await expect(page.getByRole('button', { name: 'Clear reference sheet' })).toBeVisible();
+	}
+});
+
 test('the dialog reads in Japanese', async ({ page, baseURL }, testInfo) => {
 	await loginRetrying(page, PASSWORD);
 	await page.waitForLoadState('load');

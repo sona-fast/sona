@@ -3,7 +3,7 @@
 	import UnhideArtistDialog from '$lib/components/UnhideArtistDialog.svelte';
 	import SourceClashDialog from '$lib/components/SourceClashDialog.svelte';
 	import { createSaveConfirm } from '$lib/unhide-confirm.svelte';
-	import { variantFill, type SourceClashRefusal, type SourceDuplicate } from '$lib/source-clash';
+	import { variantBlockReason, variantFill, type SourceClashRefusal, type SourceDuplicate } from '$lib/source-clash';
 	import { tick, untrack } from 'svelte';
 	import { Loader2, Search } from 'lucide-svelte';
 	import TagSuggestions from '$lib/components/TagSuggestions.svelte';
@@ -48,13 +48,19 @@
 	const sourceClash = $derived(asks.data('sourceClash') as SourceClashRefusal | null);
 	// Why this piece can't be moved under another one, or null when it can. The
 	// save refuses both cases; the dialog says so instead of offering the button.
-	const variantBlockedLine = $derived(
-		data.hasVariants
-			? m.admin_lookup_clash_has_variants()
-			: data.fromCommission && data.image.parentImageId == null
-				? m.admin_image_linked_cannot_be_variant()
-				: null
-	);
+	const variantBlockedLine = $derived.by(() => {
+		const reason = variantBlockReason({
+			hasVariants: data.hasVariants,
+			isVariant: data.image.parentImageId != null,
+			linkedToEntry: data.fromCommission,
+			isReference: !!data.ownerCharacter?.isReference
+		});
+		if (reason === 'has_variants') return m.admin_lookup_clash_has_variants();
+		if (reason === 'linked') return m.admin_image_linked_cannot_be_variant();
+		if (reason === 'reference')
+			return m.admin_source_clash_reference_blocked({ name: data.ownerCharacter?.name ?? '' });
+		return null;
+	});
 	// Bound, not value={data...}: Svelte rewrites a plain value or checked from
 	// data whenever the form's other attributes update, so `saving` flipping would
 	// put back the saved title, Featured, and order. The make-public dialog then

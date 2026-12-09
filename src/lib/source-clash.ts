@@ -31,6 +31,23 @@ export interface SourceClashRefusal {
 /** The form field that says the owner chose "Save anyway". */
 export const CONFIRM_SOURCE_CLASH = 'confirmSourceClash';
 
+/** Why the edit page's "Make this a variant" can't apply to the piece being
+ * edited, or null when it can. Each reason is one the save refuses: a piece
+ * with variants of its own, and, for a piece that isn't a variant yet, one
+ * linked to a commission entry or set as the owner's reference sheet. */
+export function variantBlockReason(piece: {
+	hasVariants: boolean;
+	isVariant: boolean;
+	linkedToEntry: boolean;
+	isReference: boolean;
+}): 'has_variants' | 'linked' | 'reference' | null {
+	if (piece.hasVariants) return 'has_variants';
+	if (piece.isVariant) return null;
+	if (piece.linkedToEntry) return 'linked';
+	if (piece.isReference) return 'reference';
+	return null;
+}
+
 /** The fields "Make this a variant" fills on the edit page: each one only when
  * it's empty, so nothing the owner typed or saved is overwritten. */
 export function variantFill(

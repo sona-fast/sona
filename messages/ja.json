@@ -2028,5 +2028,6 @@
 	"admin_source_clash_make_variant": "バリエーションにする",
 	"admin_source_clash_variant_of_sr": "（{title}）",
 	"admin_source_clash_keep_editing": "編集を続ける",
-	"admin_source_clash_save_anyway": "このまま保存"
+	"admin_source_clash_save_anyway": "このまま保存",
+	"admin_source_clash_reference_blocked": "この画像は{name}のリファレンスシートなので、他の作品のバリエーションにはできません。先にリファレンスシートを解除してください。"
 }

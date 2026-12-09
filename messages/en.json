@@ -2626,5 +2626,6 @@
 	"admin_source_clash_make_variant": "Make this a variant",
 	"admin_source_clash_variant_of_sr": "of {title}",
 	"admin_source_clash_keep_editing": "Keep editing",
-	"admin_source_clash_save_anyway": "Save anyway"
+	"admin_source_clash_save_anyway": "Save anyway",
+	"admin_source_clash_reference_blocked": "This image is {name}'s reference sheet, so it can't become a variant of another piece. Clear the reference sheet first."
 }
