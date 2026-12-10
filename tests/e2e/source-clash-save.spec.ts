@@ -345,26 +345,80 @@ test("edit: a save's answer that lands after a move to another image opens no di
 	// Hold the save's answer until the page has moved on.
 	let release!: () => void;
 	const held = new Promise<void>((resolve) => (release = resolve));
-	let answered!: () => void;
-	const delivered = new Promise<void>((resolve) => (answered = resolve));
-	await page.route(
-		(url) => url.pathname === `/admin/images/${clashingId}/edit` && url.search.includes('/save'),
-		async (route) => {
-			await held;
-			await route.continue();
-			answered();
-		}
-	);
+	const isSave = (url: URL) => url.pathname === `/admin/images/${clashingId}/edit` && url.search.includes('/save');
+	await page.route(isSave, async (route) => {
+		await held;
+		await route.continue();
+	});
+	// A marker for "the page has handled the answer". enhance reads the body
+	// with response.text(), then runs the result callback and Svelte flushes, all
+	// in microtasks; a task queued once text() resolves runs after all of them,
+	// so by then a dialog the answer opened is already in the DOM.
+	await page.evaluate((path) => {
+		const w = window as unknown as { __saveHandled: boolean };
+		w.__saveHandled = false;
+		const fetch = window.fetch;
+		window.fetch = async (...args: Parameters<typeof window.fetch>) => {
+			const res = await fetch(...args);
+			const url = new URL(args[0] instanceof Request ? args[0].url : String(args[0]), location.href);
+			if (url.pathname === path && url.search.includes('/save')) {
+				const text = res.text.bind(res);
+				res.text = () =>
+					text().then((body) => {
+						setTimeout(() => (w.__saveHandled = true), 0);
+						return body;
+					});
+			}
+			return res;
+		};
+	}, `/admin/images/${clashingId}/edit`);
+	const answered = page.waitForResponse((res) => res.request().method() === 'POST' && isSave(new URL(res.url())));
 	await page.getByRole('button', { name: 'Save Changes' }).click();
 	await page.goBack();
 	await expect(page).toHaveURL(new RegExp(`/admin/images/${plainId}/edit$`));
 	await expect(page.locator('input[name="title"]')).toHaveValue(plainTitle);
 	release();
-	await delivered;
-	// Long enough for the result callback to run on the answer.
-	await page.waitForTimeout(1000);
+	// enhance's request gets its 409 as a 200 whose body is the failure.
+	const response = await answered;
+	expect(response.status()).toBe(200);
+	expect(((await response.json()) as { type: string; status: number })).toMatchObject({ type: 'failure', status: 409 });
+	await page.waitForFunction(() => (window as unknown as { __saveHandled: boolean }).__saveHandled);
 	await expect(page.getByRole('dialog', { name: ONE })).toHaveCount(0);
 	await expect(page).toHaveURL(new RegExp(`/admin/images/${plainId}/edit$`));
+});
+
+// CodeRabbit on #541, round 3: the pieces listed depend on the parent the save
+// leaves the image under. A parent changed behind the dialog is checked again.
+test('edit: Save anyway after the parent changed behind the dialog checks again', async ({ page, baseURL }) => {
+	await loginRetrying(page, PASSWORD);
+	await page.waitForLoadState('load');
+	const owner = await artist(page, 'Clash Parent Swap');
+	const link = freshLink();
+	const parentTitle = `Swap parent ${Date.now()}`;
+	const otherTitle = `Swap other ${Date.now()}`;
+	const parentId = await piece(page, baseURL!, { title: parentTitle, artistId: String(owner.id), sourcePostUrl: link });
+	await piece(page, baseURL!, { title: otherTitle, artistId: String(owner.id), sourcePostUrl: link });
+	const id = await piece(page, baseURL!, { title: `Swap edited ${Date.now()}`, artistId: String(owner.id), sourcePostUrl: link });
+
+	await gotoRetrying(page, `/admin/images/${id}/edit`);
+	await waitForHydration(page);
+	await page.getByRole('button', { name: 'Save Changes' }).click();
+	const dialog = page.getByRole('dialog', { name: '2 other pieces already use this source link' });
+	await expect(dialog).toBeVisible();
+
+	// The parent select sits behind the modal, so it's set the way picking would.
+	await page.evaluate((value) => {
+		const select = document.querySelector<HTMLSelectElement>('select[name="parentImageId"]')!;
+		select.value = value;
+		select.dispatchEvent(new Event('change', { bubbles: true }));
+	}, String(parentId));
+	await dialog.getByRole('button', { name: 'Save anyway' }).click();
+
+	// Under that parent only the other piece is a duplicate, and the server says so.
+	const again = page.getByRole('dialog', { name: ONE });
+	await expect(again.getByRole('link', { name: new RegExp(otherTitle) })).toBeVisible();
+	await expect(again.getByRole('link', { name: new RegExp(parentTitle) })).toHaveCount(0);
+	await expect(page).toHaveURL(new RegExp(`/admin/images/${id}/edit$`));
 });
 
 test('edit: Make this a variant fills only the empty fields, and the save then goes through', async ({

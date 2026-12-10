@@ -55,6 +55,21 @@ describe('answerHolds', () => {
 		expect(answerHolds(snapshot, form([]))).toBe(false);
 	});
 
+	// The duplicate question binds the link and the parent together: either one
+	// changes which pieces are duplicates.
+	it('stops holding when any one of several bound fields changes', () => {
+		const both = form([
+			['sourcePostUrl', 'https://a.example/1'],
+			['parentImageId', '9']
+		]);
+		const snapshot = snapshotFields(both, ['sourcePostUrl', 'parentImageId']);
+		expect(answerHolds(snapshot, both)).toBe(true);
+		expect(answerHolds(snapshot, form([['sourcePostUrl', 'https://a.example/1'], ['parentImageId', '12']]))).toBe(false);
+		// Upload's existingParentId is sent only in "add as variants" mode.
+		const newMode = snapshotFields(form([['sourcePostUrl', 'https://a.example/1']]), ['sourcePostUrl', 'existingParentId']);
+		expect(answerHolds(newMode, form([['sourcePostUrl', 'https://a.example/1'], ['existingParentId', '12']]))).toBe(false);
+	});
+
 	it('always holds without a snapshot', () => {
 		expect(answerHolds(null, form([]))).toBe(true);
 	});

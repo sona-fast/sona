@@ -48,8 +48,9 @@
 	const asks = createSaveConfirm(
 		{ sourceClash: 'confirmSourceClash', confirmUnhide: 'confirmUnhide' },
 		// Each answer is about these fields as sent; one edited since is asked
-		// again. The artist is the select, or the new-artist name.
-		{ bindTo: { sourceClash: ['sourcePostUrl'], confirmUnhide: ['artistId', 'artistName'] } }
+		// again. Which pieces are duplicates depends on the parent this save
+		// leaves the image under. The artist is the select, or the new-artist name.
+		{ bindTo: { sourceClash: ['sourcePostUrl', 'parentImageId'], confirmUnhide: ['artistId', 'artistName'] } }
 	);
 	const unhideNames = $derived.by(() => {
 		const names = asks.data('confirmUnhide');

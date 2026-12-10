@@ -95,8 +95,10 @@
 	const asks = createSaveConfirm(
 		{ sourceClash: 'confirmSourceClash', confirmUnhide: 'confirmUnhide' },
 		// Each answer is about these fields as sent; one edited since is asked
-		// again. From an entry the artist is the same select.
-		{ bindTo: { sourceClash: ['sourcePostUrl'], confirmUnhide: ['artistId'] } }
+		// again. Which pieces are duplicates depends on the piece the tiles join:
+		// existingParentId is sent only in that mode, so a switch between modes
+		// changes it too. From an entry the artist is the same select.
+		{ bindTo: { sourceClash: ['sourcePostUrl', 'existingParentId'], confirmUnhide: ['artistId'] } }
 	);
 	const unhideNames = $derived.by(() => {
 		const names = asks.data('confirmUnhide');
