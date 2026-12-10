@@ -1,5 +1,6 @@
 import { json, error } from '@sveltejs/kit';
 import { count, eq, isNotNull } from 'drizzle-orm';
+import { describeDuplicates, matchSourceRows, readSourceRows } from '$lib/server/source-clash';
 import { getDb } from '$lib/server/db';
 import { images, artists, commissions } from '$lib/server/db/schema';
 import { entryLinksPiece } from '$lib/server/commissions';
@@ -879,77 +880,28 @@ async function findSourceClash(
 		}
 	}
 
-	const rows = await db
-		.select({
-			id: images.id,
-			title: images.title,
-			parentImageId: images.parentImageId,
-			sourcePostUrl: images.sourcePostUrl
-		})
-		.from(images)
-		.where(isNotNull(images.sourcePostUrl));
-
 	// The image being looked up is not a clash with itself, and neither are its
 	// own variants — they legitimately share one source post.
 	const selfRoot = selfImage ? (selfImage.parentImageId ?? selfImage.id) : null;
-	const clashing = rows
-		.filter((r) => targets.has(normalizeSourceUrl(r.sourcePostUrl)))
-		.filter((r) => selfRoot === null || (r.parentImageId ?? r.id) !== selfRoot)
-		.sort((a, b) => a.id - b.id);
+	const clashing = matchSourceRows(await readSourceRows(db), targets, selfRoot);
 	if (clashing.length === 0) return null;
 
 	const first = clashing[0];
-	const rootId = first.parentImageId ?? first.id;
-	// Always re-read the root row: the scan above only selected what the equality
-	// check needed, and the warning shows the operator the piece itself — its
-	// thumbnail, who drew it, and its size.
-	const root = await db
-		.select({
-			title: images.title,
-			thumbnailUrl: images.thumbnailUrl,
-			imageUrl: images.imageUrl,
-			width: images.width,
-			height: images.height,
-			artistName: artists.name
-		})
-		.from(images)
-		.leftJoin(artists, eq(images.artistId, artists.id))
-		.where(eq(images.id, rootId))
-		.get();
-	// Every variant under the piece, whatever its own source URL: the panel
-	// shows the count as the piece's ("3 variants"), and a variant saved with
-	// another post, or none, is still one of its variants. Read on its own: the
-	// clash is already known, and a failed count must not cost the operator the
-	// warning, so it comes back unknown (null) rather than as a wrong 0.
-	let variantCount: number | null = null;
-	try {
-		const variants = await db
-			.select({ n: count() })
-			.from(images)
-			.where(eq(images.parentImageId, rootId))
-			.get();
-		variantCount = variants?.n ?? 0;
-	} catch (e) {
-		console.warn(
-			'artist-lookup: variant count read failed',
-			e instanceof Error ? e.message : 'non-Error value'
-		);
-	}
-
+	// The piece itself, re-read: its thumbnail, who drew it, its size, and how
+	// many variants it has, counting every variant whatever its own source URL.
+	// Only the reported piece's own variants: two unrelated images that happen to
+	// carry the same source URL are separate clashes. A failed count comes back
+	// unknown (null) rather than as a wrong 0, and keeps the warning.
+	const [piece] = await describeDuplicates(db, [first]);
 	return {
-		imageId: rootId,
-		title: root?.title ?? first.title,
-		// The stored thumbnail where there is one, the full image otherwise — a
-		// row saved before thumbnails existed still gets a picture.
-		thumbnailUrl: root?.thumbnailUrl ?? root?.imageUrl ?? null,
-		artistName: root?.artistName ?? null,
-		width: root?.width ?? null,
-		height: root?.height ?? null,
+		imageId: piece.imageId,
+		title: piece.title,
+		thumbnailUrl: piece.thumbnailUrl,
+		artistName: piece.artistName,
+		width: piece.width,
+		height: piece.height,
 		isVariant: first.parentImageId !== null,
 		parentImageId: first.parentImageId,
-		// Only the reported piece's own variants. Two unrelated images that happen
-		// to carry the same source URL are separate clashes, and counting them
-		// here would tell the operator this one image has variants it doesn't have.
-		variantCount
+		variantCount: piece.variantCount
 	};
 }

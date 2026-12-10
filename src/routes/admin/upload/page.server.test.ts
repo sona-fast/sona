@@ -366,3 +366,105 @@ describe('admin upload — load lookupEnabled (SONA-156)', () => {
 		await expect(brokenDb.select().from(images)).resolves.toEqual([]);
 	});
 });
+
+// SONA-245: a save whose source link another piece already uses asks first.
+describe('admin upload — duplicate source link', () => {
+	const LINK = 'https://www.furaffinity.net/view/48211937/';
+	const upload = (platform: App.Platform, fields: Record<string, string>) =>
+		callDefault({
+			request: form({
+				count: '1',
+				imageUrl_0: 'https://cdn.example.com/new.png',
+				title: 'New Art',
+				artistId: '1',
+				sourcePostUrl: 'https://furaffinity.net/view/48211937',
+				...fields
+			}),
+			platform
+		});
+	const seed = async (db: ReturnType<typeof makeDb>['db']) => {
+		await db.insert(artists).values({ id: 1, name: 'Kirin' });
+		await db.insert(images).values({ id: 9, title: 'Beach day', slug: 'beach-day', imageUrl: 'https://cdn.example.com/9.png', artistId: 1, sourcePostUrl: LINK });
+	};
+	const imageIds = async (db: ReturnType<typeof makeDb>['db']) =>
+		(await db.select({ id: images.id }).from(images).all()).map((r) => r.id).sort((a, b) => a - b);
+
+	it('refuses with a 409 naming the other piece and inserts nothing', async () => {
+		const { db, platform } = makeDb();
+		await seed(db);
+		const result = await upload(platform, {});
+		expect(result).toMatchObject({
+			status: 409,
+			data: { sourceClash: { url: 'https://furaffinity.net/view/48211937', pieces: [{ imageId: 9, title: 'Beach day', artistName: 'Kirin' }] } }
+		});
+		expect(await imageIds(db)).toEqual([9]);
+	});
+
+	it('saves with confirmSourceClash=1', async () => {
+		const { db, platform } = makeDb();
+		await seed(db);
+		const result = await upload(platform, { confirmSourceClash: '1' });
+		expect((result as { status: number }).status).toBe(302);
+		expect(await db.select({ title: images.title, link: images.sourcePostUrl }).from(images).where(eq(images.title, 'New Art')).all()).toEqual([
+			{ title: 'New Art', link: 'https://furaffinity.net/view/48211937' }
+		]);
+	});
+
+	it('does not ask with an empty link', async () => {
+		const { db, platform } = makeDb();
+		await seed(db);
+		const result = await upload(platform, { sourcePostUrl: '' });
+		expect((result as { status: number }).status).toBe(302);
+		expect(await imageIds(db)).toHaveLength(2);
+	});
+
+	it('does not ask when the tiles are added as variants of the piece that has the link', async () => {
+		const { db, platform } = makeDb();
+		await seed(db);
+		const result = await upload(platform, { existingParentId: '9' });
+		expect((result as { status: number }).status).toBe(302);
+		expect(await db.select({ p: images.parentImageId }).from(images).where(eq(images.parentImageId, 9)).all()).toHaveLength(1);
+	});
+
+	it('still asks when the tiles join a different piece', async () => {
+		const { db, platform } = makeDb();
+		await seed(db);
+		await db.insert(images).values({ id: 12, title: 'Other', slug: 'other', imageUrl: 'https://cdn.example.com/12.png', artistId: 1 });
+		const result = await upload(platform, { existingParentId: '12' });
+		expect(result).toMatchObject({ status: 409, data: { sourceClash: { pieces: [{ imageId: 9 }] } } });
+	});
+
+	it('checks a batch of tiles once, and inserts none of them when refused', async () => {
+		const { db, platform, queries } = makeDb();
+		await seed(db);
+		queries.length = 0;
+		const result = await upload(platform, {
+			count: '3',
+			imageUrl_1: 'https://cdn.example.com/b.png',
+			imageUrl_2: 'https://cdn.example.com/c.png',
+			parentIndex: '0'
+		});
+		expect(result).toMatchObject({ status: 409, data: { sourceClash: { pieces: [{ imageId: 9 }] } } });
+		expect(queries.filter((q) => /"source_post_url" is not null/i.test(q))).toHaveLength(1);
+		expect(await imageIds(db)).toEqual([9]);
+	});
+
+	// FM5: both questions on one save. Each answer has to ride on every later
+	// resubmit, and either one alone still asks the other.
+	it('keeps asking until both a duplicate link and a Keep private artist are confirmed', async () => {
+		const { db, platform } = makeDb();
+		await seed(db);
+		// Private, and so is their one piece, so this upload would make them public.
+		await db.update(artists).set({ ledgerPrivate: true }).where(eq(artists.id, 1));
+		await db.update(images).set({ published: false }).where(eq(images.id, 9));
+
+		expect(await upload(platform, {})).toMatchObject({ status: 409, data: { sourceClash: {} } });
+		expect(await upload(platform, { confirmSourceClash: '1' })).toMatchObject({ status: 409, data: { confirmUnhide: ['Kirin'] } });
+		expect(await upload(platform, { confirmUnhide: '1' })).toMatchObject({ status: 409, data: { sourceClash: {} } });
+		expect(await imageIds(db)).toEqual([9]);
+
+		const result = await upload(platform, { confirmSourceClash: '1', confirmUnhide: '1' });
+		expect((result as { status: number }).status).toBe(302);
+		expect(await imageIds(db)).toHaveLength(2);
+	});
+});

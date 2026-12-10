@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import UnhideArtistDialog from '$lib/components/UnhideArtistDialog.svelte';
-	import { createUnhideConfirm } from '$lib/unhide-confirm.svelte';
+	import SourceClashDialog from '$lib/components/SourceClashDialog.svelte';
+	import { createSaveConfirm } from '$lib/unhide-confirm.svelte';
+	import type { SourceClashRefusal } from '$lib/source-clash';
 	import { tick } from 'svelte';
 	import { CircleAlert, ClipboardList, CloudUpload, Check, FileBox, Loader2, Plus, Search, X } from 'lucide-svelte';
 	import NewArtistDialog from '$lib/components/NewArtistDialog.svelte';
@@ -87,8 +89,22 @@
 	let selectedArtistId = $state<string | number>(prefill?.artistId ?? '');
 	let showNewArtist = $state(false);
 	let saving = $state(false);
-	// Publishing a piece by a Keep private artist asks first (SONA-236).
-	const unhide = createUnhideConfirm();
+	// A save asks first when another piece already uses its source link
+	// (SONA-245), and when it would publish a Keep private artist (SONA-236).
+	// One record for both, so answering the second keeps the first answer.
+	const asks = createSaveConfirm(
+		{ sourceClash: 'confirmSourceClash', confirmUnhide: 'confirmUnhide' },
+		// Each answer is about these fields as sent; one edited since is asked
+		// again. Which pieces are duplicates depends on the piece the tiles join:
+		// existingParentId is sent only in that mode, so a switch between modes
+		// changes it too. From an entry the artist is the same select.
+		{ bindTo: { sourceClash: ['sourcePostUrl', 'existingParentId'], confirmUnhide: ['artistId'] } }
+	);
+	const unhideNames = $derived.by(() => {
+		const names = asks.data('confirmUnhide');
+		return Array.isArray(names) ? names.map(String) : null;
+	});
+	const sourceClash = $derived(asks.data('sourceClash') as SourceClashRefusal | null);
 	// Two identical batches say the same thing, so the region is keyed on a
 	// counter rather than on the text — see `$lib/live-announcer.svelte`.
 	const announcer = new Announcer();
@@ -1464,7 +1480,7 @@
 		showNewArtist = true;
 	}
 
-	async function addAsVariant(clash: SourceClash) {
+	async function addAsVariant(clash: Pick<SourceClash, 'imageId' | 'title'>) {
 		// Reset the tile's lookup FIRST: closeSharedLookup reaches the tile through
 		// parentTile, which is null the moment the mode is no longer 'new', and a
 		// clash panel left behind resurfaces on the way back to a new group.
@@ -1656,7 +1672,7 @@
 	if (prefill) formData.set('commissionDeliveredOn', localToday());
 	saving = true;
 	return async ({ result, update }) => {
-		if (!unhide.take(result, formElement, submitter)) await update();
+		if (!asks.take(result, formElement, submitter, formData)) await update();
 		saving = false;
 	};
 }} class="upload-form">
@@ -2280,8 +2296,22 @@
 	/>
 {/if}
 
-{#if unhide.names}
-	<UnhideArtistDialog names={unhide.names} onconfirm={unhide.confirm} oncancel={unhide.cancel} />
+{#if sourceClash}
+	<!-- From an entry the piece's group is the entry's, so it can't be moved
+	     under another piece here. -->
+	<SourceClashDialog
+		refusal={sourceClash}
+		variant={prefill ? null : 'add'}
+		onvariant={(piece) => {
+			asks.cancel({ focus: false });
+			void addAsVariant(piece);
+		}}
+		onconfirm={asks.confirm}
+		oncancel={() => asks.cancel()}
+	/>
+{/if}
+{#if unhideNames}
+	<UnhideArtistDialog names={unhideNames} onconfirm={asks.confirm} oncancel={() => asks.cancel()} />
 {/if}
 
 <style>

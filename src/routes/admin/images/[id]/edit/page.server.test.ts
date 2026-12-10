@@ -604,3 +604,93 @@ describe('admin image edit — load keeps entry art out of the lookup (SONA-236)
 		expect(await lookupView(platform)).toEqual({ lookupEnabled: false, fromCommission: true });
 	});
 });
+
+// SONA-245: every save asks first when another piece already uses the source
+// link, whether or not this save changed it.
+describe('admin image edit — duplicate source link', () => {
+	const LINK = 'https://www.furaffinity.net/view/48211937/';
+	const save = (platform: App.Platform, fields: Record<string, string>) =>
+		callAction(() =>
+			actions.save({
+				params: { id: '5' },
+				request: form({ title: 'Renamed', artistId: '1', sourcePostUrl: LINK, ...fields }),
+				platform,
+				url: new URL('http://localhost/admin/images/5/edit')
+			} as never)
+		);
+	const seed = async (db: ReturnType<typeof makeDb>['db']) => {
+		await db.insert(artists).values({ id: 1, name: 'Tavi' });
+		await db.insert(images).values([
+			{ id: 3, title: 'Night market (wip)', slug: 'nm', imageUrl: 'https://cdn.example.com/3.png', artistId: 1, sourcePostUrl: 'http://furaffinity.net/view/48211937' },
+			{ id: 5, title: 'Art', slug: 'art-5', imageUrl: 'https://cdn.example.com/5.png', artistId: 1, sourcePostUrl: LINK }
+		]);
+	};
+	const title = async (db: ReturnType<typeof makeDb>['db']) =>
+		(await db.select({ title: images.title }).from(images).where(eq(images.id, 5)).get())?.title;
+
+	it('refuses an unchanged link that another piece shares, and writes nothing', async () => {
+		const { db, platform } = makeDb();
+		await seed(db);
+		const result = await save(platform, {});
+		expect(result).toMatchObject({ status: 409, data: { sourceClash: { url: LINK, pieces: [{ imageId: 3, title: 'Night market (wip)' }] } } });
+		expect(await title(db)).toBe('Art');
+	});
+
+	it('saves with confirmSourceClash=1', async () => {
+		const { db, platform } = makeDb();
+		await seed(db);
+		const result = await save(platform, { confirmSourceClash: '1' });
+		expect((result as { status: number }).status).toBe(302);
+		expect(await title(db)).toBe('Renamed');
+	});
+
+	it("doesn't ask once the piece is made a variant of the other one", async () => {
+		const { db, platform } = makeDb();
+		await seed(db);
+		const result = await save(platform, { parentImageId: '3' });
+		expect((result as { status: number }).status).toBe(302);
+		expect((await db.select({ p: images.parentImageId }).from(images).where(eq(images.id, 5)).get())?.p).toBe(3);
+	});
+
+	it("doesn't count the piece's own variants, or its siblings when it is one", async () => {
+		const { db, platform } = makeDb();
+		await db.insert(artists).values({ id: 1, name: 'Tavi' });
+		await db.insert(images).values([
+			{ id: 5, title: 'Art', slug: 'art-5', imageUrl: 'https://cdn.example.com/5.png', artistId: 1, sourcePostUrl: LINK },
+			{ id: 6, title: 'Art (alt)', slug: 'art-6', imageUrl: 'https://cdn.example.com/6.png', artistId: 1, parentImageId: 5, sourcePostUrl: LINK },
+			{ id: 7, title: 'Art (alt 2)', slug: 'art-7', imageUrl: 'https://cdn.example.com/7.png', artistId: 1, parentImageId: 5, sourcePostUrl: LINK }
+		]);
+		expect(((await save(platform, {})) as { status: number }).status).toBe(302);
+		const asVariant = await callAction(() =>
+			actions.save({ params: { id: '6' }, request: form({ title: 'Art (alt)', artistId: '1', sourcePostUrl: LINK, parentImageId: '5' }), platform } as never)
+		);
+		expect((asVariant as { status: number }).status).toBe(302);
+	});
+
+	it('refuses before creating a new artist, so the resubmit makes only one', async () => {
+		const { db, platform } = makeDb();
+		await seed(db);
+		const artistCount = async () => (await db.select({ id: artists.id }).from(artists).all()).length;
+		const refused = await save(platform, { artistId: 'new', artistName: 'Brand New Artist' });
+		expect(refused).toMatchObject({ status: 409, data: { sourceClash: {} } });
+		expect(await artistCount()).toBe(1);
+		const result = await save(platform, { artistId: 'new', artistName: 'Brand New Artist', confirmSourceClash: '1' });
+		expect((result as { status: number }).status).toBe(302);
+		expect(await artistCount()).toBe(2);
+	});
+
+	it('keeps asking until both a duplicate link and a Keep private artist are confirmed', async () => {
+		const { db, platform } = makeDb();
+		await seed(db);
+		await db.update(artists).set({ ledgerPrivate: true }).where(eq(artists.id, 1));
+		await db.update(images).set({ published: false });
+
+		expect(await save(platform, {})).toMatchObject({ status: 409, data: { sourceClash: {} } });
+		expect(await save(platform, { confirmSourceClash: '1' })).toMatchObject({ status: 409, data: { confirmUnhide: ['Tavi'] } });
+		expect(await save(platform, { confirmUnhide: '1' })).toMatchObject({ status: 409, data: { sourceClash: {} } });
+		expect(await title(db)).toBe('Art');
+		const result = await save(platform, { confirmSourceClash: '1', confirmUnhide: '1' });
+		expect((result as { status: number }).status).toBe(302);
+		expect(await title(db)).toBe('Renamed');
+	});
+});

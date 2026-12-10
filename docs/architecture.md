@@ -104,6 +104,7 @@ graph TB
     Admin -->|artist lookup| FuzzySearch
     Admin -->|artist lookup| Skyseek
     Admin -->|handles for the artist lookup's Bluesky matches| Avatars
+    Admin -->|account behind a Bluesky source link, on save| Avatars
     Auth -->|reset email| Resend
     RateLimit --> Turnstile
     Public -->|convention dates| ConsFYI
@@ -174,6 +175,14 @@ graph TB
   replies, for up to three posts, and reads them for the accounts the operator
   credited, whose handles it asks for the same way. Every request sends a User-Agent that names the software. The one
   to Skyseek also names the site's hostname, which Skyseek's owner asked for.
+- Saving a piece on the upload or edit page checks whether another piece
+  already uses its source link, and answers 409 with the list until the owner
+  confirms. For a Bluesky post link, the check may make one getProfile request
+  to Bluesky's public API, sending only the account in the link, so a handle
+  spelling and a DID spelling of one post match. It asks only when another
+  piece's link names the same post under a different account spelling. On a
+  timeout (3 seconds) or any failure it compares the links as written and the
+  save goes on.
 - The artist lookup never sends FuzzySearch or Skyseek a piece linked to a
   commission ledger entry, or a variant of one: the entry already names the
   artist. The lookup checks for that link once, before it reads the stored
