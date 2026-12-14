@@ -744,7 +744,7 @@
 						seedEdited={lookupSeedEdited}
 						appliedArtist={artistMode === 'existing' ? appliedArtist : null}
 						editMode
-						variantBlocked={data.hasVariants}
+						variantBlockedLine={variantBlockedLine}
 						privateNotice={sentPrivate && lookupSentFile(lookup)}
 						onclose={closeLookup}
 						onretry={startLookup}
