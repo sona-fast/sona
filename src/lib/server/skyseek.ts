@@ -61,6 +61,15 @@ export const BLUESKY_PROFILES_RESPONSE_BYTES = 512 * 1024;
  * operator already has, and are not worth holding the answer for. */
 export const BLUESKY_PROFILES_TIMEOUT_MS = 5000;
 
+/** Bluesky's public AppView: one account's profile, by handle or DID. */
+export const BLUESKY_PROFILE_ENDPOINT =
+	'https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile';
+/** One full profile view. */
+export const BLUESKY_PROFILE_RESPONSE_BYTES = 64 * 1024;
+/** Shorter still: this one runs inside a save the owner is waiting on, and a
+ * save that gets no answer goes ahead on the link as written (SONA-245). */
+export const BLUESKY_PROFILE_TIMEOUT_MS = 3000;
+
 /** Bluesky's public AppView again: one post with its direct replies. */
 export const BLUESKY_THREAD_ENDPOINT =
 	'https://public.api.bsky.app/xrpc/app.bsky.feed.getPostThread';
@@ -388,6 +397,54 @@ export async function resolveBlueskyHandles(
 		handles.set(did, handle);
 	}
 	return handles;
+}
+
+/**
+ * Both names of one Bluesky account, from ONE getProfile request: `actor` is a
+ * handle or a DID, and the answer is its DID and current handle. The save-time
+ * source check uses it (SONA-245), because one post has a handle spelling and a
+ * DID spelling. Only the actor is sent.
+ *
+ * Null for anything that is not a clean answer about that account: an actor
+ * that is neither a handle nor a DID (no request is made), a timeout, a non-2xx
+ * answer, a body that isn't the profile, an account whose handle no longer
+ * resolves, or a profile for some other account. Never throws: the caller then
+ * compares the link as written.
+ */
+export async function resolveBlueskyActor(
+	actor: string,
+	fetchFn: typeof fetch = fetch
+): Promise<{ did: string; handle: string } | null> {
+	const asked = actor.trim();
+	const askedDid = DID_PATTERN.test(asked);
+	if (!askedDid && !(asked.length <= HANDLE_MAX_LENGTH && HANDLE_PATTERN.test(asked))) return null;
+	let res: Response;
+	try {
+		res = await fetchFn(`${BLUESKY_PROFILE_ENDPOINT}?actor=${encodeURIComponent(asked)}`, {
+			headers: { accept: 'application/json', 'user-agent': lookupUserAgent() },
+			redirect: 'manual',
+			signal: AbortSignal.timeout(BLUESKY_PROFILE_TIMEOUT_MS)
+		});
+	} catch {
+		return null;
+	}
+	if (!res.ok) {
+		await discardBody(res);
+		return null;
+	}
+	let payload: unknown;
+	try {
+		payload = await readBoundedJson(res, BLUESKY_PROFILE_RESPONSE_BYTES);
+	} catch {
+		return null;
+	}
+	const { did, handle } = (payload ?? {}) as { did?: unknown; handle?: unknown };
+	if (typeof did !== 'string' || !DID_PATTERN.test(did)) return null;
+	if (typeof handle !== 'string' || handle.length > HANDLE_MAX_LENGTH) return null;
+	if (!HANDLE_PATTERN.test(handle) || handle.toLowerCase() === INVALID_HANDLE) return null;
+	// The account asked about, and no other.
+	if (askedDid ? did !== asked : handle.toLowerCase() !== asked.toLowerCase()) return null;
+	return { did, handle: handle.toLowerCase() };
 }
 
 /** The DIDs a record's text mentions, in the order it mentions them. */

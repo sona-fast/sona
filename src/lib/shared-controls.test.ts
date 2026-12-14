@@ -39,6 +39,7 @@ describe('control styling lives in app.css (SONA-209)', () => {
 			]
 		],
 		['/lib/components/ConfirmDialog.svelte', ['.dialog-actions .btn — the two buttons split the dialog footer evenly']],
+		['/lib/components/SourceClashDialog.svelte', ['.dialog-actions .btn — the two buttons split the dialog footer evenly']],
 		[
 			'/lib/components/NewArtistDialog.svelte',
 			[

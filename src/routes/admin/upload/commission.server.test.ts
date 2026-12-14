@@ -343,6 +343,31 @@ describe('upload save from an entry: refusals write no image', () => {
 	});
 });
 
+// SONA-245: Add to gallery saves through the same action, so it runs the same
+// duplicate source link check, before the entry is linked.
+describe('upload save from an entry: duplicate source link', () => {
+	it('refuses with 409 and links nothing until the owner confirms', async () => {
+		const { sqlite, platform } = ledgerDb();
+		const id = privateEntry(sqlite);
+		seedImage(sqlite, 7);
+		sqlite.prepare("UPDATE images SET source_post_url = 'https://x.com/example/status/1801122334455667788' WHERE id = 7").run();
+
+		const refused = await save(platform, { commissionId: String(id), sourcePostUrl: 'https://twitter.com/i/status/1801122334455667788?s=20' });
+		expect(refused).toMatchObject({ status: 409, data: { sourceClash: { pieces: [{ imageId: 7 }] } } });
+		expect(imageCount(sqlite)).toBe(1);
+		expect(entryRow(sqlite, id).image_id).toBeNull();
+
+		const saved = await save(platform, {
+			commissionId: String(id),
+			sourcePostUrl: 'https://twitter.com/i/status/1801122334455667788?s=20',
+			confirmSourceClash: '1'
+		});
+		expect(saved.status).toBe(302);
+		expect(imageCount(sqlite)).toBe(2);
+		expect(entryRow(sqlite, id).image_id).not.toBeNull();
+	});
+});
+
 describe('a piece saved from an entry gets the schema defaults a plain upload gets', () => {
 	it('matches a plain insert in every column that has a default', async () => {
 		const { sqlite, platform } = ledgerDb();

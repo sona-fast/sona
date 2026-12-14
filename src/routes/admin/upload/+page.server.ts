@@ -6,6 +6,7 @@ import { slugify } from '$lib/server/slugify';
 import { sanitizeText, sanitizeUrl } from '$lib/server/validate';
 import { variantAssignmentError, MAX_VARIANT_SET } from '$lib/server/variants';
 import { checkUnhide, clearKeepPrivate } from '$lib/server/artist-visibility';
+import { checkSourceClash } from '$lib/server/source-clash';
 import {
 	MAX_IMAGE_TAGS,
 	MAX_TAGS_INPUT_LENGTH,
@@ -247,6 +248,12 @@ export const actions = {
 			if (!check.ok) return fail(check.status, check.data);
 			entry = check.entry;
 		}
+
+		// Another piece already using this source link is likely the same art, so
+		// ask before saving (SONA-245). One check for the whole batch: every tile
+		// shares the link. Variants of the piece they're added to don't count.
+		const sourceClash = await checkSourceClash(db, data, sourcePostUrl, { root: existingParent?.id ?? null });
+		if (sourceClash) return sourceClash;
 
 		// A new published piece by a Keep private artist makes them public, so ask
 		// first (SONA-236). A variant too: its own page is served and credits them.
