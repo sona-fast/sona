@@ -664,13 +664,11 @@
 		<form method="POST" action="?/save" use:enhance={({ formData, formElement, submitter }) => {
 			saving = true;
 			// A result for another image (the owner moved on while it was out) has
-			// nothing to say about this one's form.
+			// nothing to say about this one's form, `saving` included: the move
+			// already cleared it, and it may now be true for this image's own save.
 			const submittedFor = data.image.id;
 			return async ({ result, update }) => {
-				if (submittedFor !== data.image.id) {
-					saving = false;
-					return;
-				}
+				if (submittedFor !== data.image.id) return;
 				if (!asks.take(result, formElement, submitter, formData)) await update();
 				saving = false;
 			};

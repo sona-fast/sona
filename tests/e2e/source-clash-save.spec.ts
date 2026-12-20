@@ -320,8 +320,9 @@ test("edit: Back from one image's dialog to another image's edit page closes the
 });
 
 // The same move while the save is still out: its 409 lands after the page has
-// moved to the other image, and must not open a dialog there.
-test("edit: a save's answer that lands after a move to another image opens no dialog", async ({ page, baseURL }) => {
+// moved to the other image. It must not open a dialog there, nor re-enable the
+// Save button while that image's own save is out.
+test("edit: a save's answer that lands after a move to another image leaves that image's form alone", async ({ page, baseURL }) => {
 	await loginRetrying(page, PASSWORD);
 	await page.waitForLoadState('load');
 	const owner = await artist(page, 'Clash Late');
@@ -377,6 +378,19 @@ test("edit: a save's answer that lands after a move to another image opens no di
 	await page.goBack();
 	await expect(page).toHaveURL(new RegExp(`/admin/images/${plainId}/edit$`));
 	await expect(page.locator('input[name="title"]')).toHaveValue(plainTitle);
+	// This image's own save goes out, and stays out until the first is handled.
+	let releasePlain!: () => void;
+	const heldPlain = new Promise<void>((resolve) => (releasePlain = resolve));
+	await page.route(
+		(url) => url.pathname === `/admin/images/${plainId}/edit` && url.search.includes('/save'),
+		async (route) => {
+			await heldPlain;
+			await route.continue();
+		}
+	);
+	await page.getByRole('button', { name: 'Save Changes' }).click();
+	const pending = page.getByRole('button', { name: 'Saving' });
+	await expect(pending).toBeDisabled();
 	release();
 	// enhance's request gets its 409 as a 200 whose body is the failure.
 	const response = await answered;
@@ -385,6 +399,14 @@ test("edit: a save's answer that lands after a move to another image opens no di
 	await page.waitForFunction(() => (window as unknown as { __saveHandled: boolean }).__saveHandled);
 	await expect(page.getByRole('dialog', { name: ONE })).toHaveCount(0);
 	await expect(page).toHaveURL(new RegExp(`/admin/images/${plainId}/edit$`));
+	// A one-time read: the marker has fired, so a wrong re-enable is already here.
+	expect(await pending.isDisabled({ timeout: 1000 }).catch(() => false), 'the second save still shows as pending').toBe(true);
+	const plainAnswered = page.waitForResponse(
+		(res) => res.request().method() === 'POST' && new URL(res.url()).pathname === `/admin/images/${plainId}/edit`
+	);
+	releasePlain();
+	expect((await plainAnswered).status()).toBe(200);
+	await expect(pending).toHaveCount(0);
 });
 
 // CodeRabbit on #541, round 3: the pieces listed depend on the parent the save
