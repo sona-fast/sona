@@ -2095,12 +2095,16 @@ describe('setup.ts ↔ SQL never rides a command line', () => {
 			writeFileSync(join(work, 'wrangler.toml.example'), readFileSync(join(root, 'wrangler.toml.example')));
 			writeFileSync(join(work, 'drizzle', '0000_init.sql'), 'SELECT 1;');
 			// Answers what setup parses: the whoami banner, a database_id, and an
-			// empty result set for every --json read.
+			// empty result set for every --json read. Both stubs read stdin to the
+			// end, as the real wrangler and gh do: setup pipes each secret's value in,
+			// and on Linux a stub that exits without reading it makes that write fail
+			// with EPIPE now and then, so a put the stub accepts counts as failed.
 			writeFileSync(
 				join(bin, 'npx'),
 				[
 					'#!/bin/sh',
 					`echo "npx $* WRANGLER_LOG=\${WRANGLER_LOG-unset}" >> "${log}"`,
+					'cat >/dev/null',
 					'case "$*" in',
 					'  *whoami*) echo "You are logged in with an API Token" ;;',
 					'  *"d1 create"*) echo \'database_id = "00000000-0000-0000-0000-000000000000"\' ;;',
@@ -2115,6 +2119,7 @@ describe('setup.ts ↔ SQL never rides a command line', () => {
 				[
 					'#!/bin/sh',
 					`echo "gh $*" >> "${log}"`,
+					'cat >/dev/null',
 					'case "$1 $2" in',
 					`  "secret set"|"variable set") exit ${opts.ghSetExit ?? opts.ghExit} ;;`,
 					'esac',

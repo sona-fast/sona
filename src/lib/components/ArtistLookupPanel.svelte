@@ -96,10 +96,11 @@
 		/** The edit page fills only empty fields and never touches the artist, so
 		 * its status line says what it left alone rather than what it changed. */
 		editMode?: boolean;
-		/** The image being edited already has variants of its own, so it cannot
-		 * become a variant of another piece: the page renders no parent select for
-		 * it and "Add as a variant" would be a silent no-op. The clash panel says why instead of offering it. */
-		variantBlocked?: boolean;
+		/** Why the image being edited can't become a variant of another piece, or
+		 * null when it can: it has variants of its own, it's linked to a commission
+		 * entry, or it's a character's reference sheet. The save refuses each of
+		 * those, so the clash panel shows this line instead of "Add as a variant". */
+		variantBlockedLine?: string | null;
 		onclose: () => void;
 		onretry: () => void;
 		oncancel: () => void;
@@ -121,7 +122,7 @@
 		artistCleared = false,
 		privateNotice = false,
 		editMode = false,
-		variantBlocked = false,
+		variantBlockedLine = null,
 		onclose,
 		onretry,
 		oncancel,
@@ -621,8 +622,8 @@
 					     post is already a source, and the rows name the post and the
 					     piece. With no "Add as a variant" below there is nothing to
 					     instruct, so the panel says why the offer is missing instead. -->
-					{#if variantBlocked}
-						<p class="lookup-status">{m.admin_lookup_clash_has_variants()}</p>
+					{#if variantBlockedLine}
+						<p class="lookup-status">{variantBlockedLine}</p>
 					{:else}
 						<p class="lookup-lead clash-body">{m.admin_lookup_clash_body()}</p>
 					{/if}
@@ -994,7 +995,7 @@
 				<button type="button" class="btn btn-secondary" data-lookup-close onclick={() => onclose()}>{m.admin_lookup_close()}</button>
 			{:else if data}
 				{#if clash}
-					{#if !variantBlocked}
+					{#if !variantBlockedLine}
 						<button type="button" class="btn btn-primary" onclick={() => onaddvariant(clash)}>
 							{m.admin_lookup_clash_add_variant()}
 						</button>

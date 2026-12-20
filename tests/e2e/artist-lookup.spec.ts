@@ -4031,6 +4031,39 @@ test.describe('with a key saved', () => {
 		await expect(panel(page).getByRole('button', { name: 'Add as a variant' })).toHaveCount(0);
 	});
 
+	// Image 5 is a character's reference sheet in the seed, with no parent and no
+	// variants. The save refuses to make a reference sheet a variant, so the
+	// panel gives the same reason the duplicate-link dialog does (SONA-245)
+	// instead of offering a button whose save would fail.
+	test('a reference sheet is told why it cannot be a variant', async ({ page }) => {
+		await stubLookup(
+			page,
+			matchedBody({
+				sourceClash: {
+					imageId: 10,
+					title: 'Lookup Edit Target',
+					isVariant: false,
+					parentImageId: null,
+					variantCount: 0,
+					thumbnailUrl: null,
+					artistName: 'Avatar Artist',
+					width: 900,
+					height: 700
+				}
+			})
+		);
+		await gotoEditHydrated(page, '/admin/images/5/edit');
+
+		await pill(page).click();
+		await expect(panel(page)).toBeVisible();
+		await expect(panel(page)).toContainText('Lookup Edit Target');
+		await expect(panel(page)).toContainText(
+			/This image is .+'s reference sheet, so it can't become a variant of another piece\. Clear the reference sheet first\./
+		);
+		await expect(panel(page)).not.toContainText('add it as a variant');
+		await expect(panel(page).getByRole('button', { name: 'Add as a variant' })).toHaveCount(0);
+	});
+
 	// A clash answers "this post is already here"; it says nothing about WHICH of
 	// two same-named artists drew it. The pick list belongs inside the clash body
 	// for that reason, and the source URL still stays out of the form — the post

@@ -1,7 +1,14 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import UnhideArtistDialog from '$lib/components/UnhideArtistDialog.svelte';
-	import { createUnhideConfirm } from '$lib/unhide-confirm.svelte';
+	import SourceClashDialog from '$lib/components/SourceClashDialog.svelte';
+	import { createSaveConfirm } from '$lib/unhide-confirm.svelte';
+	import {
+		variantBlockReason,
+		variantFill,
+		type SourceClashRefusal,
+		type SourceDuplicate
+	} from '$lib/source-clash';
 	import { tick, untrack } from 'svelte';
 	import { Loader2, Search } from 'lucide-svelte';
 	import TagSuggestions from '$lib/components/TagSuggestions.svelte';
@@ -35,8 +42,36 @@
 
 	let artistMode = $state<'existing' | 'new'>('existing');
 	let saving = $state(false);
-	// Publishing a piece by a Keep private artist asks first (SONA-236).
-	const unhide = createUnhideConfirm();
+	// A save asks first when another piece already uses its source link
+	// (SONA-245), and when it would publish a Keep private artist (SONA-236).
+	// One record for both, so answering the second keeps the first answer.
+	const asks = createSaveConfirm(
+		{ sourceClash: 'confirmSourceClash', confirmUnhide: 'confirmUnhide' },
+		// Each answer is about these fields as sent; one edited since is asked
+		// again. Which pieces are duplicates depends on the parent this save
+		// leaves the image under. The artist is the select, or the new-artist name.
+		{ bindTo: { sourceClash: ['sourcePostUrl', 'parentImageId'], confirmUnhide: ['artistId', 'artistName'] } }
+	);
+	const unhideNames = $derived.by(() => {
+		const names = asks.data('confirmUnhide');
+		return Array.isArray(names) ? names.map(String) : null;
+	});
+	const sourceClash = $derived(asks.data('sourceClash') as SourceClashRefusal | null);
+	// Why this piece can't be moved under another one, or null when it can. The
+	// save refuses both cases; the dialog says so instead of offering the button.
+	const variantBlockedLine = $derived.by(() => {
+		const reason = variantBlockReason({
+			hasVariants: data.hasVariants,
+			isVariant: data.image.parentImageId != null,
+			linkedToEntry: data.fromCommission,
+			isReference: !!data.ownerCharacter?.isReference
+		});
+		if (reason === 'has_variants') return m.admin_lookup_clash_has_variants();
+		if (reason === 'linked') return m.admin_image_linked_cannot_be_variant();
+		if (reason === 'reference')
+			return m.admin_source_clash_reference_blocked({ name: data.ownerCharacter?.name ?? '' });
+		return null;
+	});
 	// Bound, not value={data...}: Svelte rewrites a plain value or checked from
 	// data whenever the form's other attributes update, so `saving` flipping would
 	// put back the saved title, Featured, and order. The make-public dialog then
@@ -176,6 +211,9 @@
 	// above describe the PREVIOUS image after an in-app move between two edit
 	// pages. Re-read them, and drop every lookup flag that rode along with them.
 	let seededImageId = untrack(() => data.image.id);
+	// Counts those moves, so a save's answer can tell its own form is gone even
+	// when the owner has come back to the same image.
+	let formGeneration = 0;
 	$effect(() => {
 		const id = data.image.id;
 		if (id === seededImageId) return;
@@ -184,6 +222,9 @@
 	});
 
 	function resetForImage() {
+		formGeneration++;
+		// An open question, and every answer, was about the previous image.
+		asks.cancel({ focus: false });
 		lookupAbort?.abort();
 		lookupAbort = null;
 		lookup = { kind: 'idle' };
@@ -504,7 +545,7 @@
 		announcer.say(m.admin_lookup_announce_using({ name: artist.name }));
 	}
 
-	async function addAsVariant(clash: SourceClash) {
+	async function addAsVariant(clash: Pick<SourceClash, 'imageId' | 'title'>) {
 		// The options were built when the page loaded. A clash piece uploaded in
 		// another tab since then has none, so the select would fall back to blank
 		// with the panel already closed: the operator asked for a variant and would
@@ -520,6 +561,30 @@
 		// The click unmounted its own button; land on the select it just set.
 		await tick();
 		parentSelect?.focus();
+	}
+
+	/** "Make this a variant" in the duplicate-link dialog (SONA-245): the parent
+	 * select, plus the parent's artist, date, and source link copied into the
+	 * fields that are empty. A field with a value keeps it. Nothing is saved
+	 * until the owner saves. */
+	function makeVariantOf(piece: SourceDuplicate) {
+		asks.cancel({ focus: false });
+		// In new-artist mode the typed name is the artist, whatever the select holds.
+		const noArtist = artistMode === 'existing' ? selectedArtistId === '' : !artistName.trim();
+		const fill = variantFill({ artistId: noArtist ? '' : 'typed', commissionedAt, sourcePostUrl }, piece);
+		if (fill.artistId !== undefined) {
+			artistMode = 'existing';
+			if (!artistList.some((a) => a.id === fill.artistId)) {
+				artistList = [...artistList, { id: fill.artistId, name: piece.artistName ?? '' }].sort((a, b) =>
+					a.name.localeCompare(b.name)
+				);
+			}
+			selectedArtistId = fill.artistId;
+			appliedArtist = null;
+		}
+		if (fill.commissionedAt !== undefined) commissionedAt = fill.commissionedAt;
+		if (fill.sourcePostUrl !== undefined) sourcePostUrl = fill.sourcePostUrl;
+		void addAsVariant(piece);
 	}
 
 	/** Close and Cancel destroy the button the operator is on, so focus goes
@@ -600,10 +665,15 @@
 	     expression's value changes, so without this an operator's edit to one of
 	     them carries over to the next image whenever the two share a value. -->
 	{#key data.image.id}
-		<form method="POST" action="?/save" use:enhance={({ formElement, submitter }) => {
+		<form method="POST" action="?/save" use:enhance={({ formData, formElement, submitter }) => {
 			saving = true;
+			// A result that lands after a move to another image, or away and back,
+			// has nothing to say about the form now showing, `saving` included: the
+			// move already cleared it, and it may be true for this form's own save.
+			const submittedFrom = formGeneration;
 			return async ({ result, update }) => {
-				if (!unhide.take(result, formElement, submitter)) await update();
+				if (submittedFrom !== formGeneration) return;
+				if (!asks.take(result, formElement, submitter, formData)) await update();
 				saving = false;
 			};
 		}} class="edit-form">
@@ -676,7 +746,7 @@
 						seedEdited={lookupSeedEdited}
 						appliedArtist={artistMode === 'existing' ? appliedArtist : null}
 						editMode
-						variantBlocked={data.hasVariants}
+						variantBlockedLine={variantBlockedLine}
 						privateNotice={sentPrivate && lookupSentFile(lookup)}
 						onclose={closeLookup}
 						onretry={startLookup}
@@ -1035,8 +1105,18 @@
 	{/key}
 </div>
 
-{#if unhide.names}
-	<UnhideArtistDialog names={unhide.names} onconfirm={unhide.confirm} oncancel={unhide.cancel} />
+{#if sourceClash}
+	<SourceClashDialog
+		refusal={sourceClash}
+		variant={variantBlockedLine ? null : 'make'}
+		blockedLine={variantBlockedLine}
+		onvariant={makeVariantOf}
+		onconfirm={asks.confirm}
+		oncancel={() => asks.cancel()}
+	/>
+{/if}
+{#if unhideNames}
+	<UnhideArtistDialog names={unhideNames} onconfirm={asks.confirm} oncancel={() => asks.cancel()} />
 {/if}
 
 <style>

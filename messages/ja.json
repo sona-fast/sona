@@ -2014,5 +2014,20 @@
 	"admin_commissions_pick_error_linked": "このエントリーにはすでに作品がリンクされています。ページを再読み込みして確認してください。",
 	"admin_commissions_pick_error_none": "先に作品を選んでください。",
 	"admin_commissions_link_piece_failed": "作品をリンクできませんでした。もう一度お試しください。",
-	"admin_commissions_unlink_failed": "リンクを解除できませんでした。もう一度お試しください。"
+	"admin_commissions_unlink_failed": "リンクを解除できませんでした。もう一度お試しください。",
+	"admin_source_clash_title_one": "この投稿元リンクはほかの作品ですでに使われています",
+	"admin_source_clash_title_other": "この投稿元リンクはほかの{count}件の作品ですでに使われています",
+	"admin_source_clash_link_sr": "投稿元リンク:",
+	"admin_source_clash_body_add_one": "新しいタブで作品を開いて確認してください。同じ作品なら、これをその作品のバリエーションとして追加するか、どちらかの投稿元リンクを直してください。",
+	"admin_source_clash_body_add_other": "新しいタブでそれぞれの作品を開いて確認してください。1つの投稿に別々の作品が複数あることもあるので、このままで問題ない場合もあります。どれかと同じ作品なら、これをその作品のバリエーションとして追加するか、どちらかの投稿元リンクを直してください。",
+	"admin_source_clash_body_make_one": "新しいタブで作品を開いて確認してください。同じ作品なら、この画像をその作品のバリエーションにするか、どちらかの投稿元リンクを直してください。",
+	"admin_source_clash_body_make_other": "新しいタブでそれぞれの作品を開いて確認してください。1つの投稿に別々の作品が複数あることもあるので、このままで問題ない場合もあります。どれかと同じ作品なら、この画像をその作品のバリエーションにするか、どちらかの投稿元リンクを直してください。",
+	"admin_source_clash_body_fix_one": "新しいタブで作品を開いて確認してください。同じ作品なら、どちらかの投稿元リンクを直してください。",
+	"admin_source_clash_body_fix_other": "新しいタブでそれぞれの作品を開いて確認してください。1つの投稿に別々の作品が複数あることもあるので、このままで問題ない場合もあります。どれかと同じ作品なら、どちらかの投稿元リンクを直してください。",
+	"admin_source_clash_added": "{date}に追加",
+	"admin_source_clash_make_variant": "バリエーションにする",
+	"admin_source_clash_variant_of_sr": "（{title}）",
+	"admin_source_clash_keep_editing": "編集を続ける",
+	"admin_source_clash_save_anyway": "このまま保存",
+	"admin_source_clash_reference_blocked": "この画像は{name}のリファレンスシートなので、他の作品のバリエーションにはできません。先にリファレンスシートを解除してください。"
 }
