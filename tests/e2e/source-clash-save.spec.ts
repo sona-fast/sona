@@ -319,18 +319,20 @@ test("edit: Back from one image's dialog to another image's edit page closes the
 	await expect(dialog).toHaveCount(0);
 });
 
-// The same move while the save is still out: its 409 lands after the page has
-// moved to the other image. It must not open a dialog there, nor re-enable the
-// Save button while that image's own save is out.
-test("edit: a save's answer that lands after a move to another image leaves that image's form alone", async ({ page, baseURL }) => {
+/**
+ * Saves a piece whose link another one uses, then goes Back to a plain piece's
+ * edit page while that save is still out. `answer()` lets its 409 through and
+ * resolves once the page has handled it.
+ */
+async function leaveMidSave(page: Page, baseURL: string) {
 	await loginRetrying(page, PASSWORD);
 	await page.waitForLoadState('load');
 	const owner = await artist(page, 'Clash Late');
 	const link = freshLink();
-	await piece(page, baseURL!, { title: `Late other ${Date.now()}`, artistId: String(owner.id), sourcePostUrl: link });
-	const clashingId = await piece(page, baseURL!, { title: `Late clashing ${Date.now()}`, artistId: String(owner.id), sourcePostUrl: link });
+	await piece(page, baseURL, { title: `Late other ${Date.now()}`, artistId: String(owner.id), sourcePostUrl: link });
+	const clashingId = await piece(page, baseURL, { title: `Late clashing ${Date.now()}`, artistId: String(owner.id), sourcePostUrl: link });
 	const plainTitle = `Late plain ${Date.now()}`;
-	const plainId = await piece(page, baseURL!, { title: plainTitle, artistId: String(owner.id) });
+	const plainId = await piece(page, baseURL, { title: plainTitle, artistId: String(owner.id) });
 
 	await gotoRetrying(page, `/admin/images/${plainId}/edit`);
 	await waitForHydration(page);
@@ -378,6 +380,23 @@ test("edit: a save's answer that lands after a move to another image leaves that
 	await page.goBack();
 	await expect(page).toHaveURL(new RegExp(`/admin/images/${plainId}/edit$`));
 	await expect(page.locator('input[name="title"]')).toHaveValue(plainTitle);
+
+	const answer = async () => {
+		release();
+		// enhance's request gets its 409 as a 200 whose body is the failure.
+		const response = await answered;
+		expect(response.status()).toBe(200);
+		expect(((await response.json()) as { type: string; status: number })).toMatchObject({ type: 'failure', status: 409 });
+		await page.waitForFunction(() => (window as unknown as { __saveHandled: boolean }).__saveHandled);
+	};
+	return { clashingId, plainId, answer };
+}
+
+// The same move while the save is still out: its 409 lands after the page has
+// moved to the other image. It must not open a dialog there, nor re-enable the
+// Save button while that image's own save is out.
+test("edit: a save's answer that lands after a move to another image leaves that image's form alone", async ({ page, baseURL }) => {
+	const { plainId, answer } = await leaveMidSave(page, baseURL!);
 	// This image's own save goes out, and stays out until the first is handled.
 	let releasePlain!: () => void;
 	const heldPlain = new Promise<void>((resolve) => (releasePlain = resolve));
@@ -391,12 +410,7 @@ test("edit: a save's answer that lands after a move to another image leaves that
 	await page.getByRole('button', { name: 'Save Changes' }).click();
 	const pending = page.getByRole('button', { name: 'Saving' });
 	await expect(pending).toBeDisabled();
-	release();
-	// enhance's request gets its 409 as a 200 whose body is the failure.
-	const response = await answered;
-	expect(response.status()).toBe(200);
-	expect(((await response.json()) as { type: string; status: number })).toMatchObject({ type: 'failure', status: 409 });
-	await page.waitForFunction(() => (window as unknown as { __saveHandled: boolean }).__saveHandled);
+	await answer();
 	await expect(page.getByRole('dialog', { name: ONE })).toHaveCount(0);
 	await expect(page).toHaveURL(new RegExp(`/admin/images/${plainId}/edit$`));
 	// A one-time read: the marker has fired, so a wrong re-enable is already here.
@@ -407,6 +421,19 @@ test("edit: a save's answer that lands after a move to another image leaves that
 	releasePlain();
 	expect((await plainAnswered).status()).toBe(200);
 	await expect(pending).toHaveCount(0);
+});
+
+// Back on the first image before its answer lands, the form is a new one: the
+// old save's dialog would confirm a form that's gone.
+test("edit: a save's answer that lands after a move away and back opens no dialog", async ({ page, baseURL }) => {
+	const { clashingId, answer } = await leaveMidSave(page, baseURL!);
+	await page.goForward();
+	await expect(page).toHaveURL(new RegExp(`/admin/images/${clashingId}/edit$`));
+	await expect(page.locator('input[name="title"]')).toHaveValue(/^Late clashing/);
+	await answer();
+	// A one-time read: the marker has fired, so a wrong dialog is already here.
+	expect(await page.getByRole('dialog', { name: ONE }).count()).toBe(0);
+	await expect(page.getByRole('button', { name: 'Save Changes' })).toBeEnabled();
 });
 
 // CodeRabbit on #541, round 3: the pieces listed depend on the parent the save

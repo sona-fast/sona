@@ -211,6 +211,9 @@
 	// above describe the PREVIOUS image after an in-app move between two edit
 	// pages. Re-read them, and drop every lookup flag that rode along with them.
 	let seededImageId = untrack(() => data.image.id);
+	// Counts those moves, so a save's answer can tell its own form is gone even
+	// when the owner has come back to the same image.
+	let formGeneration = 0;
 	$effect(() => {
 		const id = data.image.id;
 		if (id === seededImageId) return;
@@ -219,6 +222,7 @@
 	});
 
 	function resetForImage() {
+		formGeneration++;
 		// An open question, and every answer, was about the previous image.
 		asks.cancel({ focus: false });
 		lookupAbort?.abort();
@@ -663,12 +667,12 @@
 	{#key data.image.id}
 		<form method="POST" action="?/save" use:enhance={({ formData, formElement, submitter }) => {
 			saving = true;
-			// A result for another image (the owner moved on while it was out) has
-			// nothing to say about this one's form, `saving` included: the move
-			// already cleared it, and it may now be true for this image's own save.
-			const submittedFor = data.image.id;
+			// A result that lands after a move to another image, or away and back,
+			// has nothing to say about the form now showing, `saving` included: the
+			// move already cleared it, and it may be true for this form's own save.
+			const submittedFrom = formGeneration;
 			return async ({ result, update }) => {
-				if (submittedFor !== data.image.id) return;
+				if (submittedFrom !== formGeneration) return;
 				if (!asks.take(result, formElement, submitter, formData)) await update();
 				saving = false;
 			};
