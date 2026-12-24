@@ -19,7 +19,7 @@ A template that artists and fursuiters fork to run their own gallery site on Clo
 - Never rename or edit a migration that has shipped. Each fork's database records the `drizzle/` files it has applied by name, so a renamed file runs again and an edited one never does.
 - After you change `schema.ts`, run `npx drizzle-kit generate` and commit the result. Don't rebuild a table that others reference with `ON DELETE`: the rebuild deletes the child rows.
 - A change must work for a fork whose owner does nothing. If they have to act, say so in `UPDATING.md` in the same change. A new binding is one of those cases, because the deploy attaches none: only `npm run setup` does.
-- If the site starts sending data to a new service, update the built-in privacy policy, and give replacement wording in `UPDATING.md`: owners who pasted their own policy don't get the update.
+- If the site starts sending data to a new service, update the built-in privacy policy and its date (`LEGAL_DEFAULTS_UPDATED` in `src/lib/legal.ts`), and give replacement wording in `UPDATING.md`: owners who pasted their own policy don't get the update.
 - Edit themes in `src/lib/themes/*.theme.ts`, run `npm run themes`, and commit `generated.css`.
 - Add every UI string to both `messages/en.json` and `messages/ja.json`, with the same placeholders.
 - The artist registry service mirrors `src/lib/avatar-color.ts` and the rules in `src/lib/server/registry-diff.ts`. Changing one side alone makes the two disagree.
