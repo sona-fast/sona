@@ -8,6 +8,8 @@
 // `artist-lookup.test.ts` (a node test may import both).
 
 import * as m from '$lib/paraglide/messages';
+import { fetchIdentity } from './artist-identity-client';
+import type { IdentityAnswer, IdentityRequest } from './artist-identity';
 
 export type LookupSite = 'FurAffinity' | 'Weasyl' | 'e621' | 'Twitter' | 'Bluesky';
 export type LookupRating = 'general' | 'mature' | 'adult';
@@ -112,6 +114,10 @@ export interface LookupResponse {
 	 * Skyseek answered. Absent on a response from before the endpoint sent it,
 	 * which reads as `unavailable`: the one reason a retry can end. */
 	skyseekFailure?: SkyseekFailReason | null;
+	/** Set in the browser only: who drew the matched post, from a second request
+	 * (SONA-244). Absent when nobody was asked or no usable answer came back, and
+	 * the result then reads as it does without one. */
+	identity?: IdentityAnswer;
 }
 
 /** The reasons FuzzySearch itself can fail with, as the endpoint names them.
@@ -933,6 +939,43 @@ export function withCreatedArtist(
 			h.matchIndex === matchIndex ? { ...h, artists: [...h.artists, hit] } : h
 		)
 	};
+}
+
+/**
+ * The post to ask about, or null when the result needs no answer. Only the post
+ * the form fills from, and only when it is a confident match whose artist the
+ * site doesn't have. Not asked about:
+ *
+ * - a post that is already another piece's source: that piece has its artist
+ * - a post that credits several accounts: the operator says which one
+ * - a poster whose name matches a saved artist: the panel asks about that artist
+ */
+export function identityRequest(data: LookupResponse): IdentityRequest | null {
+	const match = pickPrefillMatch(data.matches);
+	if (!match || data.sourceClash || creditsSeveral(match)) return null;
+	if (candidateArtists(data).length > 0) return null;
+	if (resolveOutcome(data) === 'new' && nameMatchArtists(data).length > 0) return null;
+	return {
+		site: match.site,
+		siteId: match.siteId,
+		handles: match.handles,
+		...(match.creditedDids ? { creditedDids: match.creditedDids } : {})
+	};
+}
+
+/**
+ * Ask again about a result's post, for the panel's Try again. The image isn't
+ * sent. Resolves to the result with the new answer, or null when none came back.
+ * The caller checks that the result it passed is still on the page: a lookup
+ * that restarted since then has a result of its own.
+ */
+export async function withFreshIdentity(
+	data: LookupResponse,
+	options: { signal?: AbortSignal; fetchFn?: typeof fetch } = {}
+): Promise<LookupResponse | null> {
+	const post = identityRequest(data);
+	const identity = post && (await fetchIdentity(post, options));
+	return identity ? { ...data, identity } : null;
 }
 
 /** True when the ambiguity spans sites, which the copy names differently. */
@@ -1945,5 +1988,10 @@ export async function runLookup(
 		// operator's Cancel), so the disclosure errs toward saying the file went.
 		return { kind: 'failed', reason: 'unavailable', sent: true };
 	}
-	return await stateFromResponse(res);
+	const state = await stateFromResponse(res);
+	if (state.kind !== 'results') return state;
+	// Part of the same click, and before the result is shown, so the panel never
+	// offers an artist it then takes back.
+	const data = await withFreshIdentity(state.data, { signal: options.signal, fetchFn });
+	return data ? { ...state, data } : state;
 }

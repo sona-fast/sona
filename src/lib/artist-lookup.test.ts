@@ -57,6 +57,8 @@ import {
 	unansweredNotice,
 	unansweredService,
 	upstreamReasonBody,
+	identityRequest,
+	withFreshIdentity,
 	withCreatedArtist,
 	type LookupCleared,
 	type LookupEdited,
@@ -3393,7 +3395,7 @@ describe('runLookup', () => {
 			{
 				fetchFn: (async (_url: string, init: RequestInit) => {
 					body = init.body;
-					return jsonResponse(response());
+					return jsonResponse(response({ matches: [] }));
 				}) as unknown as typeof fetch
 			}
 		);
@@ -3408,7 +3410,7 @@ describe('runLookup', () => {
 			{
 				fetchFn: (async (url: string, init: RequestInit) => {
 					seen = { url, body: init.body };
-					return jsonResponse(response());
+					return jsonResponse(response({ matches: [] }));
 				}) as unknown as typeof fetch
 			}
 		);
@@ -3422,6 +3424,85 @@ describe('runLookup', () => {
 			{ fetchFn: (() => Promise.reject(new Error('offline'))) as unknown as typeof fetch }
 		);
 		expect(state).toEqual({ kind: 'failed', reason: 'unavailable', sent: true });
+	});
+});
+
+// Who drew the post, asked after the matches come back (SONA-244).
+describe('the identity check', () => {
+	const NOBODY = {
+		finding: { kind: 'none', similar: null },
+		registry: 'checked',
+		refurrer: 'answered',
+		retryAfter: null,
+		credits: false
+	};
+	const SAVED = { id: 1, name: 'Test Artist' };
+
+	/** Both endpoints, recording what each was sent. */
+	function endpoints(lookup: LookupResponse, identity: () => Response | Promise<Response>) {
+		const sent: { url: string; body: unknown }[] = [];
+		const fetchFn = (async (url: string, init: RequestInit) => {
+			sent.push({ url, body: init.body });
+			return url.endsWith('artist-identity') ? identity() : jsonResponse(lookup);
+		}) as unknown as typeof fetch;
+		return { sent, fetchFn };
+	}
+
+	it('asks about a confident post by an artist the site does not have', async () => {
+		const { sent, fetchFn } = endpoints(response(), () => jsonResponse(NOBODY));
+		const state = await runLookup({ imageId: 7 }, { fetchFn });
+		expect(sent.map((x) => x.url)).toEqual(['/api/admin/artist-lookup', '/api/admin/artist-identity']);
+		expect(JSON.parse(String(sent[1].body))).toEqual({
+			site: 'FurAffinity',
+			siteId: '12345',
+			handles: ['kuttoya']
+		});
+		expect(state.kind === 'results' && state.data.identity).toEqual(NOBODY);
+	});
+
+	it('asks nothing when the result already has its answer', () => {
+		for (const [why, over] of Object.entries({
+			'an artist in the list': { localArtists: [{ matchIndex: 0, artists: [SAVED] }] },
+			'a saved artist with that name': { nameMatches: [{ matchIndex: 0, artists: [SAVED] }] },
+			'only a possible match': { matches: [match({ band: 'possible' })] },
+			'nobody to ask about': { matches: [] },
+			'a post another piece uses': {
+				sourceClash: { imageId: 3, title: 'Old piece' } as unknown as LookupResponse['sourceClash']
+			},
+			'several credited accounts': {
+				matches: [match({ site: 'Bluesky', creditedDids: ['did:plc:a', 'did:plc:b'] })]
+			}
+		} satisfies Record<string, Partial<LookupResponse>>)) {
+			expect(identityRequest(response(over)), why).toBeNull();
+		}
+	});
+
+	it("sends the account the operator's own post credits", () => {
+		const own = match({ site: 'Bluesky', handles: ['inkfox.example'], creditedDids: ['did:plc:a'] });
+		expect(identityRequest(response({ matches: [own] }))?.creditedDids).toEqual(['did:plc:a']);
+	});
+
+	it('leaves the result as it is when the check fails', async () => {
+		for (const identity of [
+			() => jsonResponse({}, 500),
+			() => jsonResponse({ finding: 'nope' }),
+			() => Promise.reject(new Error('offline'))
+		]) {
+			const { fetchFn } = endpoints(response(), identity);
+			const state = await runLookup({ imageId: 7 }, { fetchFn });
+			expect(state.kind).toBe('results');
+			expect(state.kind === 'results' && state.data.matches).toHaveLength(1);
+			expect(state.kind === 'results' && 'identity' in state.data).toBe(false);
+		}
+	});
+
+	it('asks again without the image, and keeps the rest of the result', async () => {
+		const { sent, fetchFn } = endpoints(response(), () => jsonResponse({ ...NOBODY, registry: 'failed' }));
+		const first = { ...response(), identity: NOBODY } as LookupResponse;
+		const next = await withFreshIdentity(first, { fetchFn });
+		expect(sent.map((x) => x.url)).toEqual(['/api/admin/artist-identity']);
+		expect(next).toEqual({ ...first, identity: { ...NOBODY, registry: 'failed' } });
+		expect(first.identity).toEqual(NOBODY);
 	});
 });
 
