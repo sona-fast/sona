@@ -191,7 +191,7 @@ describe('POST /api/admin/artist-identity', () => {
 
 	it.each([
 		['by their ReFurrer ID', { refurrerPersonId: 'p1' }],
-		['by that link', {}]
+		['by that link', { twitterUrl: 'https://twitter.com/inkfoxart' }]
 	])('never sends the registry the link of a Keep private artist saved %s', async (_, saved) => {
 		await saveKey();
 		const twitter = { ...inkfoxAccount, site: 'twitter', handle: 'inkfoxart', stable_id: '99' };
@@ -199,8 +199,7 @@ describe('POST /api/admin/artist-identity', () => {
 			url.pathname === '/api/v1/posts'
 				? answersInkfox(url)
 				: ok({ public_id: 'p1', name: 'Inkfox', accounts: [inkfoxAccount, twitter] });
-		const twitterUrl = 'https://twitter.com/inkfoxart';
-		await ctx.db.insert(artists).values({ name: 'Ink', twitterUrl, ledgerPrivate: true, createdAt: '2026-01-01', ...saved });
+		await ctx.db.insert(artists).values({ name: 'Ink', ledgerPrivate: true, createdAt: '2026-01-01', ...saved });
 		expect(await answer(faPost, withRegistry)).toEqual({
 			finding: { kind: 'local', artist: { id: 1, name: 'Ink' } },
 			registry: 'checked',

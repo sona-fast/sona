@@ -248,6 +248,24 @@ describe('a registry artist who is saved here with only another link in common',
 		]);
 	});
 
+	// What the answer calls saved has to be who the import would write over.
+	it.each([
+		['telegramUrl', 'https://t.me/inkfox_art'],
+		['deviantArtUrl', 'https://www.deviantart.com/inkfox-art'],
+		['instagramUrl', 'https://www.instagram.com/inkfox.art']
+	])('is the artist the import would link, by %s and the first of two', async (column, link) => {
+		const artist = { ...regArtist('g1', 'Inkfox', 'inkfox') };
+		registry = () => Response.json({ artists: [{ ...artist, socials: { ...artist.socials, [column]: link } }] });
+		const { artist: offered } = only((await find('FurAffinity')).finding, 'registry');
+		for (const name of ['Thistle', 'Ink', 'Ink again']) {
+			const links = name === 'Thistle' ? {} : { [column]: link };
+			await ctx.db.insert(schema.artists).values({ name, ...links, createdAt: '2026-01-01' });
+		}
+		const { artist: saved } = only((await find('FurAffinity')).finding, 'local');
+		expect(saved).toEqual({ id: 2, name: 'Ink' });
+		expect(await importRegistryArtist(offered, site)).toEqual({ id: saved.id, name: 'Inkfox', status: 'linked' });
+	});
+
 	it('is reported as linked when they were saved after the answer', async () => {
 		const { artist } = only((await find('FurAffinity')).finding, 'registry');
 		await save();

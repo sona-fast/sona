@@ -7356,16 +7356,14 @@ test.describe('with a key saved', () => {
 		const REFLEX_MS = 600;
 
 		/** Release an answer and click `arriving` with the mouse as soon as it can be
-		 * hit, at the middle of `aim` as it stood before, or of the button itself. */
-		async function clickOnArrival(page: Page, aim: string | null, arriving: string, answer: () => void) {
+		 * hit, at the middle of `aim` as it stood before. */
+		async function clickOnArrival(page: Page, aim: string, arriving: string, answer: () => void) {
 			await panel(page).locator('.lookup-actions').evaluate((el) => el.scrollIntoView({ block: 'center' }));
-			const box = aim ? await button(page, aim).boundingBox() : null;
+			const box = (await button(page, aim).boundingBox())!;
 			answer();
-			const target = button(page, arriving);
-			await expect(target).toBeVisible();
-			const now = (await target.boundingBox())!;
-			const x = box ? box.x + box.width / 2 : now.x + now.width / 2;
-			const y = box ? box.y + box.height / 2 : now.y + now.height / 2;
+			await expect(button(page, arriving)).toBeVisible();
+			const x = box.x + box.width / 2;
+			const y = box.y + box.height / 2;
 			const hit = await page.evaluate(
 				([px, py]) => document.elementFromPoint(px, py)?.closest('button')?.textContent?.trim(),
 				[x, y]
@@ -8193,26 +8191,33 @@ test.describe('with a key saved', () => {
 			});
 
 			test(`${where} page: Try again's answer gets the same guard, and the keyboard none`, async ({ page }) => {
-				await stubLookup(page, byAfterdark);
-				const down = identityBody(NOBODY, { refurrer: 'unavailable' });
+				// Widths where Import lands on the spot Try again had, under a Bluesky post.
+				await page.setViewportSize({ width: where === 'upload' ? 390 : 880, height: 900 });
+				const name = 'Brindlewhisker Thornhollows';
+				await stubLookup(page, blueskyOnlyBody({ ...BLUESKY_EXACT, handles: ['poster.example'] }));
+				const down = identityBody(NOBODY, { refurrer: 'unavailable', credits: false });
+				const found = identityBody(
+					{ kind: 'registry', artist: registryArtist(name, 'brindle'), via: 'refurrer' },
+					{ credits: false }
+				);
 				let answer!: () => void;
 				const held = new Promise<void>((resolve) => (answer = resolve));
 				let asked = 0;
 				await page.route('**/api/admin/artist-identity', async (route) => {
 					if (++asked === 2) await held;
-					return route.fulfill({ json: asked === 1 ? down : importStates[0].body });
+					return route.fulfill({ json: asked === 1 ? down : found });
 				});
 				const saved = await stubSaveArtist(page);
 				await open(page);
 				await lookUp(page);
 				await act(page, 'Try again');
 				await expect.poll(() => asked).toBe(2);
-				await clickOnArrival(page, null, 'Import Maincat', answer);
-				await expect(button(page, 'Import Maincat')).toHaveAttribute('aria-disabled', 'false');
+				await clickOnArrival(page, 'Try again', `Import ${name}`, answer);
+				await expect(button(page, `Import ${name}`)).toHaveAttribute('aria-disabled', 'false');
 				expect(saved).toHaveLength(0);
 				// Straight after it, and well inside the guard.
-				await button(page, 'Import Maincat').press('Enter');
-				await expect(button(page, 'Using Maincat')).toBeVisible();
+				await button(page, `Import ${name}`).press('Enter');
+				await expect(button(page, `Using ${name}`)).toBeVisible();
 				expect(saved).toHaveLength(1);
 			});
 		}
