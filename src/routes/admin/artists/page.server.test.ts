@@ -855,6 +855,60 @@ describe('update action — Keep private artists stay on the site (SONA-236)', (
 	});
 });
 
+// The ID says who ReFurrer thinks the artist is, so it can't outlive an edit that
+// makes the row somebody else: a later lookup would match them, and Share would
+// tell the registry so.
+describe('update action — the ReFurrer person of an artist who becomes somebody else', () => {
+	const links = {
+		furAffinityUrl: 'https://www.furaffinity.net/user/inkfox',
+		blueskyUrl: 'https://bsky.app/profile/inkfox.example',
+		twitterUrl: 'https://twitter.com/inkfox'
+	};
+	const typed = { furaffinity: links.furAffinityUrl, bluesky: links.blueskyUrl, twitter: links.twitterUrl };
+
+	/** Save the edit, then share the artist: the stored ID, and what Share sent. */
+	async function edit(stored: Partial<typeof schema.artists.$inferInsert>, fields: Record<string, string>) {
+		const { db, platform } = makeDb();
+		stubRegistryFetch({});
+		await db.insert(siteSettings).values({ key: REGISTRY_API_KEY_SETTING, value: 'stored-key' });
+		await db.insert(schema.artists).values({ name: 'Inkfox', refurrerPersonId: 'p1', ...stored });
+		expect(await actions.update(updateEvent(platform, { id: '1', name: 'Inkfox', ...fields }))).toEqual({ success: true });
+		mockRegistrySubmit.mockReset().mockResolvedValue({ id: 1, status: 'pending', matchedGlobalId: null });
+		expect(await actions.submitToRegistry(updateEvent(platform, { id: '1' }))).toMatchObject({ submitted: true });
+		const row = await db.select().from(schema.artists).get();
+		const { suggestedBy, suggestedRef } = mockRegistrySubmit.mock.calls[0][1];
+		return { id: row!.refurrerPersonId, suggestedBy, suggestedRef };
+	}
+	const kept = { id: 'p1', suggestedBy: 'refurrer', suggestedRef: 'p1' };
+	const cleared = { id: null, suggestedBy: undefined, suggestedRef: undefined };
+
+	it.each(['furaffinity', 'bluesky', 'twitter'] as const)('forgets it when the %s link changes or goes', async (field) => {
+		expect(await edit(links, { ...typed, [field]: 'someone.else' })).toEqual(cleared);
+		expect(await edit(links, { ...typed, [field]: '' })).toEqual(cleared);
+	});
+
+	it('forgets it when an artist with none of those links is renamed', async () => {
+		expect(await edit({}, { name: 'Thistle' })).toEqual(cleared);
+		expect(await edit({ telegramUrl: 'https://t.me/inkfox' }, { name: 'Thistle', telegram: 'inkfox' })).toEqual(cleared);
+	});
+
+	it.each([
+		['nothing changes', links, typed],
+		['nothing changes on an artist without links', {}, {}],
+		['an artist who keeps their links is renamed', links, { ...typed, name: 'Inkfox Art' }],
+		['an empty link is filled in', { furAffinityUrl: links.furAffinityUrl }, typed],
+		['the first link is filled in', {}, typed],
+		['another link changes', { ...links, telegramUrl: 'https://t.me/inkfox' }, { ...typed, telegram: 'elsewhere' }],
+		[
+			'the same links are written another way',
+			{ furAffinityUrl: 'inkfox', blueskyUrl: '@inkfox.example', twitterUrl: 'https://x.com/inkfox' },
+			{ furaffinity: 'https://www.furaffinity.net/user/InkFox', bluesky: 'Inkfox.example', twitter: '@InkFox' }
+		]
+	])('keeps it when %s', async (_, stored, fields) => {
+		expect(await edit(stored, fields)).toEqual(kept);
+	});
+});
+
 // Q26: the "keep private (commission ledger only)" checkbox on the edit form.
 describe('update action — the keep-private flag', () => {
 	const resolvedAvatar = 'https://cdn.bsky.app/img/avatar/plain/quill.jpg';

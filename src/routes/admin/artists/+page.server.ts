@@ -9,7 +9,7 @@ import {
 	shouldWriteAvatar
 } from '$lib/server/avatar';
 import { sanitizeText, parsePageParam } from '$lib/server/validate';
-import { normalizeSocialUrl } from '$lib/server/handle-normalize';
+import { handlesOverlap, normalizeSocialUrl } from '$lib/server/handle-normalize';
 import {
 	isRegistryEnabled,
 	isRegistryRefusal,
@@ -261,6 +261,7 @@ export const actions = {
 
 		const existing = await db
 			.select({
+				name: artists.name,
 				avatarUrl: artists.avatarUrl,
 				twitterUrl: artists.twitterUrl,
 				blueskyUrl: artists.blueskyUrl,
@@ -318,6 +319,14 @@ export const actions = {
 				normalizeSocialUrl('bluesky', existing?.blueskyUrl) || null,
 				normalizeSocialUrl('twitter', existing?.twitterUrl) || null
 			);
+		// The links that say who the artist is. A row whose stored one now goes to
+		// another account, or is gone, is somebody else. Without any, the name is all
+		// there was. Filling an empty one changes nothing.
+		const links = { furAffinityUrl, blueskyUrl, twitterUrl };
+		const held = (['furAffinityUrl', 'blueskyUrl', 'twitterUrl'] as const).filter((key) => existing?.[key]);
+		const personChanged = held.length
+			? held.some((key) => links[key] !== existing![key] && !handlesOverlap({ [key]: existing![key] }, { [key]: links[key] }))
+			: name !== existing?.name;
 		let avatarUrl = existing?.avatarUrl ?? null;
 		let writeResolved = false;
 		if (!avatarSocialsPosted) {
@@ -351,6 +360,8 @@ export const actions = {
 			.update(artists)
 			.set({
 				name, twitterUrl, blueskyUrl, telegramUrl, furAffinityUrl, deviantArtUrl, patreonUrl, instagramUrl, avatarUrl, ledgerPrivate,
+				// ReFurrer named whoever the row was before.
+				...(personChanged ? { refurrerPersonId: null } : {}),
 				// Stamp only on an actually-written resolve so the refresh cron can still
 				// pick up a row we failed (or refused) to refresh here. A changed handle
 				// drops the old account's stamp too, so the cron, which takes
