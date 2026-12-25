@@ -2227,6 +2227,104 @@
 	"admin_lookup_no_key_eyebrow": "No key",
 	"admin_lookup_no_key_body": "This site no longer has a FuzzySearch key. Add one in Settings, or add the artist by hand.",
 	"admin_lookup_private_notice": "Sona sent this file to FuzzySearch and Skyseek while it was marked private.",
+	"admin_lookup_identity_registry_post": "{name} is in the shared registry with this {site} account.",
+	"admin_lookup_identity_registry_credits": "ReFurrer credits this post to {name}, who is in the shared registry.",
+	"admin_lookup_identity_registry_account": "ReFurrer says this account belongs to {name}, who is in the shared registry.",
+	"admin_lookup_identity_asked": "The shared registry has no match for {handle}, so Sona asked ReFurrer.",
+	"admin_lookup_identity_asked_post": "The shared registry has no match for this post, so Sona asked ReFurrer.",
+	"admin_lookup_identity_asked_failed": "The shared registry didn't answer.",
+	"admin_lookup_identity_asked_off": "Sona asked ReFurrer about this post.",
+	"admin_lookup_identity_new_credits": "ReFurrer credits this post to {name}, who isn't in your artist list yet.",
+	"admin_lookup_identity_new_account": "ReFurrer says this account belongs to {name}, who isn't in your artist list yet.",
+	"admin_lookup_identity_local_credits": "ReFurrer credits this post to {handle} on {site}, who is in your artist list as {name}.",
+	"admin_lookup_identity_local_credits_name": "ReFurrer credits this post to {name}, who is in your artist list.",
+	"admin_lookup_identity_local_account": "ReFurrer says this account belongs to {name}, who is in your artist list.",
+	"admin_lookup_identity_local_registry": "The shared registry says this {site} account belongs to {name}, who is in your artist list.",
+	"admin_lookup_identity_mismatch_credits": "The shared registry has an artist with a similar name, {name}, but none of their links belong to the artist ReFurrer credits.",
+	"admin_lookup_identity_mismatch_account": "The shared registry has an artist with a similar name, {name}, but none of their links belong to the person ReFurrer lists for this account.",
+	"admin_lookup_identity_mismatch_many_credits": "The shared registry has artists with similar names, but none of their links belong to the artist ReFurrer credits.",
+	"admin_lookup_identity_mismatch_many_account": "The shared registry has artists with similar names, but none of their links belong to the person ReFurrer lists for this account.",
+	"admin_lookup_identity_similar": "The shared registry has an artist with a similar name, {name}.",
+	"admin_lookup_identity_similar_many": "The shared registry has artists with similar names.",
+	"admin_lookup_identity_incomparable_credits": "Sona couldn't compare this registry artist with the one ReFurrer credits.",
+	"admin_lookup_identity_incomparable_account": "Sona couldn't compare this registry artist with the person ReFurrer lists for this account.",
+	"admin_lookup_identity_incomparable_many_credits": "Sona couldn't compare these registry artists with the one ReFurrer credits.",
+	"admin_lookup_identity_incomparable_many_account": "Sona couldn't compare these registry artists with the person ReFurrer lists for this account.",
+	"admin_lookup_identity_several_credits": "ReFurrer credits this post to more than one person.",
+	"admin_lookup_identity_several_account": "ReFurrer lists more than one person for this account.",
+	"admin_lookup_identity_poster_check": "The person who posted this on Bluesky isn't always the artist, so check the post before you credit them.",
+	"admin_lookup_identity_check_post": "Check the post before you pick one.",
+	"admin_lookup_identity_similar_unchecked": "The shared registry has an artist with a similar name, {name}, but Sona couldn't check them against this post.",
+	"admin_lookup_identity_none_both": "Neither the shared registry nor ReFurrer names an artist for this post.",
+	"admin_lookup_identity_none_both_account": "Neither the shared registry nor ReFurrer has an artist Sona can suggest for this account.",
+	"admin_lookup_identity_none_refurrer": "ReFurrer doesn't name an artist for this post.",
+	"admin_lookup_identity_none_refurrer_account": "ReFurrer has no artist Sona can suggest for this account.",
+	"admin_lookup_identity_registry_none": "The shared registry has no match for {handle}.",
+	"admin_lookup_identity_registry_none_post": "The shared registry has no match for this post.",
+	"admin_lookup_identity_registry_failed": "The shared registry didn't answer, so Sona couldn't look for the artist there.",
+	"admin_lookup_identity_registry_partial": "The shared registry didn't answer every search, so it may have a closer match.",
+	"admin_lookup_identity_down_credits": "ReFurrer didn't answer, so Sona couldn't find out who drew this.",
+	"admin_lookup_identity_down_account": "ReFurrer didn't answer, so Sona couldn't find out whose account this is.",
+	"admin_lookup_identity_limited": "ReFurrer has had too many requests from your account, so Sona couldn't ask about this post.",
+	"admin_lookup_identity_wait_seconds": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "Try again in {count} second.",
+				"countPlural=other": "Try again in {count} seconds."
+			}
+		}
+	],
+	"admin_lookup_identity_wait_minutes": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "Try again in {count} minute.",
+				"countPlural=other": "Try again in {count} minutes."
+			}
+		}
+	],
+	"admin_lookup_identity_key_refused": "ReFurrer didn't accept your key, so Sona couldn't ask about this post.",
+	"admin_lookup_identity_key_refused_hint": "Save a new key in Settings, then try again.",
+	"admin_lookup_identity_no_permission": "Your ReFurrer key doesn't have permission to look up posts and people.",
+	"admin_lookup_identity_no_permission_hint": "Save a key with both permissions in Settings, then try again.",
+	"admin_lookup_identity_row_registry": "Shared registry",
+	"admin_lookup_identity_row_credits": "ReFurrer credits this post",
+	"admin_lookup_identity_row_account": "ReFurrer lists this account",
+	"admin_lookup_identity_row_local": "in your artist list as {name}",
+	"admin_lookup_identity_local_match": "ReFurrer's answer matches {name}, who is in your artist list.",
+	"admin_lookup_identity_several_open": "More than one artist could match this post.",
+	"admin_lookup_identity_row_saved": "In your artist list",
+	"admin_lookup_identity_view_person": "View {name} on ReFurrer",
+	"admin_lookup_identity_import": "Import {name}",
+	"admin_lookup_identity_import_failed": "Sona couldn't import this artist. Try again.",
+	"admin_lookup_identity_asking": "Asking about this post again…",
+	"admin_lookup_share_saved": "{name} is saved to your artist list and set as the artist.",
+	"admin_lookup_share_body": "You can share {name} with the registry so other Sona sites can credit them. A moderator reviews each request, and yours will say ReFurrer suggested this artist.",
+	"admin_lookup_share_later_before": "To share later, use the Share button in ",
+	"admin_lookup_share_later_after": ".",
+	"admin_lookup_share_action": "Share with the registry",
+	"admin_lookup_share_sending": "Sharing…",
+	"admin_lookup_share_sent": "Sona sent {name} to the registry. Other Sona sites can credit them once a moderator approves the request.",
+	"admin_lookup_share_failed": "Sona couldn't share {name} with the registry.",
+	"admin_lookup_share_failed_reason": "Reason: {reason}",
+	"admin_new_artist_refurrer_field_name": "name",
+	"admin_new_artist_refurrer_field_link": "{site} link",
+	"admin_new_artist_refurrer_guess": "Sona filled the {fields} from ReFurrer. They're a guess until you check them, and you're the one publishing them.",
+	"admin_new_artist_refurrer_guess_one": "Sona filled the {field} from ReFurrer. It's a guess until you check it, and you're the one publishing it.",
+	"admin_new_artist_refurrer_tag": "From ReFurrer",
 	"admin_lookup_from_lookup": "From lookup",
 	"admin_lookup_rating_tag": "Rated {rating} on {sites}",
 	"admin_lookup_rating_tag_parent": "Rated {rating} on {sites} · parent",

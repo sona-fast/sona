@@ -1,12 +1,14 @@
 <script lang="ts">
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
-	import { X, Loader2 } from 'lucide-svelte';
+	import { ExternalLink, X, Loader2 } from 'lucide-svelte';
 	import { toast } from '$lib/toast.svelte';
 	import { focusTrap } from '$lib/focus-trap';
 	import * as m from '$lib/paraglide/messages';
 	import { shouldSearch, resultToPrefill, resultHandle, type RegResult } from '$lib/registry-search';
 	import { classifyQuery } from '$lib/handle-classify';
 	import type { Platform } from '$lib/social-platforms';
+	import { refurrerGuessLine, stillThatPerson } from '$lib/artist-identity-view';
+	import type { RefurrerPerson } from '$lib/artist-identity';
 	import ArtistAvatar from '$lib/components/ArtistAvatar.svelte';
 	import TwitterIcon from '$lib/components/icons/TwitterIcon.svelte';
 	import BlueskyIcon from '$lib/components/icons/BlueskyIcon.svelte';
@@ -31,8 +33,16 @@
 		 * dialog closes. The dialog resolves whatever comes back and logs a
 		 * rejection rather than letting it escape as an unhandled one.
 		 * `hasTelegram` is the server's answer for the stored artist, so the
-		 * commission form knows whether to offer "Add this Telegram". */
-		oncreated: (artist: { id: number; name: string; hasTelegram?: boolean }) => void | Promise<void>;
+		 * commission form knows whether to offer "Add this Telegram". `status` is
+		 * 'created' for a new artist, and `refurrerPersonId` is the ID saved with
+		 * them, if any. */
+		oncreated: (artist: {
+			id: number;
+			name: string;
+			hasTelegram?: boolean;
+			status?: string;
+			refurrerPersonId?: string | null;
+		}) => void | Promise<void>;
 		oncancel: () => void;
 		/** Dialog heading — e.g. "New Manager" when the created artist will manage a pack. */
 		title?: string;
@@ -50,10 +60,14 @@
 		/** Seed social fields with profile URLs or bare handles, keyed by the
 		 * column name. The server builds the profile URL from a bare handle. */
 		initialSocials?: Partial<Record<Platform, string>>;
-		/** Where the seed came from: an image match ('lookup') or the link pasted
-		 * into a commission entry ('link'). Either adds the disclosure that Sona
+		/** Where the seed came from: an image match ('lookup'), the link pasted
+		 * into a commission entry ('link'), or the person ReFurrer named
+		 * ('refurrer', with `refurrerPerson`). Each adds the disclosure that Sona
 		 * guessed these values, and runs the registry search once on open. */
-		prefillSource?: 'lookup' | 'link';
+		prefillSource?: 'lookup' | 'link' | 'refurrer';
+		/** Whose name and links those are (SONA-244). Their ID is saved with the
+		 * artist while the form still describes them. */
+		refurrerPerson?: RefurrerPerson | null;
 		/** The site the lookup filled from, named in that disclosure. Empty when
 		 * only the name was filled (Weasyl and e621 have no artist column). */
 		prefillSite?: string;
@@ -74,6 +88,7 @@
 		initialSocials,
 		prefillSource,
 		prefillSite = '',
+		refurrerPerson = null,
 		allowLedgerPrivate = false,
 		startPrivate = false
 	}: Props = $props();
@@ -95,6 +110,9 @@
 	const guessed = untrack(() => prefillSource !== undefined);
 	/** The prefill mark describes each field Sona filled. */
 	const markFor = (col: Platform) => (guessed && prefillSite && initialSocials?.[col] ? 'lookup-prefill-mark' : undefined);
+	/** A filled profile URL is long and gets the whole row. A handle fits in half. */
+	const wide = (col: Platform) =>
+		!!initialSocials?.[col] && (prefillSource !== 'refurrer' || /^https?:/.test(initialSocials[col] ?? ''));
 	let ledgerPrivate = $state(untrack(() => allowLedgerPrivate && startPrivate));
 	// Keep private promises the artist stays out of the shared registry, so the
 	// name isn't sent there as a search either while it's ticked (SONA-236).
@@ -110,6 +128,13 @@
 	let registryResults = $state<RegResult[]>([]);
 	let registrySearching = $state(false);
 	let pulled = $state<{ globalId: string; version: number; avatarUrl: string | null } | null>(null);
+	// A registry pick is an artist of the registry's own, and a form the operator
+	// rewrote is somebody else.
+	const refurrerPersonId = $derived(
+		refurrerPerson && !pulled && stillThatPerson(refurrerPerson, { name, twitter, bluesky, furaffinity })
+			? refurrerPerson.id
+			: null
+	);
 	let searchTimer: ReturnType<typeof setTimeout> | undefined;
 	// Combobox UI state: whether the dropdown is showing, the keyboard-active
 	// option index (-1 = none), and whether a search has completed for the current
@@ -429,6 +454,7 @@
 		if (!name.trim() || saving || blockHandleCreate) return;
 		saving = true;
 		errorMsg = '';
+		const personId = refurrerPersonId;
 		try {
 			const res = await fetch('/api/artists', {
 				method: 'POST',
@@ -445,6 +471,7 @@
 					globalId: pulled?.globalId,
 					registryVersion: pulled?.version,
 					avatarUrl: pulled?.avatarUrl,
+					refurrerPersonId: personId ?? undefined,
 					// A registry pick is already shared, so the flag doesn't apply to it.
 					ledgerPrivate: allowLedgerPrivate && !pulled && ledgerPrivate
 				})
@@ -463,7 +490,7 @@
 			// throw out of the caller's own handling is not a network failure to
 			// report as one. Resolved and logged instead, so an async handler's
 			// rejection cannot escape as an unhandled one.
-			void Promise.resolve(oncreated(result)).catch(() => {
+			void Promise.resolve(oncreated({ ...result, refurrerPersonId: personId })).catch(() => {
 				console.error(CREATED_HANDLER_THREW);
 			});
 		} catch {
@@ -502,7 +529,9 @@
 			     their own name. -->
 			<div class="guess-lines" id="lookup-guess-lines">
 				<p class="guess-line">
-					{#if prefillSource === 'link'}
+					{#if refurrerPerson}
+						{refurrerGuessLine({ name: true, ...refurrerPerson.prefill })}
+					{:else if prefillSource === 'link'}
 						{m.admin_lookup_guess_line_link_site({ site: prefillSite })}
 					{:else}
 						{prefillSite ? m.admin_lookup_guess_line_site({ site: prefillSite }) : m.admin_lookup_guess_line_name()}
@@ -582,7 +611,13 @@
 					{:else if blockHandleCreate}
 						<p class="reg-hint" id="new-artist-name-hint">{m.admin_new_artist_registry_handle_hint({ handle: handleHintValue })}</p>
 					{:else if !pulled}
-						<p class="reg-hint" id="new-artist-name-hint">{m.admin_new_artist_registry_search_hint()}</p>
+						<!-- A name Sona filled was searched for as the dialog opened, so the
+						     hint says how that went rather than how to start. -->
+						<p class="reg-hint" id="new-artist-name-hint">
+							{refurrerPerson && hasSearched && registryResults.length === 0
+								? m.admin_new_artist_registry_no_matches()
+								: m.admin_new_artist_registry_search_hint()}
+						</p>
 					{/if}
 				{/if}
 				{#if pulled}
@@ -607,18 +642,32 @@
 				<h3>{m.admin_artists_col_social()}</h3>
 				{#if guessed && prefillSite}
 					<p class="prefill-mark" id="lookup-prefill-mark">
-						<span class="lookup-tag">{prefillSource === 'link' ? m.admin_lookup_from_link() : m.admin_lookup_from_lookup()}</span>
+						<span class="lookup-tag">{refurrerPerson
+								? m.admin_new_artist_refurrer_tag()
+								: prefillSource === 'link'
+									? m.admin_lookup_from_link()
+									: m.admin_lookup_from_lookup()}</span>
 						{prefillSite}
 					</p>
 				{/if}
+				{#if refurrerPerson}
+					<p class="prefill-mark">
+						<a class="person-link" href={refurrerPerson.url} target="_blank" rel="noopener noreferrer"
+							>{m.admin_lookup_identity_view_person({ name: refurrerPerson.name })}<ExternalLink
+								size={12}
+								aria-hidden="true"
+							/><span class="sr-only">{' '}{m.link_opens_new_tab()}</span></a
+						>
+					</p>
+				{/if}
 				<div class="social-grid" class:has-prefill={guessed && prefillSite}>
-					<label class="social-field" class:span-full={!!initialSocials?.twitter}><TwitterIcon size={14} /><span class="sr-only">Twitter</span><input type="text" class="input" bind:value={twitter} placeholder="@handle" aria-describedby={markFor('twitter')} /></label>
-					<label class="social-field" class:span-full={!!initialSocials?.bluesky}><BlueskyIcon size={14} /><span class="sr-only">Bluesky</span><input type="text" class="input" bind:value={bluesky} placeholder="lunarpaws.bsky.social" aria-describedby={markFor('bluesky')} /></label>
-					<label class="social-field" class:span-full={!!initialSocials?.telegram}><TelegramIcon size={14} /><span class="sr-only">Telegram</span><input type="text" class="input" bind:value={telegram} placeholder="t.me/lunarpaws" aria-describedby={markFor('telegram')} /></label>
-					<label class="social-field" class:span-full={!!initialSocials?.furaffinity}><FurAffinityIcon size={14} /><span class="sr-only">FurAffinity</span><input type="text" class="input" bind:value={furaffinity} placeholder="furaffinity.net/user/lunarpaws" aria-describedby={markFor('furaffinity')} /></label>
-					<label class="social-field" class:span-full={!!initialSocials?.deviantart}><DeviantArtIcon size={14} /><span class="sr-only">DeviantArt</span><input type="text" class="input" bind:value={deviantart} placeholder="deviantart.com/..." aria-describedby={markFor('deviantart')} /></label>
-					<label class="social-field" class:span-full={!!initialSocials?.patreon}><PatreonIcon size={14} /><span class="sr-only">Patreon</span><input type="text" class="input" bind:value={patreon} placeholder="patreon.com/lunarpaws" aria-describedby={markFor('patreon')} /></label>
-					<label class="social-field" class:span-full={!!initialSocials?.instagram}><InstagramIcon size={14} /><span class="sr-only">Instagram</span><input type="text" class="input" bind:value={instagram} placeholder="instagram.com/..." aria-describedby={markFor('instagram')} /></label>
+					<label class="social-field" class:span-full={wide('twitter')}><TwitterIcon size={14} /><span class="sr-only">Twitter</span><input type="text" class="input" bind:value={twitter} placeholder="@handle" aria-describedby={markFor('twitter')} /></label>
+					<label class="social-field" class:span-full={wide('bluesky')}><BlueskyIcon size={14} /><span class="sr-only">Bluesky</span><input type="text" class="input" bind:value={bluesky} placeholder="lunarpaws.bsky.social" aria-describedby={markFor('bluesky')} /></label>
+					<label class="social-field" class:span-full={wide('telegram')}><TelegramIcon size={14} /><span class="sr-only">Telegram</span><input type="text" class="input" bind:value={telegram} placeholder="t.me/lunarpaws" aria-describedby={markFor('telegram')} /></label>
+					<label class="social-field" class:span-full={wide('furaffinity')}><FurAffinityIcon size={14} /><span class="sr-only">FurAffinity</span><input type="text" class="input" bind:value={furaffinity} placeholder="furaffinity.net/user/lunarpaws" aria-describedby={markFor('furaffinity')} /></label>
+					<label class="social-field" class:span-full={wide('deviantart')}><DeviantArtIcon size={14} /><span class="sr-only">DeviantArt</span><input type="text" class="input" bind:value={deviantart} placeholder="deviantart.com/..." aria-describedby={markFor('deviantart')} /></label>
+					<label class="social-field" class:span-full={wide('patreon')}><PatreonIcon size={14} /><span class="sr-only">Patreon</span><input type="text" class="input" bind:value={patreon} placeholder="patreon.com/lunarpaws" aria-describedby={markFor('patreon')} /></label>
+					<label class="social-field" class:span-full={wide('instagram')}><InstagramIcon size={14} /><span class="sr-only">Instagram</span><input type="text" class="input" bind:value={instagram} placeholder="instagram.com/..." aria-describedby={markFor('instagram')} /></label>
 				</div>
 			</div>
 
@@ -720,6 +769,8 @@
 	.guess-line { font-size: 13px; color: var(--muted-foreground); line-height: 1.5; margin: 0; }
 	.prefill-mark { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted-foreground); margin: 0 0 6px; }
 	.lookup-tag { font-family: var(--font-primary); font-size: 11px; border: 1px solid var(--border); border-radius: var(--radius-pill); padding: 1px 8px; white-space: nowrap; }
+	.person-link { font-size: 13px; color: var(--link); }
+	.person-link :global(svg) { display: inline; margin-left: 4px; vertical-align: -1px; }
 	.modal-actions { display: flex; justify-content: flex-end; gap: 10px; }
 	.name-block { display: flex; flex-direction: column; gap: 6px; }
 	.field-label { font-size: 12px; color: var(--muted-foreground); }
