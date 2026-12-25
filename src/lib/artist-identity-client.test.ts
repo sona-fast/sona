@@ -32,7 +32,7 @@ const json = (body: unknown, status = 200) =>
 
 describe('parseIdentity', () => {
 	it('keeps a well-formed answer of every kind', () => {
-		const local = { id: 4, name: 'Inkfox', pieces: 2 };
+		const local = { id: 4, name: 'Inkfox' };
 		for (const finding of [
 			{ kind: 'registry', artist: ARTIST, via: 'refurrer' },
 			{ kind: 'local', artist: local, person: PERSON },

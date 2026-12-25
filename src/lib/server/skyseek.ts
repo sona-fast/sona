@@ -339,7 +339,7 @@ const HANDLE_PATTERN =
 const HANDLE_MAX_LENGTH = 253;
 /** What the AppView puts in `handle` for an account whose handle no longer
  * resolves to its DID. It names nobody. */
-const INVALID_HANDLE = 'handle.invalid';
+export const INVALID_HANDLE = 'handle.invalid';
 
 /**
  * The current handle of each DID, from ONE getProfiles request. Only the DIDs

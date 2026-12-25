@@ -1,7 +1,6 @@
 import { json } from '@sveltejs/kit';
-import { count, isNotNull } from 'drizzle-orm';
 import { getDb, type Database } from '$lib/server/db';
-import { artists, images } from '$lib/server/db/schema';
+import { artists } from '$lib/server/db/schema';
 import { getRawSetting, setRawSetting } from '$lib/server/settings';
 import { DID_PATTERN } from '$lib/server/skyseek';
 import { withTimeout } from '$lib/server/timeout';
@@ -91,17 +90,11 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	const { post, postId } = parsed;
 
 	const db = getDb(platform!.env.DB);
-	const [renv, key, rows, counts] = await Promise.all([
+	const [renv, key, rows] = await Promise.all([
 		resolveRegistryEnv(db, platform!.env),
 		resolveRefurrerKey(db),
-		db.select().from(artists),
-		db
-			.select({ artistId: images.artistId, pieces: count() })
-			.from(images)
-			.where(isNotNull(images.artistId))
-			.groupBy(images.artistId)
+		db.select().from(artists)
 	]);
-	const pieces = new Map(counts.map((c) => [c.artistId as number, c.pieces]));
 
 	const registryOn = isRegistryEnabled(renv);
 	let registryFailed = false;
@@ -149,7 +142,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			);
 	if (!personHits) onFail();
 
-	const finding = decideIdentity({ post, match, candidates, people, personHits: personHits ?? [], rows, pieces });
+	const finding = decideIdentity({ post, match, candidates, people, personHits: personHits ?? [], rows });
 
 	const answer: IdentityAnswer = {
 		finding,

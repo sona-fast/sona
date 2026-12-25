@@ -51,14 +51,18 @@ function platformOf(site: string): Platform | null {
 }
 
 /** An e621 artist tag as the name it stands for: thistle_wren_(artist). */
-function nameFrom(site: IdentityRequest['site'], handle: string): string {
+function nameFrom(site: string, handle: string): string {
 	const bare = handle.trim().replace(/^@+/, '');
 	if (site === 'e621') return bare.replace(/_\(artist\)$/i, '').replace(/_/g, ' ');
 	// A Bluesky handle is a domain, and people are named after its first label.
-	return site === 'Bluesky' ? bare.split('.')[0] : bare;
+	return site.toLowerCase() === 'bluesky' ? bare.split('.')[0] : bare;
 }
 
 const fold = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+
+/** The names a post goes by, for comparing with a name or an account. */
+const postNames = (post: IdentityRequest) =>
+	new Set(post.handles.map((h) => fold(nameFrom(post.site, h))).filter(Boolean));
 
 /** What to search the registry for: the post's account by its profile link, which
  * fixes the site, and the name in the handle. */
@@ -114,7 +118,7 @@ export function sortRegistryHits(
 		const account = registryAccount(match.artist, (p) => p === platform);
 		return { match: { ...match.artist, account }, candidates: [] };
 	}
-	const names = new Set(post.handles.map((h) => fold(nameFrom(post.site, h))).filter(Boolean));
+	const names = postNames(post);
 	const linked = new Set(byLink.map((a) => a.globalId));
 	const candidates = unique.filter((a) => linked.has(a.globalId) || names.has(fold(a.name)));
 	return { match: null, candidates: candidates.slice(0, MAX_CANDIDATES) };
@@ -135,18 +139,24 @@ function isOwn(account: RefurrerAccount, person: RefurrerPersonRecord): boolean 
 
 /** A person a suggestion can be built on. */
 export interface UsablePerson extends RefurrerPersonRecord {
-	/** One of their alts posted the piece. They may be matched to an artist the site
-	 * or the registry already has, and are never offered as a new one: filling in
-	 * their main account would tie the two together in public. */
+	/** One of their alts posted the piece, or is the one an e621 post names. They may
+	 * be matched to an artist the site or the registry already has, and are never
+	 * offered as a new one: filling in their main account would tie the two together
+	 * in public. */
 	knownOnly?: boolean;
 }
 
 /** The people of ReFurrer's answer that a suggestion can be built on. It names
  * whoever posted, and a post by a shared account, or by one it only guessed at,
- * must not lead to a person. */
+ * must not lead to a person. On e621 it names the artist, and the post's own tag
+ * says which of their accounts the post is about. */
 export function usablePeople(credits: RefurrerCredit[], post: IdentityRequest): UsablePerson[] {
+	const names = postNames(post);
 	return credits.flatMap(({ person, postedBy }) => {
-		if (refurrerCreditsArtist(post.site)) return [person];
+		if (refurrerCreditsArtist(post.site)) {
+			const tagged = person.accounts.filter((a) => names.has(fold(nameFrom(a.site, a.handle))));
+			return [tagged.length && !tagged.some((a) => isOpen(a, person)) ? { ...person, knownOnly: true } : person];
+		}
 		const poster = person.accounts.find(
 			(a) => a.site === postedBy?.site && a.stableId === postedBy.stableId
 		);
@@ -172,24 +182,22 @@ function rowsWith<T extends Record<string, unknown>>(rows: T[], accounts: Refurr
 	return [...new Set(found)];
 }
 
-/** Whether a registry artist is the person ReFurrer named. `unknown` when nothing
- * can settle it: no site in common but Twitter, where people change handles, or a
- * link that matches an account ReFurrer doesn't tie to this person alone. */
-function compare(artist: RegResult, person: RefurrerPersonRecord): 'same' | 'different' | 'unknown' {
+/** Whether a registry artist who shares none of the person's own accounts could
+ * still be them, because nothing can settle it: no site in common but Twitter,
+ * where people change handles, or a link that matches an account ReFurrer doesn't
+ * tie to this person alone. */
+function incomparable(artist: RegResult, person: RefurrerPersonRecord): boolean {
+	if (rowsWith([artist.socials], person.accounts).length) return true;
 	const own = person.accounts.filter((a) => isOwn(a, person));
-	if (rowsWith([artist.socials], own).length) return 'same';
-	if (rowsWith([artist.socials], person.accounts).length) return 'unknown';
-	const comparable = (['blueskyUrl', 'furAffinityUrl'] as const).some(
+	return !(['blueskyUrl', 'furAffinityUrl'] as const).some(
 		(key) => artist.socials[key] && own.some((a) => platformOf(a.site) === SOCIAL_KEY_TO_PLATFORM[key])
 	);
-	return comparable ? 'different' : 'unknown';
 }
 
 /** An open account as a storable profile link, or undefined. */
 function profileLink(account: RefurrerAccount | undefined): string | undefined {
 	const platform = account && platformOf(account.site);
-	// What Bluesky answers for an account whose handle stopped resolving.
-	if (!platform || !account.handle || account.handle === 'handle.invalid') return undefined;
+	if (!platform || !account.handle) return undefined;
 	const value = platform === 'bluesky' ? blueskyHandleLink(account.handle) : account.handle;
 	return normalizeSocialUrl(platform, value) || undefined;
 }
@@ -213,7 +221,7 @@ function shownPerson(person: RefurrerPersonRecord, post: IdentityRequest): Refur
 	const on = (site: string) => open.find((a) => a.site === site);
 	const account = [post.site.toLowerCase(), 'furaffinity', 'bluesky', 'twitter']
 		.map(on)
-		.find((a) => a && a.handle && a.handle !== 'handle.invalid');
+		.find((a) => a?.handle);
 	const prefill: RefurrerPerson['prefill'] = {};
 	for (const site of ['twitter', 'bluesky', 'furaffinity'] as const) {
 		const link = profileLink(on(site));
@@ -238,14 +246,13 @@ export interface IdentityInputs {
 	/** Registry hits for the people's own accounts, all together. */
 	personHits: RegResult[];
 	rows: LocalArtistRow[];
-	pieces: Map<number, number>;
 }
 
 /** What to suggest. */
 export function decideIdentity(inputs: IdentityInputs): IdentityFinding {
-	const { post, match, candidates, people, personHits, rows, pieces } = inputs;
+	const { post, match, candidates, people, personHits, rows } = inputs;
 	const local = (row: LocalArtistRow | undefined): LocalArtist | null =>
-		row ? { id: row.id, name: row.name, pieces: pieces.get(row.id) ?? 0 } : null;
+		row ? { id: row.id, name: row.name } : null;
 	const linkedTo = (artist: RegResult | undefined) =>
 		artist && rows.find((row) => row.globalId === artist.globalId);
 
@@ -258,13 +265,19 @@ export function decideIdentity(inputs: IdentityInputs): IdentityFinding {
 	// they're never offered as a new artist.
 	const mayBeNew = (person: UsablePerson) => post.site !== 'Bluesky' && !person.knownOnly;
 	const resolve = (person: UsablePerson) => {
-		const registry = [...candidates, ...personHits].find((a) => compare(a, person) === 'same');
-		const own = person.accounts.filter((a) => isOwn(a, person));
-		const row =
-			rows.find((r) => r.refurrerPersonId === person.id) ?? rowsWith(rows, own)[0] ?? linkedTo(registry);
+		const holding = (accounts: RefurrerAccount[]) => {
+			const registry = [...candidates, ...personHits].find((a) => rowsWith([a.socials], accounts).length);
+			return { registry, row: rowsWith(rows, accounts)[0] ?? linkedTo(registry) };
+		};
+		// An alt can be an artist of its own in either place, so it counts only when
+		// neither has the person under an open account.
+		const open = person.accounts.filter((a) => isOpen(a, person));
+		const byOpen = holding(open);
+		const { registry, row: held } =
+			byOpen.registry || byOpen.row ? byOpen : holding(person.accounts.filter((a) => isOwn(a, person)));
+		const row = rows.find((r) => r.refurrerPersonId === person.id) ?? held;
 		// An alt that posted, or that is all the saved artist has in common with the
 		// person, is a tie the owner may not know about. Then only the artist is named.
-		const open = person.accounts.filter((a) => isOpen(a, person));
 		const tieIsOpen =
 			!row || (!person.knownOnly && (row.refurrerPersonId === person.id || rowsWith([row], open).length > 0));
 		return {
@@ -301,7 +314,7 @@ export function decideIdentity(inputs: IdentityInputs): IdentityFinding {
 	if (found.registry) return { kind: 'registry', artist: found.registry, via: 'refurrer' };
 
 	// The ones a link rules out matter only when every one of them is ruled out.
-	const unknown = candidates.filter((a) => compare(a, person) === 'unknown');
+	const unknown = candidates.filter((a) => incomparable(a, person));
 	if (!found.mayBeNew) return { kind: 'none', similar: unknown[0]?.name ?? null };
 	const asked = unknown.length ? unknown : candidates;
 	if (!asked.length) return { kind: 'new', person: found.person };

@@ -18,7 +18,7 @@ const ARTIST: RegistryCandidate = {
 	socials: {},
 	account: { site: 'FurAffinity', handle: 'inkfox_art' }
 };
-const LOCAL = { id: 4, name: 'Inkfox', pieces: 2 };
+const LOCAL = { id: 4, name: 'Inkfox' };
 const NONE: IdentityFinding = { kind: 'none', similar: null };
 
 function result(
@@ -64,18 +64,18 @@ describe('identityView: the approved cards', () => {
 	it('u: a new artist', () => {
 		const view = identityView(result({ kind: 'new', person: PERSON }));
 		expect(view?.text).toBe(
-			"The shared registry has no match for inkfoxart, so Sona asked ReFurrer. ReFurrer credits this post to Inkfox, who isn't in your artist list yet."
+			"The shared registry couldn't confirm who inkfoxart is, so Sona asked ReFurrer. ReFurrer credits this post to Inkfox, who isn't in your artist list yet."
 		);
 		expect(view?.people).toEqual([PERSON]);
 	});
 
 	it('t: an artist already in the list', () => {
 		expect(identityView(result({ kind: 'local', artist: LOCAL, person: PERSON }))?.text).toBe(
-			'The shared registry has no match for inkfoxart, so Sona asked ReFurrer. ReFurrer credits this post to inkfox on FurAffinity, who is in your artist list as Inkfox.'
+			"The shared registry couldn't confirm who inkfoxart is, so Sona asked ReFurrer. ReFurrer credits this post to inkfox on FurAffinity, who is in your artist list as Inkfox."
 		);
 	});
 
-	it('ad: a similar name with no link in common', () => {
+	it('ad: a registry artist with no link in common', () => {
 		const view = identityView(
 			result({
 				kind: 'choose',
@@ -87,7 +87,7 @@ describe('identityView: the approved cards', () => {
 			})
 		);
 		expect(view?.text).toBe(
-			'The shared registry has an artist with a similar name, Inkfoxart, but none of their links belong to the artist ReFurrer credits. Check the post before you pick one.'
+			'Inkfoxart in the shared registry could match this post, but none of their links belong to the artist ReFurrer credits. Check the post before you pick one.'
 		);
 	});
 
@@ -148,13 +148,14 @@ describe('identityView: what it may say', () => {
 			for (const finding of [NONE, { kind: 'new', person: PERSON } as const]) {
 				const view = identityView(result(finding, { registry }));
 				expect(view?.text).not.toContain('no match');
+				expect(view?.text).not.toContain("couldn't confirm who");
 				expect(view?.text).not.toContain('Neither');
 				expect(view?.text).toContain('ReFurrer');
 			}
 		}
 		const failed = identityView(result(NONE, { registry: 'failed', refurrer: 'off' }));
 		expect(failed).toMatchObject({ text: '', retry: true });
-		expect(failed?.notices[0].lead).toContain("The shared registry didn't answer");
+		expect(failed?.notices[0].lead).toContain("Sona couldn't finish searching the shared registry");
 	});
 
 	it('says the registry answered in part when it failed but still named someone', () => {
@@ -194,13 +195,13 @@ describe('identityView: what it may say', () => {
 		expect(rest(61)).toBe('Try again in 2 minutes.');
 		expect(rest(null)).toBe('Try again in a minute.');
 		expect(identityView(result(NONE, { refurrer: 'key_refused' }))?.settings).toBe(true);
-		expect(identityView(result(NONE, { refurrer: 'no_permission' }))?.settings).toBe(true);
+		expect(identityView(result(NONE, { refurrer: 'no_permission' }))?.settings).toBe(false);
 		expect(identityView(result(NONE, { refurrer: 'rate_limited' }))?.settings).toBe(false);
 	});
 
 	it('names a similar registry artist without tying them to the post', () => {
 		expect(identityView(result({ kind: 'none', similar: 'Inkfoxart' }, { refurrer: 'unavailable' }))?.text).toBe(
-			"The shared registry has an artist with a similar name, Inkfoxart, but Sona couldn't check them against this post."
+			"Inkfoxart in the shared registry could match this post, but Sona couldn't confirm it."
 		);
 	});
 
@@ -266,6 +267,20 @@ describe('identityView: a Bluesky poster', () => {
 		const text = identityView(result({ kind: 'registry', artist: ARTIST, via: 'post' }, poster, BLUESKY))?.text;
 		expect(text).toContain('Inkfoxart is in the shared registry with this Bluesky account.');
 		expect(text).toContain("isn't always the artist");
+	});
+
+	it('keeps a saved artist with the same check, whoever tied them to the post', () => {
+		for (const [person, refurrer] of [
+			[PERSON, 'answered'],
+			[null, 'answered'],
+			[null, 'not_asked']
+		] as const) {
+			const view = identityView(result({ kind: 'local', artist: LOCAL, person }, { ...poster, refurrer }, BLUESKY));
+			expect(view?.text).toContain('Inkfox, who is in your artist list.');
+			expect(view?.text).toContain(
+				"The person who posted this on Bluesky isn't always the artist, so check the post before you credit them."
+			);
+		}
 	});
 });
 

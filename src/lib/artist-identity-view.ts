@@ -78,12 +78,9 @@ function askedLine(answer: IdentityAnswer, handle: string): string {
 
 function chooseLine(finding: Extract<IdentityFinding, { kind: 'choose' }>, credits: boolean): string {
 	const check = m.admin_lookup_identity_check_post();
-	if (finding.why === 'several') {
-		// A saved artist nothing is said about: naming ReFurrer's people beside them
-		// would tell the owner whose account it is.
-		if (finding.choices.some((x) => x.kind === 'local')) return join(m.admin_lookup_identity_several_open(), check);
-		return join(credits ? m.admin_lookup_identity_several_credits() : m.admin_lookup_identity_several_account(), check);
-	}
+	// Nothing about ReFurrer's people here: a row beside them can be tied to one
+	// only by an alt, and saying so would tell the owner whose it is.
+	if (finding.why === 'several') return join(m.admin_lookup_identity_several_open(), check);
 	const registry = finding.choices.filter((x) => x.kind === 'registry');
 	const [first] = registry;
 	if (!first) return check;
@@ -183,8 +180,9 @@ export function identityView(data: LookupResponse): IdentityView | null {
 		case 'registry': {
 			const { name } = finding.artist;
 			if (finding.via === 'post') text = m.admin_lookup_identity_registry_post({ name, site });
-			else if (credits) text = m.admin_lookup_identity_registry_credits({ name });
-			else text = m.admin_lookup_identity_registry_account({ name });
+			// The same words whichever account tied them to the person: other words for an
+			// alt would tell the owner it is one.
+			else text = m.admin_lookup_identity_registry_match({ name });
 			if (!mayAdd) text = join(text, m.admin_lookup_identity_poster_check());
 			break;
 		}
@@ -237,7 +235,7 @@ export function identityView(data: LookupResponse): IdentityView | null {
 		text,
 		notices,
 		retry: notices.length > 0 || (failed && finding.kind === 'new'),
-		settings: answer.refurrer === 'key_refused' || answer.refurrer === 'no_permission',
+		settings: answer.refurrer === 'key_refused',
 		people
 	};
 }

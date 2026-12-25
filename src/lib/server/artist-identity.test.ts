@@ -9,7 +9,8 @@ import {
 	type LocalArtistRow
 } from './artist-identity';
 import type { RefurrerAccount, RefurrerCredit, RefurrerPersonRecord } from './refurrer';
-import type { IdentityRequest } from '$lib/artist-identity';
+import { refurrerCreditsArtist, type IdentityRequest } from '$lib/artist-identity';
+import { choiceMeta, identityView } from '$lib/artist-identity-view';
 import type { RegResult } from '$lib/registry-search';
 
 const DID = 'did:plc:inkfox2222222222222222ab';
@@ -58,7 +59,6 @@ const decide = (over: Partial<IdentityInputs>) =>
 		people: [],
 		personHits: [],
 		rows: [],
-		pieces: new Map(),
 		...over
 	});
 
@@ -164,9 +164,9 @@ describe('decideIdentity', () => {
 	it('imports the registry artist behind the post, or names the one already saved', () => {
 		const match = { ...reg('g1', 'Inkfox'), account: null };
 		expect(decide({ match })).toEqual({ kind: 'registry', artist: match, via: 'post' });
-		expect(decide({ match, rows: [row(4, { globalId: 'g1' })], pieces: new Map([[4, 9]]) })).toEqual({
+		expect(decide({ match, rows: [row(4, { globalId: 'g1' })] })).toEqual({
 			kind: 'local',
-			artist: { id: 4, name: 'Local 4', pieces: 9 },
+			artist: { id: 4, name: 'Local 4' },
 			person: null
 		});
 	});
@@ -350,7 +350,7 @@ describe('decideIdentity', () => {
 			acct({ site: 'bluesky', handle: 'afterdark.example', relation: 'alt' })
 		], 'p1', 'Maincat');
 		const rows = [row(2, { name: 'Afterdark', blueskyUrl: BSKY('afterdark.example') })];
-		const saved = { id: 2, name: 'Afterdark', pieces: 0 };
+		const saved = { id: 2, name: 'Afterdark' };
 
 		it.each([
 			['on e621', { post: e621Post, people: [person] }],
@@ -373,9 +373,144 @@ describe('decideIdentity', () => {
 		});
 	});
 
+	// ReFurrer lists accounts in any order, and an alt can be saved as an artist of
+	// its own.
+	describe.each([
+		['main first', false],
+		['alt first', true]
+	])('when both a main account and an alt match somebody, %s', (_, reversed) => {
+		const accounts = [acct({ handle: 'maincat' }), acct({ handle: 'afterdark', relation: 'alt' })];
+		const person = human(reversed ? [...accounts].reverse() : accounts, 'p1', 'Maincat');
+		const main = { furAffinityUrl: FA('maincat') };
+		const alt = { furAffinityUrl: FA('afterdark') };
+
+		it('takes the saved artist with the main account', () => {
+			const rows = [row(1, alt), row(2, main)];
+			expect(decide({ post: e621Post, people: [person], rows })).toMatchObject({ kind: 'local', artist: { id: 2 } });
+		});
+
+		it('takes the registry artist with the main account', () => {
+			const personHits = [reg('g1', 'Afterdark', alt), reg('g2', 'Maincat', main)];
+			const people = [person];
+			expect(decide({ post: e621Post, people, personHits })).toMatchObject({
+				kind: 'registry',
+				artist: { globalId: 'g2' }
+			});
+			// Also over an artist saved under the alt, who is somebody else to the owner.
+			expect(decide({ post: e621Post, people, personHits, rows: [row(1, alt)] })).toMatchObject({
+				kind: 'registry',
+				artist: { globalId: 'g2' }
+			});
+			expect(decide({ post: e621Post, people, personHits, rows: [row(1, alt), row(2, { globalId: 'g2' })] })).toMatchObject({
+				kind: 'local',
+				artist: { id: 2 }
+			});
+		});
+
+		it('falls back to the alt when no main account matches', () => {
+			expect(decide({ post: e621Post, people: [person], rows: [row(1, alt)] })).toMatchObject({
+				kind: 'local',
+				artist: { id: 1 }
+			});
+			expect(decide({ post: e621Post, people: [person], personHits: [reg('g1', 'Afterdark', alt)] })).toMatchObject({
+				kind: 'registry',
+				artist: { globalId: 'g1' }
+			});
+		});
+	});
+
 	it('mentions a registry artist with the same name when nobody else is known', () => {
 		expect(decide({ candidates: [reg('g1', 'Inkfox')] })).toEqual({ kind: 'none', similar: 'Inkfox' });
 		expect(decide({})).toEqual({ kind: 'none', similar: null });
+	});
+});
+
+// The whole way from ReFurrer's accounts to the text on screen, which must not say
+// or hint whose alt an account is.
+describe('what the panel says about an alt', () => {
+	const maincat = human(
+		[acct({ handle: 'maincat' }), acct({ handle: 'afterdark', relation: 'alt', link: 'declared' })],
+		'p1',
+		'Maincat'
+	);
+	const thistle = human([acct({ handle: 'thistle' })], 'p2', 'Thistle');
+	const inRegistry = (name: string) => reg(`g-${name}`, name, { furAffinityUrl: FA(name.toLowerCase()) });
+	const by = (person: RefurrerPersonRecord, poster: string): RefurrerCredit => ({
+		person,
+		postedBy: { site: 'furaffinity', stableId: poster }
+	});
+	const credited = (person: RefurrerPersonRecord): RefurrerCredit => ({ person, postedBy: null });
+
+	/** Everything the panel shows: the outcome, the rows to pick from, the links. */
+	function shown(post: IdentityRequest, credits: RefurrerCredit[], over: Partial<IdentityInputs> = {}) {
+		const finding = decide({ post, people: usablePeople(credits, post), ...over });
+		const credit = refurrerCreditsArtist(post.site);
+		const view = identityView({
+			enabled: true,
+			matches: [{ ...post, distance: 0, band: 'exact', postedAt: null, rating: null, postUrl: 'https://example.com/1' }],
+			localArtists: [],
+			nameMatches: [],
+			sourceClash: null,
+			identity: { finding, registry: 'checked', refurrer: 'answered', retryAfter: null, credits: credit }
+		});
+		const rows =
+			finding.kind === 'choose'
+				? finding.choices.map((x) => [x.kind === 'person' ? x.person.name : x.artist.name, choiceMeta(x, credit)].join(' '))
+				: [];
+		return { text: view?.text ?? '', rows, people: view?.people.map((p) => p.name) ?? [] };
+	}
+	const tagged = (...handles: string[]): IdentityRequest => ({ ...e621Post, handles });
+	const posted = (handle: string): IdentityRequest => ({ ...faPost, handles: [handle] });
+	const matches = (name: string) => `ReFurrer's answer matches ${name}, who is in the shared registry.`;
+
+	it('says the same of a registry artist whichever account tied them to the post', () => {
+		const main = [inRegistry('Maincat')];
+		const alt = [inRegistry('Afterdark')];
+		for (const [post, credit, personHits, name] of [
+			// The alt posted, and the registry has the main.
+			[posted('afterdark'), by(maincat, 'afterdark'), main, 'Maincat'],
+			// The main posted, and the registry has only the alt.
+			[posted('maincat'), by(maincat, 'maincat'), alt, 'Afterdark'],
+			[tagged('maincat'), credited(maincat), alt, 'Afterdark'],
+			// An e621 tag that names the alt.
+			[tagged('afterdark_(artist)'), credited(maincat), main, 'Maincat'],
+			// No alt anywhere: the same words, or the wording would be the clue.
+			[posted('maincat'), by(maincat, 'maincat'), main, 'Maincat'],
+			[tagged('maincat'), credited(maincat), main, 'Maincat']
+		] as const) {
+			expect(shown(post, [credit], { personHits: [...personHits] })).toEqual({ text: matches(name), rows: [], people: [] });
+		}
+	});
+
+	it('offers nobody when an e621 tag names an alt and the artist is unknown', () => {
+		const { text, people } = shown(tagged('afterdark'), [credited(maincat)]);
+		expect(text).not.toMatch(/maincat/i);
+		expect(people).toEqual([]);
+		expect(shown(tagged('Maincat'), [credited(maincat)]).people).toEqual(['Maincat']);
+		// Both tagged: the post names the person itself.
+		expect(shown(tagged('afterdark', 'maincat'), [credited(maincat)]).people).toEqual(['Maincat']);
+		// Neither: ReFurrer names the artist, and no alt is on the post.
+		expect(shown(tagged('conditional_dnp'), [credited(maincat)]).people).toEqual(['Maincat']);
+	});
+
+	it('reads the name in a Bluesky alt the way it reads the tag', () => {
+		const accounts = [acct({ handle: 'maincat' }), acct({ site: 'bluesky', handle: 'after-dark.example', relation: 'alt' })];
+		expect(shown(tagged('after_dark'), [credited(human(accounts, 'p1', 'Maincat'))]).people).toEqual([]);
+	});
+
+	it('says nothing about who they are among several people', () => {
+		const rows = [row(2, { name: 'Night', furAffinityUrl: FA('afterdark') })];
+		for (const [post, credits, over] of [
+			[tagged('afterdark', 'thistle'), [credited(maincat), credited(thistle)], { personHits: [inRegistry('Afterdark')] }],
+			[posted('afterdark'), [by(maincat, 'afterdark'), by(thistle, 'thistle')], { personHits: [inRegistry('Afterdark')] }],
+			[tagged('afterdark', 'thistle'), [credited(maincat), credited(thistle)], { rows }],
+			[tagged('afterdark', 'thistle'), [credited(maincat), credited(thistle)], {}]
+		] as const) {
+			const { text, rows: listed, people } = shown(post, [...credits], over as Partial<IdentityInputs>);
+			expect(text).toBe('More than one artist could match this post. Check the post before you pick one.');
+			expect(listed.join()).not.toMatch(/maincat/i);
+			expect(people).toEqual(['Thistle']);
+		}
 	});
 });
 

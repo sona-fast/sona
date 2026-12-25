@@ -105,10 +105,10 @@ With no registry connection and no ReFurrer key, the lookup works as it did
 before. Nothing runs until you click.
 
 The ReFurrer key is optional. To add one, create a key for this site only at
-<https://refurrer.com/account/api-keys> and give it the posts and people
-permissions. Then save it in Settings, Connections, under **Artist lookup**.
-There's no deploy secret for it. The field appears once the lookup has a
-FuzzySearch key.
+<https://refurrer.com/account/api-keys>, then save it in Settings, Connections,
+under **Artist lookup**. There's no deploy secret for it. The field appears once
+the lookup has a FuzzySearch key. Your ReFurrer account needs the posts and
+people permissions. If it doesn't have them, ask ReFurrer to add them.
 
 If you add an artist from a ReFurrer suggestion, Sona saves their ReFurrer ID
 with the artist. The ID isn't shown on your site. If you share the artist with

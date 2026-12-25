@@ -41,7 +41,7 @@ function parseAccount(raw: unknown): ShownAccount | null {
 
 function parseLocal(raw: unknown): LocalArtist | null {
 	if (!isObject(raw) || typeof raw.id !== 'number' || !isText(raw.name)) return null;
-	return { id: raw.id, name: raw.name, pieces: typeof raw.pieces === 'number' ? raw.pieces : 0 };
+	return { id: raw.id, name: raw.name };
 }
 
 /** A Bluesky profile link as the handle it names, which is how the forms show one.

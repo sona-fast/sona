@@ -25,10 +25,9 @@ function makeDb() {
 		deviantart_url TEXT, patreon_url TEXT, instagram_url TEXT,
 		global_id TEXT UNIQUE, registry_version INTEGER, registry_synced_at TEXT,
 		aliases TEXT, avatar_resolved_at TEXT, ledger_private INTEGER NOT NULL DEFAULT 0, refurrer_person_id TEXT, created_at TEXT NOT NULL
-	);
-	CREATE TABLE images (id INTEGER PRIMARY KEY AUTOINCREMENT, artist_id INTEGER);`);
+	);`);
 	const d1 = makeD1(sqlite);
-	return { sqlite, db: drizzle(d1, { schema }), d1 };
+	return { db: drizzle(d1, { schema }), d1 };
 }
 
 let ctx: ReturnType<typeof makeDb>;
@@ -169,13 +168,12 @@ describe('POST /api/admin/artist-identity', () => {
 		}
 	});
 
-	it('names an artist already in the list, with their piece count', async () => {
+	it('names an artist already in the list', async () => {
 		await saveKey();
 		await ctx.db.insert(artists).values({ name: 'Ink', refurrerPersonId: 'p1', createdAt: '2026-01-01' });
-		ctx.sqlite.exec('INSERT INTO images (artist_id) VALUES (1), (1), (NULL)');
 		expect((await answer(faPost)).finding).toMatchObject({
 			kind: 'local',
-			artist: { id: 1, name: 'Ink', pieces: 2 },
+			artist: { id: 1, name: 'Ink' },
 			person: { id: 'p1' }
 		});
 	});
@@ -252,6 +250,52 @@ describe('POST /api/admin/artist-identity', () => {
 	it('says ReFurrer credits the artist only for e621', async () => {
 		await saveKey();
 		expect((await answer({ site: 'e621', siteId: '5', handles: ['inkfox'] })).credits).toBe(true);
+	});
+
+	// Bluesky answers handle.invalid for every account whose handle stopped resolving,
+	// in any letter case, so a link to it could be anybody's.
+	describe('a Bluesky account whose handle no longer resolves', () => {
+		const placeholder = 'https://bsky.app/profile/handle.invalid';
+		const broken = { ...inkfoxAccount, site: 'bluesky', handle: 'Handle.Invalid', stable_id: DID };
+		const weasylPost = { site: 'Weasyl', siteId: '1', handles: ['inkfox'] };
+		beforeEach(async () => {
+			await saveKey();
+			refurrer = (url) =>
+				url.pathname === '/api/v1/posts'
+					? answersInkfox(url)
+					: ok({ public_id: 'p1', name: 'Inkfox', accounts: [broken, inkfoxAccount] });
+		});
+
+		it('is neither filled in nor shown', async () => {
+			const { finding } = await answer(faPost);
+			expect(finding.kind === 'new' && finding.person.prefill).toEqual({
+				furaffinity: 'https://www.furaffinity.net/user/inkfox'
+			});
+			// On a Bluesky post the account there is the first one to show.
+			await ctx.db.insert(artists).values({ name: 'Ink', refurrerPersonId: 'p1', createdAt: '2026-01-01' });
+			refurrer = (url) =>
+				url.pathname === '/api/v1/posts'
+					? ok({ posts: [{ account: broken, person: { public_id: 'p1' } }] })
+					: ok({ public_id: 'p1', name: 'Inkfox', accounts: [broken, inkfoxAccount] });
+			expect((await answer(bskyPost)).finding).toMatchObject({
+				kind: 'local',
+				person: { account: { site: 'FurAffinity', handle: 'inkfox' } }
+			});
+		});
+
+		it('is nobody else with that link, saved or in the registry', async () => {
+			await ctx.db.insert(artists).values({ name: 'Stranger', blueskyUrl: placeholder, createdAt: '2026-01-01' });
+			registry = () => ok({ artists: [regArtist('g1', 'Inkfox', { blueskyUrl: placeholder })] });
+			expect((await answer(weasylPost)).finding.kind).not.toBe('local');
+			expect((await answer(weasylPost, withRegistry)).finding.kind).toBe('choose');
+			expect(asked(REGISTRY).map((c) => c.url.href).join().toLowerCase()).not.toContain('handle.invalid');
+		});
+
+		it('is still found by its DID', async () => {
+			const blueskyUrl = `https://bsky.app/profile/${DID}`;
+			await ctx.db.insert(artists).values({ name: 'Ink', blueskyUrl, createdAt: '2026-01-01' });
+			expect((await answer(faPost)).finding).toMatchObject({ kind: 'local', artist: { name: 'Ink' } });
+		});
 	});
 
 	describe('when ReFurrer fails', () => {

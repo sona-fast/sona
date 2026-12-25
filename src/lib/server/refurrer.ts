@@ -10,7 +10,7 @@
 // accounts of it a browser may see.
 
 import { discardBody, readBounded, splitBlueskySiteId } from './fuzzysearch';
-import { DID_PATTERN, RKEY_PATTERN, lookupUserAgent } from './skyseek';
+import { DID_PATTERN, INVALID_HANDLE, RKEY_PATTERN, lookupUserAgent } from './skyseek';
 import { getRawSetting } from './settings';
 import { stripControlChars } from './validate';
 import { isRefurrerPersonId } from '$lib/artist-identity';
@@ -63,6 +63,7 @@ export function refurrerPostId(site: LookupSite, siteId: string): string | null 
 export interface RefurrerAccount {
 	/** ReFurrer's own site name, e.g. "furaffinity". */
 	site: string;
+	/** Empty where a Bluesky handle stopped resolving. */
 	handle: string;
 	/** A DID on Bluesky, the account name on FurAffinity. */
 	stableId: string;
@@ -176,7 +177,8 @@ function parseAccount(raw: unknown): RefurrerAccount | null {
 	if (!site || !stableId) return null;
 	return {
 		site,
-		handle,
+		// The same placeholder for every such account, so it must not match anybody.
+		handle: handle.toLowerCase() === INVALID_HANDLE ? '' : handle,
 		stableId,
 		relation: oneOf(a.relation, ['main', 'alt', 'shared'] as const, 'shared'),
 		link: oneOf(a.link, ['confirmed', 'declared', 'matched'] as const, 'matched')

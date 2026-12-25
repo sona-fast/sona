@@ -22,7 +22,6 @@ export interface ShownAccount {
 export interface LocalArtist {
 	id: number;
 	name: string;
-	pieces: number;
 }
 
 /** What New Artist opens with. Main accounts that the artist or ReFurrer's
