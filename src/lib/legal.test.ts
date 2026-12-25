@@ -194,7 +194,7 @@ describe('defaultPrivacyPolicy', () => {
 		expect(text).toMatch(/FuzzySearch and Skyseek \(finding where a piece was posted; when the site owner asks for a lookup, a copy of that image is sent to both, including images not published on this site, and Skyseek also receives this site's hostname with each lookup; during a lookup, the site asks Bluesky for the site owner's own matching posts and the replies to them, and for the current handles of the accounts that posted a match or that the site owner mentions in those posts and in their own replies; when the site owner saves a piece whose source link is a Bluesky post, the site may also ask Bluesky which account the link names, to check for other pieces saved with the same post\)/);
 		expect(text).toMatch(/shared artist registry/);
 		// SONA-244: what a lookup sends ReFurrer, and what it now sends the registry.
-		expect(text).toMatch(/ReFurrer \([^)]*the ID of a matching post, never the image\)/);
+		expect(text).toMatch(/ReFurrer \([^)]*the ID of a matching post, never the image; [^)]*the site keeps that artist's ReFurrer ID with their entry and doesn't display it\)/);
 		expect(text).toMatch(/shared artist registry \([^)]*profile links of accounts that may be the artist's when the site owner asks for a lookup/);
 	});
 });
@@ -306,7 +306,7 @@ describe('LEGAL_DEFAULTS_UPDATED tracks the default text', () => {
 	// privacy page would show a "Last updated" line older than its own text.
 	// Deliberately two assertions, not a diff — the point is to force the date
 	// bump, not to review the prose.
-	const RECORDED_TEXT_HASH = '5cf3e4f98f0998b7632404f5949b9b99006040f8129b647e35912d5a7cbe0d01';
+	const RECORDED_TEXT_HASH = '9c1e3aece93b96aa8407e452970b20df088ab984448d2417743876599e8685bd';
 	const RECORDED_UPDATED = '2026-12-24';
 
 	function defaultsText(): string {

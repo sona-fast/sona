@@ -120,7 +120,7 @@ privacy text in Settings, Legal, **it was not updated**. In your privacy
 policy's list of feature integrations, add the first entry if you save a
 ReFurrer key, and replace your shared artist registry entry with the second:
 
-- `ReFurrer (finding out who drew a piece; when the site owner asks for a lookup and has saved a ReFurrer key, the site sends the ID of a matching post, never the image)`
+- `ReFurrer (finding out who drew a piece; when the site owner asks for a lookup and has saved a ReFurrer key, the site sends the ID of a matching post, never the image; if the site owner adds an artist ReFurrer suggested, the site keeps that artist's ReFurrer ID with their entry and doesn't display it)`
 - `the shared artist registry (syncing artist credits, and finding out who drew a piece; the registry receives this site's name and hostname as part of the sync, the names and profile links of accounts that may be the artist's when the site owner asks for a lookup, and the ReFurrer ID of an artist ReFurrer suggested if the site owner shares them)`
 
 ## Read before upgrading: saving checks for a duplicate source link (SONA-245)
