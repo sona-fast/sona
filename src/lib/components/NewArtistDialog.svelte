@@ -766,10 +766,10 @@
 	   its own and leaves an empty cell beside it. */
 	.social-grid.has-prefill .social-field.span-full { grid-column: 1 / -1; order: 1; }
 	.guess-lines { display: flex; flex-direction: column; gap: 4px; margin-bottom: 4px; }
-	.guess-line { font-size: 13px; color: var(--muted-foreground); line-height: 1.5; margin: 0; }
+	.guess-line { font-size: 13px; color: var(--muted-foreground); line-height: 1.5; margin: 0; overflow-wrap: anywhere; }
 	.prefill-mark { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted-foreground); margin: 0 0 6px; }
 	.lookup-tag { font-family: var(--font-primary); font-size: 11px; border: 1px solid var(--border); border-radius: var(--radius-pill); padding: 1px 8px; white-space: nowrap; }
-	.person-link { font-size: 13px; color: var(--link); }
+	.person-link { font-size: 13px; color: var(--link); overflow-wrap: anywhere; }
 	.person-link :global(svg) { display: inline; margin-left: 4px; vertical-align: -1px; }
 	.modal-actions { display: flex; justify-content: flex-end; gap: 10px; }
 	.name-block { display: flex; flex-direction: column; gap: 6px; }

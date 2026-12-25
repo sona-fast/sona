@@ -23,6 +23,7 @@
 		differingAccountName,
 		existingArtistText,
 		failReasonHint,
+		identityRequest,
 		isCrossSiteAmbiguity,
 		matchForArtist,
 		matchHandle,
@@ -122,6 +123,9 @@
 		onimport: (artist: RegistryCandidate) => Promise<boolean>;
 		/** Start a new artist from the person ReFurrer named. */
 		onaddperson: (person: RefurrerPerson) => void;
+		/** The request for who drew the post is still out. The matches are shown and
+		 * the artist part waits, so no offer is shown and then taken back. */
+		identityWaiting?: boolean;
 		/** Ask who drew the post again, without sending the image. Never rejects. */
 		onaskagain: () => Promise<void>;
 	}
@@ -151,6 +155,7 @@
 		onshare,
 		onimport,
 		onaddperson,
+		identityWaiting = false,
 		onaskagain
 	}: Props = $props();
 
@@ -174,6 +179,9 @@
 	const finding = $derived(identity?.finding ?? null);
 	const choices = $derived(finding?.kind === 'choose' ? finding.choices : []);
 	const credits = $derived(data?.identity?.credits === true);
+	// A result that is asked who drew it changes in parts, so the live region below
+	// reads out only what changed: the matches first, then the answer.
+	const asked = $derived(!!data && identityRequest(data) !== null);
 	// Only while the select still holds that artist: the step says they are set.
 	const shareStep = $derived(share && appliedArtist?.id === share.artist.id ? share : null);
 	// Under a clash the post the endpoint checked is the prefill row: the
@@ -449,9 +457,10 @@
      image to FuzzySearch and Skyseek." — the one message that says the lookup
      started.
 
-     The region is atomic, so every change to the status line re-speaks the whole
-     panel. What the lookup filled is a fixed record and only the edited-since
-     flags move, and a flag flips the first time a field holds text of the
+     The region is atomic, except under a result that is asked who drew it, whose
+     answer comes later than its matches. So every change to the status line
+     re-speaks the whole panel. What the lookup filled is a fixed record and only
+     the edited-since flags move, and a flag flips the first time a field holds text of the
      operator's and not again: the tag half is dropped by the first keystroke
      over a filled field, and the typed-into half is latched by the page on the
      first non-empty input rather than derived from the text, so deleting what
@@ -464,7 +473,7 @@
 	role="region"
 	aria-label={m.admin_lookup_panel_label()}
 >
-	<div class="lookup-body" role="status">
+	<div class="lookup-body" role="status" aria-atomic={asked ? 'false' : undefined}>
 		{#if lookup.kind !== 'idle'}
 			{#if lookup.kind === 'searching'}
 				<div class="lookup-eyebrow">{m.admin_lookup_searching_eyebrow()}</div>
@@ -839,6 +848,11 @@
 								>{m.admin_lookup_share_later_after()}
 							</p>
 						{/if}
+					{:else if identityWaiting}
+						<p class="lookup-status searching-line">
+							<Loader2 size={14} class="spin" aria-hidden="true" />
+							{m.admin_lookup_identity_waiting()}
+						</p>
 					{:else if identity?.text}
 						<p class="outcome">
 							{#if finding?.kind === 'registry' || finding?.kind === 'local'}
@@ -1229,6 +1243,8 @@
 									: m.admin_lookup_share_action()}
 						</button>
 					{/if}
+				{:else if identityWaiting}
+					<!-- No artist button until the answer is in. Close is below. -->
 				{:else if finding?.kind === 'registry'}
 					{@const artist = finding.artist}
 					<button
@@ -1375,6 +1391,8 @@
 		display: flex;
 		flex-direction: column;
 		gap: 14px;
+		/* Names and handles can be one long word, in any line or button here. */
+		overflow-wrap: anywhere;
 	}
 
 	/* Idle: no card, no space, but the live region above still exists so the
@@ -1679,6 +1697,13 @@
 		flex-wrap: wrap;
 		gap: 8px;
 		align-items: center;
+	}
+
+	/* A button names the artist, so it grows with the name. */
+	.lookup-actions .btn {
+		height: auto;
+		min-height: 40px;
+		max-width: 100%;
 	}
 
 	/* A results footer can hold four actions, and below 480px wrapping left

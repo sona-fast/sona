@@ -966,18 +966,17 @@ export function identityRequest(data: LookupResponse): IdentityRequest | null {
 }
 
 /**
- * Ask again about a result's post, for the panel's Try again. The image isn't
- * sent. Resolves to the result with the new answer, or null when none came back.
- * The caller checks that the result it passed is still on the page: a lookup
- * that restarted since then has a result of its own.
+ * Who drew the post a result found, from a request of its own: the matches are on
+ * the page before this answers, and the image isn't sent. Null when there is
+ * nothing to ask or no usable answer came back. The caller checks that the result
+ * it asked about is still on the page.
  */
-export async function withFreshIdentity(
+export async function askIdentity(
 	data: LookupResponse,
 	options: { signal?: AbortSignal; fetchFn?: typeof fetch } = {}
-): Promise<LookupResponse | null> {
+): Promise<IdentityAnswer | null> {
 	const post = identityRequest(data);
-	const identity = post && (await fetchIdentity(post, options));
-	return identity ? { ...data, identity } : null;
+	return post && fetchIdentity(post, options);
 }
 
 /** True when the ambiguity spans sites, which the copy names differently. */
@@ -1990,10 +1989,5 @@ export async function runLookup(
 		// operator's Cancel), so the disclosure errs toward saying the file went.
 		return { kind: 'failed', reason: 'unavailable', sent: true };
 	}
-	const state = await stateFromResponse(res);
-	if (state.kind !== 'results') return state;
-	// Part of the same click, and before the result is shown, so the panel never
-	// offers an artist it then takes back.
-	const data = await withFreshIdentity(state.data, { signal: options.signal, fetchFn });
-	return data ? { ...state, data } : state;
+	return await stateFromResponse(res);
 }

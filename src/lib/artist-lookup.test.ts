@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
 	autoSelectArtist,
 	clashStatusLine,
@@ -57,8 +57,8 @@ import {
 	unansweredNotice,
 	unansweredService,
 	upstreamReasonBody,
+	askIdentity,
 	identityRequest,
-	withFreshIdentity,
 	withCreatedArtist,
 	type LookupCleared,
 	type LookupEdited,
@@ -3448,16 +3448,23 @@ describe('the identity check', () => {
 		return { sent, fetchFn };
 	}
 
-	it('asks about a confident post by an artist the site does not have', async () => {
-		const { sent, fetchFn } = endpoints(response(), () => jsonResponse(NOBODY));
+	it('has the matches before anybody is asked who drew the post', async () => {
+		const { sent, fetchFn } = endpoints(response(), () => new Promise(() => {}));
 		const state = await runLookup({ imageId: 7 }, { fetchFn });
-		expect(sent.map((x) => x.url)).toEqual(['/api/admin/artist-lookup', '/api/admin/artist-identity']);
-		expect(JSON.parse(String(sent[1].body))).toEqual({
+		expect(state.kind === 'results' && state.data.matches).toHaveLength(1);
+		expect(sent.map((x) => x.url)).toEqual(['/api/admin/artist-lookup']);
+	});
+
+	it('asks about a confident post by an artist the site does not have, without the image', async () => {
+		const { sent, fetchFn } = endpoints(response(), () => jsonResponse(NOBODY));
+		expect(await askIdentity(response(), { fetchFn })).toEqual(NOBODY);
+		expect(sent).toHaveLength(1);
+		expect(sent[0].url).toBe('/api/admin/artist-identity');
+		expect(JSON.parse(String(sent[0].body))).toEqual({
 			site: 'FurAffinity',
 			siteId: '12345',
 			handles: ['kuttoya']
 		});
-		expect(state.kind === 'results' && state.data.identity).toEqual(NOBODY);
 	});
 
 	it('asks nothing when the result already has its answer', () => {
@@ -3485,27 +3492,35 @@ describe('the identity check', () => {
 		expect(identityRequest(response({ matches: [none] }))).not.toHaveProperty('creditedDids');
 	});
 
-	it('leaves the result as it is when the check fails', async () => {
+	it('has no answer when the check fails, and sends nothing when there is nothing to ask', async () => {
 		for (const identity of [
 			() => jsonResponse({}, 500),
 			() => jsonResponse({ finding: 'nope' }),
 			() => Promise.reject(new Error('offline'))
 		]) {
-			const { fetchFn } = endpoints(response(), identity);
-			const state = await runLookup({ imageId: 7 }, { fetchFn });
-			expect(state.kind).toBe('results');
-			expect(state.kind === 'results' && state.data.matches).toHaveLength(1);
-			expect(state.kind === 'results' && 'identity' in state.data).toBe(false);
+			expect(await askIdentity(response(), { fetchFn: endpoints(response(), identity).fetchFn })).toBeNull();
 		}
+		const { sent, fetchFn } = endpoints(response(), () => jsonResponse(NOBODY));
+		expect(await askIdentity(response({ matches: [] }), { fetchFn })).toBeNull();
+		expect(sent).toEqual([]);
 	});
 
-	it('asks again without the image, and keeps the rest of the result', async () => {
-		const { sent, fetchFn } = endpoints(response(), () => jsonResponse({ ...NOBODY, registry: 'failed' }));
-		const first = { ...response(), identity: NOBODY } as LookupResponse;
-		const next = await withFreshIdentity(first, { fetchFn });
-		expect(sent.map((x) => x.url)).toEqual(['/api/admin/artist-identity']);
-		expect(next).toEqual({ ...first, identity: { ...NOBODY, registry: 'failed' } });
-		expect(first.identity).toEqual(NOBODY);
+	it('stops waiting for an answer that never comes', async () => {
+		vi.useFakeTimers();
+		try {
+			const hang = ((_: string, init: RequestInit) =>
+				new Promise((_resolve, reject) => {
+					init.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+				})) as unknown as typeof fetch;
+			let answer: unknown = 'waiting';
+			void askIdentity(response(), { fetchFn: hang }).then((x) => (answer = x));
+			await vi.advanceTimersByTimeAsync(14_999);
+			expect(answer).toBe('waiting');
+			await vi.advanceTimersByTimeAsync(1);
+			expect(answer).toBeNull();
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });
 

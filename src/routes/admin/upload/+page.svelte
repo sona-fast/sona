@@ -45,7 +45,9 @@
 		type LookupSite,
 		type LookupState,
 		type SourceClash,
-		withFreshIdentity
+		type LookupResponse,
+		askIdentity,
+		identityRequest
 	} from '$lib/artist-lookup';
 	import { importRegistryArtist, shareArtist } from '$lib/artist-identity-actions';
 	import { filledSites, type ShareStep } from '$lib/artist-identity-view';
@@ -159,6 +161,9 @@
 		// Sharing the artist created from this lookup with the registry (SONA-244).
 		// It goes with the result it belongs to.
 		share: ShareStep | null;
+		// The matches are in and the request for who drew the post is still out, so
+		// the panel holds back its artist part (SONA-244).
+		identityWaiting: boolean;
 	};
 	let tiles = $state<Tile[]>([]);
 	let tileKey = 0;
@@ -318,6 +323,7 @@
 				file: error ? null : file,
 				lookup: { kind: 'idle' },
 				share: null,
+				identityWaiting: false,
 				sentPrivate: false
 			};
 			tiles = [...tiles, tile];
@@ -393,6 +399,7 @@
 		// result is discarded with the tile.
 		lookupAborts.get(key)?.abort();
 		lookupAborts.delete(key);
+		stopIdentity(key);
 		// Both focus-target records are keyed by tile as well, and a key is never
 		// reused, so an entry for a removed tile is dead weight nothing can read
 		// again. Dropped after the flush that unmounts the tile, not here:
@@ -707,6 +714,8 @@
 	} | null>(null);
 	// Per-tile aborts. Not $state — nothing renders them.
 	const lookupAborts = new Map<number, AbortController>();
+	// The same for the request that asks who drew a tile's post.
+	const identityAborts = new Map<number, AbortController>();
 	// Closing or cancelling the panel destroys the button the operator is
 	// standing on, so focus has to be moved deliberately first (2.4.3). The
 	// origin is the parent tile's own button in a set, the fieldset pill alone.
@@ -745,6 +754,7 @@
 		const tile = tiles.find((t) => t.key === key);
 		if (!tile || !tile.file || tile.lookup.kind === 'searching') return;
 		lookupAborts.get(key)?.abort();
+		stopIdentity(key);
 		const controller = new AbortController();
 		lookupAborts.set(key, controller);
 		tile.lookup = { kind: 'searching' };
@@ -791,6 +801,11 @@
 				}
 				live.lookup = next;
 				applied = true;
+				// Part of the same click, on any tile: a variant can become the parent.
+				if (next.kind === 'results' && identityRequest(next.data)) {
+					live.identityWaiting = true;
+					void askTileIdentity(key);
+				}
 				// The role as it is NOW, not as it was when the request fired. Ticking
 				// another tile's Parent radio mid-lookup re-points the shared fields at
 				// that tile, and a late result from the tile that used to be the parent
@@ -1458,7 +1473,7 @@
 		if (!tile || tile.lookup.kind !== 'results') return;
 		const confirmed = withConfirmedPossible(tile.lookup.data);
 		if (confirmed === tile.lookup.data) return;
-		tile.lookup = { ...tile.lookup, data: confirmed };
+		replaceResult(tile, confirmed);
 		if (!isParent(tile.key)) return;
 		// The same result, accepted, with the cleared record it already holds.
 		keepingEditLatches(() => applyShared(tile.lookup, sharedCleared));
@@ -1538,8 +1553,10 @@
 		const artist = await importRegistryArtist(candidate);
 		if (!artist) return false;
 		const live = tiles.find((t) => t.key === key);
-		const current = live?.lookup === result;
-		if (live && current) live.lookup = { ...result, data: withCreatedArtist(result.data, artist) };
+		// By its matches: an answer to Try again replaces the result, not the lookup.
+		const now = live?.lookup.kind === 'results' ? live.lookup.data : null;
+		const current = now?.matches === result.data.matches;
+		if (live && now && current) replaceResult(live, withCreatedArtist(now, artist));
 		if (current && isParent(key) && selectedArtistId === held) useLookupArtist(artist);
 		else if (!artistList.some((a) => a.id === artist.id)) {
 			artistList = [...artistList, artist].sort((a, b) => a.name.localeCompare(b.name));
@@ -1547,17 +1564,38 @@
 		return true;
 	}
 
-	/** Try again on the identity check alone. An answer lands only on the result it
-	 * was asked about: a new lookup, a closed panel, or an artist created since
-	 * then replaced that result. */
-	async function askIdentityAgain() {
-		const tile = parentTile;
-		const result = tile?.lookup;
-		if (!tile || result?.kind !== 'results') return;
-		const key = tile.key;
-		const fresh = await withFreshIdentity(result.data);
-		const live = tiles.find((t) => t.key === key);
-		if (fresh && live?.lookup === result) live.lookup = { ...result, data: fresh };
+	/** A later version of the result a tile already shows. New Artist can be open
+	 * from it, and the artist created there belongs to the result as it now is. */
+	function replaceResult(tile: Tile, data: LookupResponse) {
+		const before = tile.lookup;
+		tile.lookup = { kind: 'results', data };
+		if (artistSeed?.result === before) artistSeed.result = tile.lookup;
+	}
+
+	/** Ask who drew the post a tile's result found: after its lookup, and again from
+	 * the panel's Try again. A new lookup, a closed panel, and a removed tile each
+	 * stop it, so an answer that arrives belongs to the result still on the tile. It
+	 * goes beside whatever the operator did there since. The form isn't touched. */
+	async function askTileIdentity(key: number) {
+		const result = tiles.find((t) => t.key === key)?.lookup;
+		if (result?.kind !== 'results') return;
+		identityAborts.get(key)?.abort();
+		const controller = new AbortController();
+		identityAborts.set(key, controller);
+		const identity = await askIdentity(result.data, { signal: controller.signal });
+		if (identityAborts.get(key) !== controller) return;
+		identityAborts.delete(key);
+		const tile = tiles.find((t) => t.key === key);
+		if (!tile) return;
+		tile.identityWaiting = false;
+		if (identity && tile.lookup.kind === 'results') replaceResult(tile, { ...tile.lookup.data, identity });
+	}
+
+	function stopIdentity(key: number) {
+		identityAborts.get(key)?.abort();
+		identityAborts.delete(key);
+		const tile = tiles.find((t) => t.key === key);
+		if (tile) tile.identityWaiting = false;
 	}
 
 	/** Send the new artist to the registry's moderators. The panel says how it
@@ -1622,6 +1660,7 @@
 	function closeSharedLookup(options: { focus?: boolean } = {}) {
 		const tile = parentTile;
 		if (tile) {
+			stopIdentity(tile.key);
 			tile.lookup = { kind: 'idle' };
 			tile.share = null;
 		}
@@ -2222,7 +2261,10 @@
 				onshare={shareNewArtist}
 				onimport={importArtist}
 				onaddperson={openPersonDialog}
-				onaskagain={askIdentityAgain}
+				identityWaiting={parentTile?.identityWaiting ?? false}
+				onaskagain={async () => {
+					if (parentTile) await askTileIdentity(parentTile.key);
+				}}
 			/>
 		{/if}
 	</fieldset>
