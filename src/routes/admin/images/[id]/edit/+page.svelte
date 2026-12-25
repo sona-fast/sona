@@ -37,11 +37,13 @@
 		type NewArtistSeed,
 		type SourceClash,
 		withCreatedArtist,
+		answeredByAccount,
 		askIdentity,
 		identityRequest
 	} from '$lib/artist-lookup';
 	import { importRegistryArtist } from '$lib/artist-identity-actions';
-	import { refurrerGuessLine, stillThatPerson } from '$lib/artist-identity-view';
+	import { refurrerGuessLine, savedOverLine, stillThatPerson } from '$lib/artist-identity-view';
+	import { toast } from '$lib/toast.svelte';
 	import type { RefurrerPerson, RegistryCandidate } from '$lib/artist-identity';
 
 	let { data, form } = $props();
@@ -590,6 +592,12 @@
 		if (!wrote) announcer.say(m.admin_lookup_announce_seed_kept());
 	}
 
+	/** Put a saved artist in the select's options. One who was already there takes the
+	 * name they were saved with: an import can rename them. */
+	function listArtist({ id, name }: { id: number; name: string }) {
+		artistList = [...artistList.filter((a) => a.id !== id), { id, name }].sort((a, b) => a.name.localeCompare(b.name));
+	}
+
 	/** Save the registry artist to this site and use them for the piece, unless the
 	 * page has moved on to another result, artist, or image while it saved. */
 	async function importArtist(candidate: RegistryCandidate): Promise<boolean> {
@@ -599,13 +607,15 @@
 		const mode = artistMode;
 		const artist = await importRegistryArtist(candidate);
 		if (!artist) return false;
+		listArtist(artist);
+		const changed = savedOverLine(artist);
+		if (changed) toast.success(changed);
 		// By its matches: an answer to Try again replaces the result, not the lookup.
 		const now = lookup.kind === 'results' ? lookup.data : null;
 		const current = now?.matches === result.data.matches;
-		if (now && current) lookup = { ...result, data: withCreatedArtist(now, artist) };
-		if (current && selectedArtistId === held && artistMode === mode) useLookupArtist(artist);
-		else if (!artistList.some((a) => a.id === artist.id)) {
-			artistList = [...artistList, artist].sort((a, b) => a.name.localeCompare(b.name));
+		if (now && current) lookup = { ...result, data: withCreatedArtist(now, artist, '', !answeredByAccount(result.data)) };
+		if (current && selectedArtistId === held && artistMode === mode) {
+			useLookupArtist({ id: artist.id, name: artist.name });
 		}
 		return true;
 	}

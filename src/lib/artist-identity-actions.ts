@@ -9,11 +9,12 @@ import type { RegistryCandidate } from './artist-identity';
 const isText = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
 
 /** Save a registry artist to this site, with the body New Artist sends for one
- * picked there. Null when the site didn't save it. */
+ * picked there. Null when the site didn't save it. `status` is 'linked' or 'reused'
+ * when the site already had them: their name and links are the registry's now. */
 export async function importRegistryArtist(
 	artist: RegistryCandidate,
 	fetchFn: typeof fetch = fetch
-): Promise<{ id: number; name: string } | null> {
+): Promise<{ id: number; name: string; status: string | null } | null> {
 	const { pulled, ...fields } = resultToPrefill(artist);
 	try {
 		const res = await fetchFn('/api/artists', {
@@ -27,8 +28,9 @@ export async function importRegistryArtist(
 			})
 		});
 		if (!res.ok) return null;
-		const saved = (await res.json()) as { id?: unknown; name?: unknown };
-		return typeof saved.id === 'number' && isText(saved.name) ? { id: saved.id, name: saved.name } : null;
+		const saved = (await res.json()) as { id?: unknown; name?: unknown; status?: unknown };
+		if (typeof saved.id !== 'number' || !isText(saved.name)) return null;
+		return { id: saved.id, name: saved.name, status: isText(saved.status) ? saved.status : null };
 	} catch {
 		return null;
 	}

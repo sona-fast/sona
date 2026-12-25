@@ -38,6 +38,8 @@
 		unansweredNotice,
 		sentAfterApplyThrew,
 		withCreatedArtist,
+		answeredByAccount,
+		differentArtistLine,
 		type LookupCleared,
 		type LookupFailReason,
 		type LookupFields,
@@ -50,7 +52,7 @@
 		identityRequest
 	} from '$lib/artist-lookup';
 	import { importRegistryArtist, shareArtist } from '$lib/artist-identity-actions';
-	import { filledSites, type ShareStep } from '$lib/artist-identity-view';
+	import { filledSites, savedOverLine, type ShareStep } from '$lib/artist-identity-view';
 	import type { RefurrerPerson, RegistryCandidate } from '$lib/artist-identity';
 	import { extractImageFiles, isTextEditable, shouldHandleImagePaste } from '$lib/clipboard';
 	import { dropFiles, partitionByAccept, swallowStrayFileDrop } from '$lib/drop-files';
@@ -544,6 +546,8 @@
 		const seedKey = artistSeed?.tileKey ?? null;
 		const seedResult = artistSeed?.result ?? null;
 		const seedHandle = artistSeed?.handle ?? '';
+		const seedPerson = artistSeed?.person ?? null;
+		listArtist(artist);
 		selectArtist(artist);
 		artistTagged = false;
 		artistCleared = false;
@@ -579,7 +583,7 @@
 		// {name}" does. The select already holds the new artist as the operator's
 		// own pick, which the fill never replaces.
 		confirmPossible(tile);
-		tile.lookup = { ...tile.lookup, data: withCreatedArtist(tile.lookup.data, artist, seedHandle) };
+		tile.lookup = { ...tile.lookup, data: withCreatedArtist(tile.lookup.data, artist, seedHandle, !!seedPerson) };
 		// Offered for an artist ReFurrer named and this dialog created. One that was
 		// already here has its own Share button in Artists.
 		if (data.registryEnabled && status === 'created' && refurrerPersonId) {
@@ -1540,6 +1544,12 @@
 		showNewArtist = true;
 	}
 
+	/** Put a saved artist in the select's options. One who was already there takes the
+	 * name they were saved with: an import can rename them. */
+	function listArtist({ id, name }: { id: number; name: string }) {
+		artistList = [...artistList.filter((a) => a.id !== id), { id, name }].sort((a, b) => a.name.localeCompare(b.name));
+	}
+
 	/** Save the registry artist to this site and use them for the piece. The
 	 * operator can pick someone else, start another lookup, or move the parent
 	 * while it saves: the artist is in the list either way, and only a page that
@@ -1552,15 +1562,15 @@
 		const held = selectedArtistId;
 		const artist = await importRegistryArtist(candidate);
 		if (!artist) return false;
+		listArtist(artist);
+		const changed = savedOverLine(artist);
+		if (changed) toast.success(changed);
 		const live = tiles.find((t) => t.key === key);
 		// By its matches: an answer to Try again replaces the result, not the lookup.
 		const now = live?.lookup.kind === 'results' ? live.lookup.data : null;
 		const current = now?.matches === result.data.matches;
-		if (live && now && current) replaceResult(live, withCreatedArtist(now, artist));
-		if (current && isParent(key) && selectedArtistId === held) useLookupArtist(artist);
-		else if (!artistList.some((a) => a.id === artist.id)) {
-			artistList = [...artistList, artist].sort((a, b) => a.name.localeCompare(b.name));
-		}
+		if (live && now && current) replaceResult(live, withCreatedArtist(now, artist, '', !answeredByAccount(result.data)));
+		if (current && isParent(key) && selectedArtistId === held) useLookupArtist({ id: artist.id, name: artist.name });
 		return true;
 	}
 
@@ -1708,18 +1718,14 @@
 		// A row that names several credited accounts names them all: the first is
 		// no likelier the artist than the rest.
 		const handle = creditsSeveral(match) ? matchHandles(match) : matchHandle(match);
-		// The different-artist line names the poster whose local artist triggered
-		// it, which is not always the match the rest of the tile reads from.
+		// The different-artist line is about the match whose local artist triggered
+		// it, which is not always the one the rest of the tile reads from.
 		const differentMatch = tileDifferentArtistMatch(tile);
 		const different = differentMatch !== null;
 		// The visible line and the spoken one come from the same parts, so the
 		// middle dot never reaches the live region and never dangles. The
 		// different-artist line carries no band, so it reads the same either way.
-		const differentHandle = differentMatch ? matchHandle(differentMatch) : '';
-		const differentSite = siteLabel(differentMatch ? differentMatch.site : match.site);
-		const differentLine = differentHandle
-			? m.admin_lookup_tile_different({ handle: differentHandle, site: differentSite })
-			: m.admin_lookup_tile_different_unknown({ site: differentSite });
+		const differentLine = differentMatch ? differentArtistLine(tile.lookup.data, differentMatch) : '';
 		const text = different
 			? { line: differentLine, spoken: differentLine }
 			: tileResultText(handle, match.site, match.band);

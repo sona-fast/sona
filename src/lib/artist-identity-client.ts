@@ -93,7 +93,7 @@ function parseChoice(raw: unknown): IdentityChoice | null {
 	}
 	if (raw.kind !== 'person') return null;
 	const person = parsePerson(raw.person);
-	return person && { kind: 'person', person, local: parseLocal(raw.local) };
+	return person && { kind: 'person', person };
 }
 
 function parseFinding(raw: unknown): IdentityFinding | null {
@@ -105,18 +105,18 @@ function parseFinding(raw: unknown): IdentityFinding | null {
 		}
 		case 'local': {
 			const artist = parseLocal(raw.artist);
-			return artist && { kind: 'local', artist, person: parsePerson(raw.person) };
+			return artist && { kind: 'local', artist };
 		}
 		case 'new': {
 			const person = parsePerson(raw.person);
 			return person && { kind: 'new', person };
 		}
 		case 'choose': {
-			const why = (['mismatch', 'incomparable', 'several'] as const).find((x) => x === raw.why);
+			const why = (['mismatch', 'incomparable', 'same_name', 'several'] as const).find((x) => x === raw.why);
 			if (!why || !Array.isArray(raw.choices)) return null;
 			const choices = raw.choices.map(parseChoice).filter((x): x is IdentityChoice => x !== null);
 			// The same artist twice would crash the keyed list.
-			const unique = [...new Map(choices.map((x) => [choiceKey(x), x])).values()];
+			const unique = uniqueChoices(choices);
 			return unique.length ? { kind: 'choose', choices: unique, why } : null;
 		}
 		case 'none':
@@ -130,6 +130,11 @@ function parseFinding(raw: unknown): IdentityFinding | null {
 export function choiceKey(choice: IdentityChoice): string {
 	if (choice.kind === 'registry') return `registry:${choice.artist.globalId}`;
 	return choice.kind === 'local' ? `local:${choice.artist.id}` : `person:${choice.person.id}`;
+}
+
+/** Each artist once, where they first came up. */
+export function uniqueChoices(choices: IdentityChoice[]): IdentityChoice[] {
+	return [...new Map(choices.map((x) => [choiceKey(x), x])).values()];
 }
 
 /** The endpoint's answer, or null when it isn't one. A status this client doesn't

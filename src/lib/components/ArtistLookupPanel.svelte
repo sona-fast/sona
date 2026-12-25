@@ -62,7 +62,7 @@
 		type SourceClash
 	} from '$lib/artist-lookup';
 	import { choiceKey } from '$lib/artist-identity-client';
-	import { choiceLocal, choiceMeta, identityView, type ShareStep } from '$lib/artist-identity-view';
+	import { choiceMeta, identityView, type ShareStep } from '$lib/artist-identity-view';
 	import type { RefurrerPerson, RegistryCandidate } from '$lib/artist-identity';
 
 	interface Props {
@@ -334,7 +334,7 @@
 	// It opens on nobody: neither service is sure.
 	let pickedKey = $state('');
 	const pickedChoice = $derived(choices.find((x) => choiceKey(x) === pickedKey) ?? null);
-	const pickedSaved = $derived(choiceLocal(pickedChoice));
+	const pickedSaved = $derived(pickedChoice?.kind === 'local' ? pickedChoice.artist : null);
 	$effect(() => {
 		void data;
 		picked = '';

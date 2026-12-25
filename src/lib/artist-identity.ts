@@ -43,29 +43,31 @@ export interface RefurrerPerson {
 }
 
 export interface RegistryCandidate extends RegResult {
+	/** One of the registry's own public links, whatever ReFurrer says about it. */
 	account: ShownAccount | null;
 }
 
 /** One row of "Which one?". The registry's artists come first. */
 export type IdentityChoice =
 	| { kind: 'registry'; artist: RegistryCandidate }
-	| { kind: 'person'; person: RefurrerPerson; local: LocalArtist | null }
-	/** A saved artist, with nothing said about the person ReFurrer named: naming
-	 * them would tell the owner whose alt it is. */
+	/** Somebody new. */
+	| { kind: 'person'; person: RefurrerPerson }
 	| { kind: 'local'; artist: LocalArtist };
 
+/** Nothing here says which kind of account tied an artist to the post. An answer
+ * that was different for an alt would tell the owner whose alt it is. */
 export type IdentityFinding =
 	/** A registry artist to import. `via` is what tied them to the post: the
 	 * account that posted it, or the person ReFurrer named. */
 	| { kind: 'registry'; artist: RegistryCandidate; via: 'post' | 'refurrer' }
-	/** The person is already in the site's artist list. `person` is null when the
-	 * registry artist behind the post is the one already saved, and when only an alt
-	 * ties the saved artist to the person ReFurrer named. */
-	| { kind: 'local'; artist: LocalArtist; person: RefurrerPerson | null }
+	/** Already in the site's artist list, as the artist the registry or ReFurrer
+	 * answered with. */
+	| { kind: 'local'; artist: LocalArtist }
 	| { kind: 'new'; person: RefurrerPerson }
-	/** The owner has to pick. `why`: no link in common, no link to compare, or
-	 * ReFurrer names several people for one post. */
-	| { kind: 'choose'; choices: IdentityChoice[]; why: 'mismatch' | 'incomparable' | 'several' }
+	/** The owner has to pick. `why`: no link in common with a registry artist, no
+	 * link to compare, a saved artist with the new person's name, or several people
+	 * for one post. */
+	| { kind: 'choose'; choices: IdentityChoice[]; why: 'mismatch' | 'incomparable' | 'same_name' | 'several' }
 	/** Nobody to offer. `similar` is a registry artist found by name only, whom
 	 * nothing could be compared with. */
 	| { kind: 'none'; similar: string | null };

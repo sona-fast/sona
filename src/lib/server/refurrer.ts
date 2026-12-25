@@ -78,6 +78,8 @@ export interface RefurrerPersonRecord {
 	/** Whether ReFurrer lists exactly one account, counting any this file couldn't
 	 * read: an alt must not look like someone's only account. */
 	sole: boolean;
+	/** Set when it lists an account this file couldn't read. */
+	unread?: true;
 }
 
 /** One person ReFurrer ties to the post. `postedBy` is the account behind the
@@ -190,11 +192,13 @@ function parsePerson(body: Record<string, unknown>): RefurrerPersonRecord | null
 	// Nobody to offer without a name. The rest of the answer still counts.
 	if (!isRefurrerPersonId(body.public_id) || !name) return null;
 	if (!Array.isArray(body.accounts)) throw unavailable();
+	const accounts = body.accounts.map(parseAccount).filter((a): a is RefurrerAccount => a !== null);
 	return {
 		id: body.public_id,
 		name,
-		accounts: body.accounts.map(parseAccount).filter((a): a is RefurrerAccount => a !== null),
-		sole: body.accounts.length === 1
+		accounts,
+		sole: body.accounts.length === 1,
+		...(accounts.length < body.accounts.length ? { unread: true as const } : {})
 	};
 }
 

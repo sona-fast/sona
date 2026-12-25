@@ -11,8 +11,9 @@ import { PUBLIC_WORK_TABLES } from '$lib/server/test/public-work-tables';
 import { clearSettingsCache, setRawSetting } from '$lib/server/settings';
 import { REFURRER_API_KEY_SETTING } from '$lib/server/refurrer';
 import type { IdentityFinding } from '$lib/artist-identity';
-import { askIdentity, runLookup, type LookupSite } from '$lib/artist-lookup';
+import { askIdentity, runLookup, type LookupResponse, type LookupSite } from '$lib/artist-lookup';
 import { importRegistryArtist, shareArtist } from '$lib/artist-identity-actions';
+import { identityView } from '$lib/artist-identity-view';
 
 // The browser's half and the server's half of finding out who drew a post, run
 // against each other. Each has tests of its own with the other made up, so a
@@ -207,7 +208,7 @@ describe('asking who drew a post', () => {
 it('saves the registry artist the owner imports', async () => {
 	registry = () => Response.json({ artists: [regArtist('g1', 'Inkfox', 'inkfox')] });
 	const { artist } = only((await find('FurAffinity')).finding, 'registry');
-	expect(await importRegistryArtist(artist, site)).toEqual({ id: 1, name: 'Inkfox' });
+	expect(await importRegistryArtist(artist, site)).toEqual({ id: 1, name: 'Inkfox', status: 'created' });
 	expect(await ctx.db.select().from(schema.artists)).toMatchObject([
 		{
 			name: 'Inkfox',
@@ -218,6 +219,41 @@ it('saves the registry artist the owner imports', async () => {
 			refurrerPersonId: null
 		}
 	]);
+});
+
+// An import would link this artist to the registry's, rename them, replace their
+// links, and make them public.
+describe('a registry artist who is saved here with only another link in common', () => {
+	const twitterUrl = 'https://twitter.com/inkfox_art';
+	const hit = () => {
+		const artist = regArtist('g1', 'Inkfox', 'inkfox');
+		return { ...artist, socials: { ...artist.socials, twitterUrl: 'https://x.com/Inkfox_Art' } };
+	};
+	beforeEach(() => {
+		registry = () => Response.json({ artists: [hit()] });
+	});
+	const save = () =>
+		ctx.db.insert(schema.artists).values({ name: 'Ink', twitterUrl, ledgerPrivate: true, createdAt: '2026-01-01' });
+
+	it('is offered as the saved artist, and stays as they are', async () => {
+		await save();
+		const answer = await find('FurAffinity');
+		expect(only(answer.finding, 'local').artist).toEqual({ id: 1, name: 'Ink' });
+		const data = { ...(lookup as LookupResponse), nameMatches: [], sourceClash: null, identity: answer };
+		expect(identityView(data)?.text).toBe(
+			'The shared registry says this FurAffinity account belongs to Ink, who is in your artist list.'
+		);
+		expect(await ctx.db.select().from(schema.artists)).toMatchObject([
+			{ name: 'Ink', twitterUrl, furAffinityUrl: null, globalId: null, ledgerPrivate: true }
+		]);
+	});
+
+	it('is reported as linked when they were saved after the answer', async () => {
+		const { artist } = only((await find('FurAffinity')).finding, 'registry');
+		await save();
+		expect(await importRegistryArtist(artist, site)).toEqual({ id: 1, name: 'Inkfox', status: 'linked' });
+		expect(await importRegistryArtist(artist, site)).toEqual({ id: 1, name: 'Inkfox', status: 'reused' });
+	});
 });
 
 describe('sharing an artist with the registry', () => {

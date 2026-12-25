@@ -136,7 +136,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	const personHits = registryFailed
 		? []
 		: await withTimeout(
-				search(people.flatMap((person) => personLinks(person, post)).map((handle) => ({ handle }))),
+				search(people.flatMap((person) => personLinks(person, post, rows)).map((handle) => ({ handle }))),
 				PERSON_SEARCH_MS,
 				null
 			);

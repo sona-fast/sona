@@ -21,7 +21,6 @@ import type {
 	IdentityAnswer,
 	IdentityChoice,
 	IdentityFinding,
-	LocalArtist,
 	RefurrerPerson,
 	ShownAccount
 } from './artist-identity';
@@ -65,8 +64,9 @@ function offered(answer: IdentityAnswer, mayAdd: boolean): IdentityFinding {
 	if (mayAdd) return finding;
 	if (finding.kind === 'new') return { kind: 'none', similar: null };
 	if (finding.kind !== 'choose') return finding;
-	const choices = finding.choices.filter((x) => x.kind !== 'person' || x.local !== null);
-	return choices.length ? { ...finding, choices } : { kind: 'none', similar: null };
+	const choices = finding.choices.filter((x) => x.kind !== 'person');
+	// A saved artist with their name is only there beside them.
+	return choices.length && finding.why !== 'same_name' ? { ...finding, choices } : { kind: 'none', similar: null };
 }
 
 /** Why ReFurrer was asked, the first sentence of what it answered. */
@@ -78,9 +78,12 @@ function askedLine(answer: IdentityAnswer, handle: string): string {
 
 function chooseLine(finding: Extract<IdentityFinding, { kind: 'choose' }>, credits: boolean): string {
 	const check = m.admin_lookup_identity_check_post();
-	// Nothing about ReFurrer's people here: a row beside them can be tied to one
-	// only by an alt, and saying so would tell the owner whose it is.
+	// Nothing about how anybody was found: a row can be there because of an alt.
 	if (finding.why === 'several') return join(m.admin_lookup_identity_several_open(), check);
+	if (finding.why === 'same_name') {
+		const saved = finding.choices.find((x) => x.kind === 'local');
+		return saved ? join(m.admin_lookup_identity_same_name({ name: saved.artist.name }), check) : check;
+	}
 	const registry = finding.choices.filter((x) => x.kind === 'registry');
 	const [first] = registry;
 	if (!first) return check;
@@ -180,34 +183,17 @@ export function identityView(data: LookupResponse): IdentityView | null {
 		case 'registry': {
 			const { name } = finding.artist;
 			if (finding.via === 'post') text = m.admin_lookup_identity_registry_post({ name, site });
-			// The same words whichever account tied them to the person: other words for an
-			// alt would tell the owner it is one.
 			else text = m.admin_lookup_identity_registry_match({ name });
 			if (!mayAdd) text = join(text, m.admin_lookup_identity_poster_check());
 			break;
 		}
 		case 'local': {
 			const { name } = finding.artist;
-			const { person } = finding;
-			// With no person, either the registry tied the artist to the post or
-			// ReFurrer did through an account the panel mustn't mention.
-			if (!person) {
-				text =
-					answer.refurrer === 'answered'
-						? m.admin_lookup_identity_local_match({ name })
-						: m.admin_lookup_identity_local_registry({ name, site });
-			} else {
-				const line = !credits
-					? m.admin_lookup_identity_local_account({ name })
-					: person.account
-						? m.admin_lookup_identity_local_credits({
-								handle: person.account.handle,
-								site: person.account.site,
-								name
-							})
-						: m.admin_lookup_identity_local_credits_name({ name });
-				text = join(askedLine(answer, handle), line);
-			}
+			// ReFurrer is asked only when the registry didn't tie anybody to the post.
+			text =
+				answer.refurrer === 'answered'
+					? m.admin_lookup_identity_local_match({ name })
+					: m.admin_lookup_identity_local_registry({ name, site });
 			if (!mayAdd) text = join(text, m.admin_lookup_identity_poster_check());
 			break;
 		}
@@ -244,12 +230,6 @@ function accountLine(account: ShownAccount | null): string {
 	return account ? m.admin_lookup_match_line({ handles: account.handle, site: account.site }) : '';
 }
 
-/** The artist a row stands for when they are already in the list. */
-export function choiceLocal(choice: IdentityChoice | null): LocalArtist | null {
-	if (choice?.kind === 'local') return choice.artist;
-	return choice?.kind === 'person' ? choice.local : null;
-}
-
 /** The small print under one row of "Which one?". */
 export function choiceMeta(choice: IdentityChoice, credits: boolean): string {
 	if (choice.kind === 'local') return m.admin_lookup_identity_row_saved();
@@ -258,10 +238,16 @@ export function choiceMeta(choice: IdentityChoice, credits: boolean): string {
 			? [m.admin_lookup_identity_row_registry(), accountLine(choice.artist.account)]
 			: [
 					credits ? m.admin_lookup_identity_row_credits() : m.admin_lookup_identity_row_account(),
-					accountLine(choice.person.account),
-					choice.local ? m.admin_lookup_identity_row_local({ name: choice.local.name }) : ''
+					accountLine(choice.person.account)
 				];
 	return parts.filter(Boolean).join(' · ');
+}
+
+/** What to tell the owner when saving a registry artist changed one who was already
+ * in the list, in New Artist's words. Empty for a new one. */
+export function savedOverLine(artist: { name: string; status: string | null }): string {
+	if (artist.status === 'linked') return m.admin_new_artist_linked({ name: artist.name });
+	return artist.status === 'reused' ? m.admin_new_artist_reused({ name: artist.name }) : '';
 }
 
 const LINK_SITES = [

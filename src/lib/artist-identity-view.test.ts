@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { IdentityAnswer, IdentityFinding, RefurrerPerson, RegistryCandidate } from './artist-identity';
-import { choiceLocal, choiceMeta, filledSites, identityView, refurrerGuessLine, stillThatPerson } from './artist-identity-view';
+import { choiceMeta, filledSites, identityView, refurrerGuessLine, savedOverLine, stillThatPerson } from './artist-identity-view';
 import type { LookupMatch, LookupResponse } from './artist-lookup';
 
 const PERSON: RefurrerPerson = {
@@ -70,9 +70,11 @@ describe('identityView: the approved cards', () => {
 	});
 
 	it('t: an artist already in the list', () => {
-		expect(identityView(result({ kind: 'local', artist: LOCAL, person: PERSON }))?.text).toBe(
-			"The shared registry couldn't confirm who inkfoxart is, so Sona asked ReFurrer. ReFurrer credits this post to inkfox on FurAffinity, who is in your artist list as Inkfox."
-		);
+		for (const over of [{}, poster, { registry: 'failed' }] as const) {
+			const view = identityView(result({ kind: 'local', artist: LOCAL }, over));
+			expect(view?.text).toBe("ReFurrer's answer matches Inkfox, who is in your artist list.");
+			expect(view?.people).toEqual([]);
+		}
 	});
 
 	it('ad: a registry artist with no link in common', () => {
@@ -82,18 +84,18 @@ describe('identityView: the approved cards', () => {
 				why: 'mismatch',
 				choices: [
 					{ kind: 'registry', artist: ARTIST },
-					{ kind: 'person', person: PERSON, local: null }
+					{ kind: 'person', person: PERSON }
 				]
 			})
 		);
 		expect(view?.text).toBe(
-			'Inkfoxart in the shared registry could match this post, but none of their links belong to the artist ReFurrer credits. Check the post before you pick one.'
+			'Inkfoxart in the shared registry could match this post, but none of their links is a confirmed main account of the artist ReFurrer credits. Check the post before you pick one.'
 		);
 	});
 
 	it('v: neither service knows', () => {
 		expect(identityView(result(NONE))?.text).toBe(
-			'Neither the shared registry nor ReFurrer names an artist for this post.'
+			'Neither the shared registry nor ReFurrer has an artist Sona can suggest for this post.'
 		);
 	});
 
@@ -120,16 +122,17 @@ describe('identityView: what it may say', () => {
 	it('never says "credits" for a site where ReFurrer names the poster', () => {
 		const choices = [
 			{ kind: 'registry', artist: ARTIST } as const,
-			{ kind: 'person', person: PERSON, local: null } as const
+			{ kind: 'person', person: PERSON } as const
 		];
 		const findings: IdentityFinding[] = [
 			{ kind: 'registry', artist: ARTIST, via: 'refurrer' },
-			{ kind: 'local', artist: LOCAL, person: PERSON },
+			{ kind: 'local', artist: LOCAL },
 			{ kind: 'new', person: PERSON },
 			{ kind: 'choose', choices, why: 'mismatch' },
 			{ kind: 'choose', choices, why: 'incomparable' },
 			{ kind: 'choose', choices: [...choices.slice(0, 1), ...choices], why: 'incomparable' },
 			{ kind: 'choose', choices: choices.slice(1), why: 'several' },
+			{ kind: 'choose', choices: [{ kind: 'local', artist: LOCAL }, choices[1]], why: 'same_name' },
 			NONE
 		];
 		for (const finding of findings) {
@@ -205,26 +208,30 @@ describe('identityView: what it may say', () => {
 		);
 	});
 
-	it('names only the saved artist when the server says nothing about the person', () => {
+	it('lists a saved artist beside a new person, without saying how either was found', () => {
 		for (const credits of [true, false]) {
-			const saved = { ...LOCAL, name: 'Thistle' };
-			const alone = identityView(result({ kind: 'local', artist: saved, person: null }, { credits }));
-			expect(alone?.text).toBe("ReFurrer's answer matches Thistle, who is in your artist list.");
-			expect(alone?.people).toEqual([]);
-
-			const row = { kind: 'local', artist: saved } as const;
-			const choices = [row, { kind: 'person', person: PERSON, local: null } as const];
+			const row = { kind: 'local', artist: { ...LOCAL, name: 'Thistle' } } as const;
+			const choices = [row, { kind: 'person', person: PERSON } as const];
 			const several = identityView(result({ kind: 'choose', why: 'several', choices }, { credits }));
 			expect(several?.text).toBe('More than one artist could match this post. Check the post before you pick one.');
 			expect(several?.people).toEqual([PERSON]);
 			expect(choiceMeta(row, credits)).toBe('In your artist list');
-			expect(choiceLocal(row)).toEqual(saved);
 		}
+	});
+
+	it('names the saved artist who has the same name as the new person', () => {
+		const choices = [
+			{ kind: 'local', artist: { id: 7, name: 'inkfox' } } as const,
+			{ kind: 'person', person: PERSON } as const
+		];
+		const view = identityView(result({ kind: 'choose', why: 'same_name', choices }));
+		expect(view?.text).toBe('You already have an artist named inkfox. Check the post before you pick one.');
+		expect(view?.people).toEqual([PERSON]);
 	});
 
 	it('still credits the registry for a saved artist it tied to the post', () => {
 		const view = identityView(
-			result({ kind: 'local', artist: LOCAL, person: null }, { refurrer: 'not_asked', ...poster }, FA)
+			result({ kind: 'local', artist: LOCAL }, { refurrer: 'not_asked', ...poster }, FA)
 		);
 		expect(view?.text).toBe(
 			'The shared registry says this FurAffinity account belongs to Inkfox, who is in your artist list.'
@@ -233,12 +240,9 @@ describe('identityView: what it may say', () => {
 
 	it('names no account when the server left it out', () => {
 		const person = { ...PERSON, account: null };
-		const text = identityView(result({ kind: 'local', artist: LOCAL, person }))?.text;
-		expect(text).toContain('ReFurrer credits this post to Inkfox, who is in your artist list.');
-		expect(text).not.toContain('FurAffinity');
-		expect(choiceMeta({ kind: 'person', person, local: LOCAL }, true)).toBe(
-			'ReFurrer credits this post · in your artist list as Inkfox'
-		);
+		expect(identityView(result({ kind: 'new', person }))?.text).not.toContain('FurAffinity');
+		expect(choiceMeta({ kind: 'person', person }, true)).toBe('ReFurrer credits this post');
+		expect(choiceMeta({ kind: 'person', person: PERSON }, true)).toBe('ReFurrer credits this post · inkfox on FurAffinity');
 	});
 });
 
@@ -251,16 +255,19 @@ describe('identityView: a Bluesky poster', () => {
 					kind: 'choose',
 					why: 'several',
 					choices: [
-						{ kind: 'person', person: PERSON, local: null },
-						{ kind: 'person', person: { ...PERSON, id: 'th1stle', name: 'Thistle' }, local: LOCAL }
+						{ kind: 'person', person: PERSON },
+						{ kind: 'local', artist: LOCAL }
 					]
 				},
 				poster,
 				BLUESKY
 			)
 		);
-		expect(several?.finding.kind === 'choose' && several.finding.choices).toHaveLength(1);
-		expect(several?.people.map((p) => p.name)).toEqual(['Thistle']);
+		expect(several?.finding).toMatchObject({ choices: [{ kind: 'local', artist: LOCAL }] });
+		expect(several?.people).toEqual([]);
+		// Nor is a saved artist with their name, who is only there beside them.
+		const choices = [{ kind: 'local', artist: LOCAL } as const, { kind: 'person', person: PERSON } as const];
+		expect(identityView(result({ kind: 'choose', why: 'same_name', choices }, poster, BLUESKY))).toBeNull();
 	});
 
 	it('keeps a registry artist, with the check that the poster drew it', () => {
@@ -270,12 +277,8 @@ describe('identityView: a Bluesky poster', () => {
 	});
 
 	it('keeps a saved artist with the same check, whoever tied them to the post', () => {
-		for (const [person, refurrer] of [
-			[PERSON, 'answered'],
-			[null, 'answered'],
-			[null, 'not_asked']
-		] as const) {
-			const view = identityView(result({ kind: 'local', artist: LOCAL, person }, { ...poster, refurrer }, BLUESKY));
+		for (const refurrer of ['answered', 'not_asked'] as const) {
+			const view = identityView(result({ kind: 'local', artist: LOCAL }, { ...poster, refurrer }, BLUESKY));
 			expect(view?.text).toContain('Inkfox, who is in your artist list.');
 			expect(view?.text).toContain(
 				"The person who posted this on Bluesky isn't always the artist, so check the post before you credit them."
@@ -306,4 +309,10 @@ describe('what Sona filled from ReFurrer', () => {
 		// No link to go by, and an empty Twitter field isn't one.
 		expect(stillThatPerson({ name: 'Inkfox', prefill: {} }, { name: 'Ink', twitter: '' })).toBe(false);
 	});
+});
+
+it('says when an import changed an artist who was already here', () => {
+	expect(savedOverLine({ name: 'Inkfox', status: 'linked' })).toBe('Linked to your existing artist "Inkfox"');
+	expect(savedOverLine({ name: 'Inkfox', status: 'reused' })).toBe('Using your existing registry-linked artist "Inkfox"');
+	for (const status of ['created', null]) expect(savedOverLine({ name: 'Inkfox', status })).toBe('');
 });

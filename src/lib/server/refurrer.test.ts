@@ -229,7 +229,11 @@ describe('askRefurrer', () => {
 			'/api/v1/people/p1': body(person('p1', { accounts: [account(), { site: 'bluesky' }] }))
 		});
 		const result = await askRefurrer('fa:1', KEY, fetchFn);
-		expect(result.ok && result.credits[0].person).toMatchObject({ sole: false, accounts: [{ handle: 'Inkfox' }] });
+		expect(result.ok && result.credits[0].person).toMatchObject({
+			sole: false,
+			unread: true,
+			accounts: [{ handle: 'Inkfox' }]
+		});
 	});
 
 	it('spends one budget on every call together, a stalled body included', async () => {

@@ -60,6 +60,8 @@ import {
 	askIdentity,
 	identityRequest,
 	withCreatedArtist,
+	answeredByAccount,
+	differentArtistLine,
 	type LookupCleared,
 	type LookupEdited,
 	type LookupFailReason,
@@ -72,6 +74,7 @@ import {
 	type ArtistHit,
 	type StatusLineKind
 } from './artist-lookup';
+import type { IdentityAnswer } from './artist-identity';
 // A node test may reach into the server module; the browser bundle may not.
 // Importing both here is how the wire shape and the shared rules stay in step.
 import {
@@ -301,6 +304,49 @@ describe('withCreatedArtist', () => {
 		expect(withCreatedArtist(once, { id: 7, name: 'Kuttoya' })).toBe(once);
 		const weak = response({ matches: [match({ band: 'possible', distance: 9 })] });
 		expect(withCreatedArtist(weak, { id: 7, name: 'Kuttoya' })).toBe(weak);
+	});
+});
+
+// An artist the registry or ReFurrer led to by another account: calling the poster's
+// account theirs would be untrue, or would tell the owner that it's an alt.
+describe('an artist saved from an answer that rests on another account', () => {
+	const poster = match({ handles: ['afterdark'] });
+	const saved = (data: LookupResponse, otherAccount: boolean) =>
+		withCreatedArtist(data, { id: 7, name: 'Maincat' }, '', otherAccount);
+
+	it('is only said to be in the list', () => {
+		const after = saved(response({ matches: [poster] }), true);
+		expect(resolveOutcome(after)).toBe('existing');
+		expect(existingArtistText(after, { id: 7, name: 'Maincat' })).toBe('Maincat is in your artist list.');
+		expect(existingArtistText(saved(response({ matches: [poster] }), false), { id: 7, name: 'Maincat' })).toBe(
+			'afterdark is already in your artist list as Maincat.'
+		);
+	});
+
+	it("is named alone in a variant's warning", () => {
+		const line = (otherAccount: boolean) => {
+			const data = saved(response({ matches: [poster] }), otherAccount);
+			return differentArtistLine(data, differentArtistMatch(data, 3)!);
+		};
+		expect(line(true)).toBe('Different artist: Maincat');
+		expect(line(false)).toBe('Different artist: afterdark on FurAffinity');
+	});
+
+	it('never stands in for a poster with no handle where two sources differ', () => {
+		const matches = [match({ handles: [] }), match({ site: 'Twitter', siteId: '9', handles: ['thistle'] })];
+		expect(differingAccounts(saved(response({ matches }), true))).toBeNull();
+	});
+
+	it('is every artist but the one the registry tied to the post', () => {
+		const artist = { globalId: 'g1', name: 'Maincat', version: 1, avatarUrl: null, socials: {}, account: null };
+		const answer = (finding: IdentityAnswer['finding']) =>
+			response({ identity: { finding, registry: 'checked', refurrer: 'answered', retryAfter: null, credits: false } });
+		expect(answeredByAccount(answer({ kind: 'registry', artist, via: 'post' }))).toBe(true);
+		expect(answeredByAccount(answer({ kind: 'registry', artist, via: 'refurrer' }))).toBe(false);
+		expect(
+			answeredByAccount(answer({ kind: 'choose', why: 'mismatch', choices: [{ kind: 'registry', artist }] }))
+		).toBe(false);
+		expect(answeredByAccount(response())).toBe(false);
 	});
 });
 

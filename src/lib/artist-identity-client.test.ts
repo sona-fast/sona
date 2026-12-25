@@ -35,16 +35,23 @@ describe('parseIdentity', () => {
 		const local = { id: 4, name: 'Inkfox' };
 		for (const finding of [
 			{ kind: 'registry', artist: ARTIST, via: 'refurrer' },
-			{ kind: 'local', artist: local, person: PERSON },
-			{ kind: 'local', artist: local, person: null },
+			{ kind: 'local', artist: local },
 			{ kind: 'new', person: PERSON },
 			{
 				kind: 'choose',
 				why: 'mismatch',
 				choices: [
 					{ kind: 'registry', artist: ARTIST },
-					{ kind: 'person', person: PERSON, local: null },
+					{ kind: 'person', person: PERSON },
 					{ kind: 'local', artist: local }
+				]
+			},
+			{
+				kind: 'choose',
+				why: 'same_name',
+				choices: [
+					{ kind: 'local', artist: local },
+					{ kind: 'person', person: PERSON }
 				]
 			},
 			{ kind: 'none', similar: 'Inkfoxart' }
@@ -101,9 +108,9 @@ describe('parseIdentity', () => {
 				kind: 'choose',
 				why: 'several',
 				choices: [
-					{ kind: 'person', person: PERSON, local: null },
-					{ kind: 'person', person: PERSON, local: null },
-					{ kind: 'person', person: { ...PERSON, name: '' }, local: null },
+					{ kind: 'person', person: PERSON },
+					{ kind: 'person', person: PERSON },
+					{ kind: 'person', person: { ...PERSON, name: '' } },
 					null
 				]
 			})

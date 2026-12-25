@@ -173,9 +173,44 @@ describe('POST /api/admin/artist-identity', () => {
 		await ctx.db.insert(artists).values({ name: 'Ink', refurrerPersonId: 'p1', createdAt: '2026-01-01' });
 		expect((await answer(faPost)).finding).toMatchObject({
 			kind: 'local',
-			artist: { id: 1, name: 'Ink' },
-			person: { id: 'p1' }
+			artist: { id: 1, name: 'Ink' }
 		});
+	});
+
+	it('finds the registry artist by the profile link behind the post, whatever they are called', async () => {
+		await saveKey();
+		const foxOfInk = regArtist('g1', 'Fox of Ink', { furAffinityUrl: 'https://www.furaffinity.net/user/inkfox/' });
+		registry = (url) =>
+			ok({ artists: url.searchParams.get('handle')?.includes('furaffinity.net/user/inkfox') ? [foxOfInk] : [] });
+		expect((await answer(faPost, withRegistry)).finding).toMatchObject({
+			kind: 'registry',
+			via: 'post',
+			artist: { globalId: 'g1', name: 'Fox of Ink' }
+		});
+	});
+
+	it.each([
+		['by their ReFurrer ID', { refurrerPersonId: 'p1' }],
+		['by that link', {}]
+	])('never sends the registry the link of a Keep private artist saved %s', async (_, saved) => {
+		await saveKey();
+		const twitter = { ...inkfoxAccount, site: 'twitter', handle: 'inkfoxart', stable_id: '99' };
+		refurrer = (url) =>
+			url.pathname === '/api/v1/posts'
+				? answersInkfox(url)
+				: ok({ public_id: 'p1', name: 'Inkfox', accounts: [inkfoxAccount, twitter] });
+		const twitterUrl = 'https://twitter.com/inkfoxart';
+		await ctx.db.insert(artists).values({ name: 'Ink', twitterUrl, ledgerPrivate: true, createdAt: '2026-01-01', ...saved });
+		expect(await answer(faPost, withRegistry)).toEqual({
+			finding: { kind: 'local', artist: { id: 1, name: 'Ink' } },
+			registry: 'checked',
+			refurrer: 'answered',
+			retryAfter: null,
+			credits: false
+		});
+		// The post's own account and name were searched for, and nothing else.
+		expect(asked(REGISTRY)).toHaveLength(2);
+		expect(asked(REGISTRY).map((c) => c.url.href).join()).not.toContain('inkfoxart');
 	});
 
 	it('still asks ReFurrer when the registry is down, and says it was down', async () => {
@@ -271,16 +306,9 @@ describe('POST /api/admin/artist-identity', () => {
 			expect(finding.kind === 'new' && finding.person.prefill).toEqual({
 				furaffinity: 'https://www.furaffinity.net/user/inkfox'
 			});
-			// On a Bluesky post the account there is the first one to show.
-			await ctx.db.insert(artists).values({ name: 'Ink', refurrerPersonId: 'p1', createdAt: '2026-01-01' });
-			refurrer = (url) =>
-				url.pathname === '/api/v1/posts'
-					? ok({ posts: [{ account: broken, person: { public_id: 'p1' } }] })
-					: ok({ public_id: 'p1', name: 'Inkfox', accounts: [broken, inkfoxAccount] });
-			expect((await answer(bskyPost)).finding).toMatchObject({
-				kind: 'local',
-				person: { account: { site: 'FurAffinity', handle: 'inkfox' } }
-			});
+			expect(finding.kind === 'new' && finding.person.account).toEqual({ site: 'FurAffinity', handle: 'inkfox' });
+			const { text } = await send(weasylPost);
+			expect(text).not.toMatch(/invalid|bluesky/i);
 		});
 
 		it('is nobody else with that link, saved or in the registry', async () => {
