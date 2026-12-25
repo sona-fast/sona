@@ -4,9 +4,10 @@
 //
 // Two mistakes matter more than a missed suggestion. One is crediting the wrong
 // person. The other is telling the owner, and then the public, that an alt belongs
-// to someone who keeps it apart from their main. So an account counts only when
-// ReFurrer lists it as the person's main one and somebody linked it, or as the
-// only account the person has.
+// to someone who keeps it apart from their main. So an account is shown or filled
+// in only when ReFurrer lists it as the person's main one and somebody linked it,
+// or as the only account the person has. An alt is only ever used to recognize an
+// artist the site or the registry already has.
 
 import { findLocalArtists } from './fuzzysearch';
 import { blueskyHandleLink, findLocalArtistsByHandle, normalizeSocialUrl } from './handle-normalize';
@@ -132,19 +133,26 @@ function isOwn(account: RefurrerAccount, person: RefurrerPersonRecord): boolean 
 	return isOpen(account, person) || (account.relation === 'alt' && account.link !== 'matched');
 }
 
-/** Whether ReFurrer's answer may be used. It names whoever posted, and a post by
- * an alt, a shared account, or one it only guessed at must not lead to a person. */
-function isUsable({ person, postedBy }: RefurrerCredit, site: IdentityRequest['site']): boolean {
-	if (refurrerCreditsArtist(site)) return true;
-	const poster = person.accounts.find(
-		(a) => a.site === postedBy?.site && a.stableId === postedBy.stableId
-	);
-	return !!poster && isOpen(poster, person);
+/** A person a suggestion can be built on. */
+export interface UsablePerson extends RefurrerPersonRecord {
+	/** One of their alts posted the piece. They may be matched to an artist the site
+	 * or the registry already has, and are never offered as a new one: filling in
+	 * their main account would tie the two together in public. */
+	knownOnly?: boolean;
 }
 
-/** The people of ReFurrer's answer that a suggestion can be built on. */
-export function usablePeople(credits: RefurrerCredit[], post: IdentityRequest): RefurrerPersonRecord[] {
-	return credits.filter((credit) => isUsable(credit, post.site)).map((credit) => credit.person);
+/** The people of ReFurrer's answer that a suggestion can be built on. It names
+ * whoever posted, and a post by a shared account, or by one it only guessed at,
+ * must not lead to a person. */
+export function usablePeople(credits: RefurrerCredit[], post: IdentityRequest): UsablePerson[] {
+	return credits.flatMap(({ person, postedBy }) => {
+		if (refurrerCreditsArtist(post.site)) return [person];
+		const poster = person.accounts.find(
+			(a) => a.site === postedBy?.site && a.stableId === postedBy.stableId
+		);
+		if (!poster || !isOwn(poster, person)) return [];
+		return [isOpen(poster, person) ? person : { ...person, knownOnly: true }];
+	});
 }
 
 /** The spellings an account can be stored under: a DID on Bluesky, and on
@@ -226,7 +234,7 @@ export interface IdentityInputs {
 	match: RegistryCandidate | null;
 	candidates: RegResult[];
 	/** From `usablePeople`. Empty when ReFurrer wasn't asked or didn't answer. */
-	people: RefurrerPersonRecord[];
+	people: UsablePerson[];
 	/** Registry hits for the people's own accounts, all together. */
 	personHits: RegResult[];
 	rows: LocalArtistRow[];
@@ -246,20 +254,21 @@ export function decideIdentity(inputs: IdentityInputs): IdentityFinding {
 		return saved ? { kind: 'local', artist: saved, person: null } : { kind: 'registry', artist: match, via: 'post' };
 	}
 
-	const resolve = (person: RefurrerPersonRecord) => {
+	// The poster of a Bluesky post nobody here knows may be the commissioner, so
+	// they're never offered as a new artist.
+	const mayBeNew = (person: UsablePerson) => post.site !== 'Bluesky' && !person.knownOnly;
+	const resolve = (person: UsablePerson) => {
 		const registry = [...candidates, ...personHits].find((a) => compare(a, person) === 'same');
 		const own = person.accounts.filter((a) => isOwn(a, person));
 		const row =
 			rows.find((r) => r.refurrerPersonId === person.id) ?? rowsWith(rows, own)[0] ?? linkedTo(registry);
 		return {
 			person: shownPerson(person, post),
+			mayBeNew: mayBeNew(person),
 			local: local(row),
 			registry: registry && candidate(registry, person)
 		};
 	};
-	// The poster of a Bluesky post nobody here knows may be the commissioner, so
-	// they're never offered as a new artist.
-	const mayBeNew = post.site !== 'Bluesky';
 
 	if (people.length > 1) {
 		const found = people.map(resolve);
@@ -268,7 +277,7 @@ export function decideIdentity(inputs: IdentityInputs): IdentityFinding {
 				.filter((x) => x.registry && !x.local)
 				.map((x) => ({ kind: 'registry' as const, artist: x.registry! })),
 			...found
-				.filter((x) => x.local || (!x.registry && mayBeNew))
+				.filter((x) => x.local || (!x.registry && x.mayBeNew))
 				.map((x) => ({ kind: 'person' as const, person: x.person, local: x.local }))
 		];
 		return choices.length ? { kind: 'choose', choices, why: 'several' } : { kind: 'none', similar: null };
@@ -283,7 +292,7 @@ export function decideIdentity(inputs: IdentityInputs): IdentityFinding {
 
 	// The ones a link rules out matter only when every one of them is ruled out.
 	const unknown = candidates.filter((a) => compare(a, person) === 'unknown');
-	if (!mayBeNew) return { kind: 'none', similar: unknown[0]?.name ?? null };
+	if (!found.mayBeNew) return { kind: 'none', similar: unknown[0]?.name ?? null };
 	const asked = unknown.length ? unknown : candidates;
 	if (!asked.length) return { kind: 'new', person: found.person };
 	return {

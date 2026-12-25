@@ -134,10 +134,16 @@ describe('usablePeople', () => {
 		expect(usablePeople([credit({ relation: null, link: null })], faPost)).toHaveLength(1);
 	});
 
+	it('keeps a person whose alt posted, but only to find one already known', () => {
+		const poster = { handle: 'afterdark', relation: 'alt' as const, link: 'declared' as const };
+		expect(usablePeople([credit(poster, [main])], faPost)).toMatchObject([{ id: 'p1', knownOnly: true }]);
+		expect(usablePeople([credit({}, [main])], faPost)[0].knownOnly).toBeFalsy();
+	});
+
 	it.each([
-		['an alt', { relation: 'alt' as const }],
 		['a shared account', { relation: 'shared' as const }],
 		['an account matched by a model', { link: 'matched' as const }],
+		['an alt matched by a model', { relation: 'alt' as const, link: 'matched' as const }],
 		['an account nobody classified', { relation: null, link: null }]
 	])('drops the person when %s posted', (_, poster) => {
 		expect(usablePeople([credit({ ...poster, handle: 'afterdark' }, [main])], faPost)).toEqual([]);
@@ -311,6 +317,29 @@ describe('decideIdentity', () => {
 			expect(decide({ post: bskyPost, people: [inkfox], rows: [row(2, { refurrerPersonId: 'p1' })] }).kind).toBe('local');
 			const personHits = [reg('g1', 'Inkfox', { furAffinityUrl: FA('inkfox') })];
 			expect(decide({ post: bskyPost, people: [inkfox], personHits })).toMatchObject({ kind: 'registry', via: 'refurrer' });
+		});
+	});
+
+	describe('when an alt posted the piece', () => {
+		const people = [{ ...inkfox, knownOnly: true }];
+
+		it('never offers the person as a new artist, alone or among several', () => {
+			expect(decide({ people })).toEqual({ kind: 'none', similar: null });
+			const differs = [reg('g1', 'Inkfox', { furAffinityUrl: FA('other') })];
+			expect(decide({ people, candidates: differs })).toEqual({ kind: 'none', similar: null });
+			const thistle = human([acct({ handle: 'thistle' })], 'p2', 'Thistle');
+			const finding = decide({ people: [...people, thistle] });
+			expect(finding.kind).toBe('choose');
+			expect(JSON.stringify(finding)).not.toMatch(/inkfox/i);
+		});
+
+		it('still names the artist when the list or the registry has them', () => {
+			expect(decide({ people, rows: [row(2, { furAffinityUrl: FA('inkfox') })] })).toMatchObject({
+				kind: 'local',
+				artist: { id: 2 }
+			});
+			const personHits = [reg('g1', 'Inkfox', { furAffinityUrl: FA('inkfox') })];
+			expect(decide({ people, personHits })).toMatchObject({ kind: 'registry', via: 'refurrer' });
 		});
 	});
 
