@@ -216,12 +216,12 @@ async function stubIdentity(page: Page, ...bodies: unknown[]) {
 
 /** Record what is saved through POST /api/artists, and answer with that artist.
  * Nothing reaches the database, so no other test sees them. */
-async function stubSaveArtist(page: Page, id = 9001) {
+async function stubSaveArtist(page: Page, id = 9001, status = 'created') {
 	const saved: Record<string, unknown>[] = [];
 	await page.route('**/api/artists', (route) => {
 		const body = route.request().postDataJSON();
 		saved.push(body);
-		return route.fulfill({ json: { id, name: body.name, status: 'created', hasTelegram: false } });
+		return route.fulfill({ json: { id, name: body.name, status, hasTelegram: false } });
 	});
 	return saved;
 }
@@ -7314,6 +7314,9 @@ test.describe('with a key saved', () => {
 		// The theme the approved cards are drawn in.
 		test.use({ colorScheme: 'dark' });
 
+		/** Press a button an answer brought in, by keyboard: for half a second the
+		 * panel ignores a pointer there. */
+		const act = (page: Page, name: string) => button(page, name).press('Enter');
 		const outcomeLine = (page: Page) => panel(page).getByRole('status').locator('.outcome');
 		const warning = (page: Page) => panel(page).getByRole('status').locator('.lookup-partial-lead');
 		const button = (page: Page, name: string) => panel(page).getByRole('button', { name, exact: true });
@@ -7347,6 +7350,28 @@ test.describe('with a key saved', () => {
 		async function lookUp(page: Page) {
 			await pill(page).click();
 			await expect(button(page, 'Close')).toBeVisible();
+		}
+
+		/** Longer than the panel ignores a pointer on a button an answer brought in. */
+		const REFLEX_MS = 600;
+
+		/** Release an answer and click `arriving` with the mouse as soon as it can be
+		 * hit, at the middle of `aim` as it stood before, or of the button itself. */
+		async function clickOnArrival(page: Page, aim: string | null, arriving: string, answer: () => void) {
+			await panel(page).locator('.lookup-actions').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+			const box = aim ? await button(page, aim).boundingBox() : null;
+			answer();
+			const target = button(page, arriving);
+			await expect(target).toBeVisible();
+			const now = (await target.boundingBox())!;
+			const x = box ? box.x + box.width / 2 : now.x + now.width / 2;
+			const y = box ? box.y + box.height / 2 : now.y + now.height / 2;
+			const hit = await page.evaluate(
+				([px, py]) => document.elementFromPoint(px, py)?.closest('button')?.textContent?.trim(),
+				[x, y]
+			);
+			expect(hit).toBe(arriving);
+			await page.mouse.click(x, y);
 		}
 
 		const waiting = 'Looking for the artist…';
@@ -7499,9 +7524,9 @@ test.describe('with a key saved', () => {
 			await stubSaveArtist(page);
 			await oneDoneTile(page);
 			await lookUp(page);
-			await button(page, 'Try again').click();
+			await act(page, 'Try again');
 			await expect.poll(() => asked).toBe(2);
-			await button(page, 'Add Inkfox as a new artist').click();
+			await act(page, 'Add Inkfox as a new artist');
 			await expect(dialog(page)).toBeVisible();
 			answer();
 			await expect(warning(page)).toHaveCount(0);
@@ -7537,9 +7562,9 @@ test.describe('with a key saved', () => {
 				await open(page);
 				await lookUp(page);
 				await panel(page).getByRole('radio').first().check();
-				await button(page, 'Try again').click();
+				await act(page, 'Try again');
 				await expect.poll(() => release.length).toBe(1);
-				await button(page, 'Use selected artist').click();
+				await act(page, 'Use selected artist');
 				await expect.poll(() => release.length).toBe(2);
 				release[0]();
 				await expect(button(page, 'Try again')).toBeVisible();
@@ -7561,9 +7586,9 @@ test.describe('with a key saved', () => {
 			await stubSaveArtist(page);
 			await oneDoneTile(page);
 			await lookUp(page);
-			await button(page, 'Try again').click();
+			await act(page, 'Try again');
 			await expect.poll(() => asked).toBe(2);
-			await button(page, 'Add Inkfox as a new artist').click();
+			await act(page, 'Add Inkfox as a new artist');
 			await dialog(page).getByRole('button', { name: 'Create Artist' }).click();
 			await expect(button(page, 'Using Inkfox')).toBeVisible();
 			const landed = page.waitForResponse('**/api/admin/artist-identity');
@@ -7582,10 +7607,10 @@ test.describe('with a key saved', () => {
 			);
 			await gotoEditHydrated(page);
 			await lookUp(page);
-			await button(page, 'Add Inkfox as a new artist').click();
+			await act(page, 'Add Inkfox as a new artist');
 			await expect(page.locator('#new-artist-furaffinity')).toHaveValue(INKFOX.prefill.furaffinity);
-			await button(page, 'Try again').click();
-			await button(page, 'Add inkfoxart as a new artist').click();
+			await act(page, 'Try again');
+			await act(page, 'Add inkfoxart as a new artist');
 			await expect(page.locator('#artistName')).toHaveValue('inkfoxart');
 			await expect(page.locator('#new-artist-furaffinity')).toHaveValue('');
 			await expect(page.locator('#new-artist-bluesky')).toHaveValue('');
@@ -7614,7 +7639,7 @@ test.describe('with a key saved', () => {
 			await lookUp(page);
 			const pick = async (name: string) => {
 				await panel(page).getByRole('radio', { name: new RegExp(name) }).check();
-				await button(page, 'Use selected artist').click();
+				await act(page, 'Use selected artist');
 			};
 			const twitter = page.locator('#new-artist-twitter');
 			await pick('Inkfox');
@@ -7680,7 +7705,7 @@ test.describe('with a key saved', () => {
 					page,
 					identityBody({ kind: 'registry', artist, via: 'refurrer' }),
 					identityBody({ kind: 'choose', why: 'mismatch', choices: [{ kind: 'registry', artist }, { kind: 'person', person }] }),
-					identityBody({ kind: 'local', artist: { id: 1, name }, person }),
+					identityBody({ kind: 'local', artist: { id: 1, name } }),
 					identityBody({ kind: 'new', person }, { registry: 'failed' })
 				);
 				await stubSaveArtist(page);
@@ -7692,7 +7717,7 @@ test.describe('with a key saved', () => {
 					if (kind === 'new') break;
 					await button(page, 'Close').click();
 				}
-				await button(page, `Add ${name} as a new artist`).click();
+				await act(page, `Add ${name} as a new artist`);
 				await expect(dialog(page)).toBeVisible();
 				await expectNoSpill('320-dialog');
 				await dialog(page).getByRole('button', { name: 'Create Artist' }).click();
@@ -7701,7 +7726,7 @@ test.describe('with a key saved', () => {
 
 				await gotoEditHydrated(page);
 				await lookUp(page);
-				await button(page, `Add ${name} as a new artist`).click();
+				await act(page, `Add ${name} as a new artist`);
 				await expect(page.locator('#artistName')).toHaveValue(name);
 				await expectNoSpill('320-edit');
 			});
@@ -7726,7 +7751,7 @@ test.describe('with a key saved', () => {
 
 			// A save that fails says so and keeps the button.
 			await page.route('**/api/artists', (route) => route.fulfill({ status: 500, body: 'no' }));
-			await button(page, 'Import Inkfox').click();
+			await act(page, 'Import Inkfox');
 			await expect(panel(page).getByRole('status')).toContainText("Sona couldn't import this artist. Try again.");
 			await expect(button(page, 'Import Inkfox')).toBeFocused();
 			await expect(artistSelect(page)).toHaveValue('');
@@ -7739,7 +7764,7 @@ test.describe('with a key saved', () => {
 				await held;
 				await route.fallback();
 			});
-			await button(page, 'Import Inkfox').click();
+			await act(page, 'Import Inkfox');
 			await expect(button(page, 'Importing…')).toBeFocused();
 			await page.keyboard.press('Enter');
 			release();
@@ -7772,7 +7797,7 @@ test.describe('with a key saved', () => {
 			await expect(footerButtons(page)).toHaveText(['Add Inkfox as a new artist', 'Close']);
 			await shot(page, testInfo, 'u-new-artist');
 
-			await button(page, 'Add Inkfox as a new artist').click();
+			await act(page, 'Add Inkfox as a new artist');
 			await expect(dialog(page)).toBeVisible();
 			await expect(dialog(page).locator('#lookup-guess-lines')).toHaveText(
 				/^\s*Sona filled the name, FurAffinity link, and Bluesky link from ReFurrer\. They're a guess until you check them, and you're the one publishing them\.\s+Picking a registry match replaces what Sona filled\.\s*$/
@@ -7866,7 +7891,7 @@ test.describe('with a key saved', () => {
 			await lookUp(page);
 
 			// Every filled value replaced by hand.
-			await button(page, 'Add Inkfox as a new artist').click();
+			await act(page, 'Add Inkfox as a new artist');
 			await dialog(page).getByLabel('FurAffinity').fill('');
 			await dialog(page).getByLabel('Bluesky').fill('thistle.example');
 			await dialog(page).locator('#new-artist-name').fill('Thistle');
@@ -7878,7 +7903,7 @@ test.describe('with a key saved', () => {
 			// A registry match picked in the dialog.
 			await button(page, 'Close').click();
 			await lookUp(page);
-			await button(page, 'Add Inkfox as a new artist').click();
+			await act(page, 'Add Inkfox as a new artist');
 			await dialog(page).getByRole('option', { name: /Inkfox Studio/ }).click();
 			await dialog(page).getByRole('button', { name: 'Import artist' }).click();
 			await expect(button(page, 'Using Inkfox Studio')).toBeFocused();
@@ -7902,7 +7927,7 @@ test.describe('with a key saved', () => {
 			await expect(outcomeLine(page)).toHaveText(
 				"Sona asked ReFurrer about this post. ReFurrer credits this post to Inkfox, who isn't in your artist list yet."
 			);
-			await button(page, 'Add Inkfox as a new artist').click();
+			await act(page, 'Add Inkfox as a new artist');
 			await expect(dialog(page).locator('#lookup-guess-lines')).toHaveText(
 				"Sona filled the name from ReFurrer. It's a guess until you check it, and you're the one publishing it."
 			);
@@ -7917,37 +7942,26 @@ test.describe('with a key saved', () => {
 
 		test('t: uses the artist who is already in the list', async ({ page }, testInfo) => {
 			await stubLookup(page, strangerBody('inkfoxart'));
-			await stubIdentity(
-				page,
-				identityBody({ kind: 'local', artist: { id: 1, name: 'Test Artist' }, person: INKFOX }),
-				identityBody({ kind: 'local', artist: { id: 1, name: 'Test Artist' }, person: null })
-			);
+			await stubIdentity(page, identityBody({ kind: 'local', artist: { id: 1, name: 'Test Artist' } }));
 			await oneDoneTile(page);
 			await lookUp(page);
-			await expect(outcomeLine(page)).toHaveText(
-				"The shared registry couldn't confirm who inkfoxart is, so Sona asked ReFurrer. ReFurrer credits this post to inkfox on FurAffinity, who is in your artist list as Test Artist."
-			);
+			await expect(outcomeLine(page)).toHaveText("ReFurrer's answer matches Test Artist, who is in your artist list.");
+			// Nothing about the person behind it, whose alt the post could be by.
+			await expect(panel(page).getByRole('link', { name: /on ReFurrer/ })).toHaveCount(0);
 			await expect(footerButtons(page)).toHaveText(['Use Test Artist', 'Close']);
 			// Another service's word is an offer. The page doesn't pick them itself.
 			await expect(artistSelect(page)).toHaveValue('');
 			await shot(page, testInfo, 't-known-artist');
-			await button(page, 'Use Test Artist').click();
+			await act(page, 'Use Test Artist');
 			await expect(button(page, 'Using Test Artist')).toBeFocused();
 			await expect(artistSelect(page)).toHaveValue('1');
-
-			// Tied to the post through an account the panel mustn't mention.
-			await button(page, 'Close').click();
-			await lookUp(page);
-			await expect(outcomeLine(page)).toHaveText("ReFurrer's answer matches Test Artist, who is in your artist list.");
-			await expect(panel(page).getByRole('link', { name: /on ReFurrer/ })).toHaveCount(0);
-			await shot(page, testInfo, 'local-unnamed');
 		});
 
 		test('ad: asks which one when the registry and ReFurrer disagree', async ({ page }, testInfo) => {
 			await stubLookup(page, strangerBody('inkfoxart'));
 			const choices = [
 				{ kind: 'registry', artist: registryArtist('Inkfoxart', 'inkfox_art') },
-				{ kind: 'person', person: INKFOX, local: null }
+				{ kind: 'person', person: INKFOX }
 			];
 			await stubIdentity(
 				page,
@@ -7957,20 +7971,16 @@ test.describe('with a key saved', () => {
 					kind: 'choose',
 					why: 'several',
 					choices: [
-						{ kind: 'person', person: INKFOX, local: null },
-						{
-							kind: 'person',
-							person: { ...INKFOX, id: 'th1stle', url: 'https://refurrer.com/people/th1stle', name: 'Thistle' },
-							local: { id: 1, name: 'Test Artist' }
-						}
+						{ kind: 'local', artist: { id: 1, name: 'Test Artist' } },
+						{ kind: 'person', person: INKFOX }
 					]
 				}),
 				identityBody({
 					kind: 'choose',
-					why: 'several',
+					why: 'same_name',
 					choices: [
 						{ kind: 'local', artist: { id: 1, name: 'Test Artist' } },
-						{ kind: 'person', person: INKFOX, local: null }
+						{ kind: 'person', person: { ...INKFOX, name: 'test_artist' } }
 					]
 				})
 			);
@@ -7979,7 +7989,7 @@ test.describe('with a key saved', () => {
 			await lookUp(page);
 
 			await expect(outcomeLine(page)).toHaveText(
-				'Inkfoxart in the shared registry could match this post, but none of their links belong to the artist ReFurrer credits. Check the post before you pick one.'
+				'Inkfoxart in the shared registry could match this post, but none of their links is a confirmed main account of the artist ReFurrer credits. Check the post before you pick one.'
 			);
 			const picker = panel(page).getByRole('group', { name: 'Which one?' });
 			const rows = picker.getByRole('radio');
@@ -7992,14 +8002,14 @@ test.describe('with a key saved', () => {
 			await shot(page, testInfo, 'ad-mismatch', true);
 
 			await rows.nth(1).check();
-			await use.click();
+			await act(page, 'Use selected artist');
 			await expect(dialog(page).locator('#new-artist-name')).toHaveValue('Inkfox');
 			await dialog(page).getByRole('button', { name: 'Cancel' }).click();
 			await expect(use).toBeFocused();
 			expect(saved).toHaveLength(0);
 
 			await rows.nth(0).check();
-			await use.click();
+			await act(page, 'Use selected artist');
 			await expect(button(page, 'Using Inkfoxart')).toBeFocused();
 			expect(saved).toHaveLength(1);
 			expect(saved[0]).toMatchObject({ globalId: 'registry-inkfox_art' });
@@ -8019,28 +8029,244 @@ test.describe('with a key saved', () => {
 			await expect(outcomeLine(page)).toHaveText(
 				'More than one artist could match this post. Check the post before you pick one.'
 			);
-			await expect(rows.nth(1)).toHaveAccessibleName(/in your artist list as Test Artist$/);
-			await expect(panel(page).getByRole('link', { name: /on ReFurrer/ })).toHaveCount(2);
+			await expect(rows.nth(0)).toHaveAccessibleName(/^Test Artist\s*In your artist list$/);
+			await expect(panel(page).getByRole('link', { name: /on ReFurrer/ })).toHaveCount(1);
 			await shot(page, testInfo, 'choose-several');
-			await rows.nth(1).check();
-			await use.click();
+			await rows.nth(0).check();
+			await act(page, 'Use selected artist');
 			await expect(button(page, 'Using Test Artist')).toBeFocused();
 			await expect(artistSelect(page)).toHaveValue('1');
 
-			// One of them only through an account the panel mustn't tie to them.
+			// Somebody new with the name of an artist who is already there.
 			await artistSelect(page).selectOption('');
 			await button(page, 'Close').click();
 			await lookUp(page);
 			await expect(outcomeLine(page)).toHaveText(
-				'More than one artist could match this post. Check the post before you pick one.'
+				'You already have an artist named Test Artist. Check the post before you pick one.'
 			);
 			await expect(rows.nth(0)).toHaveAccessibleName(/^Test Artist\s*In your artist list$/);
-			await expect(panel(page).getByRole('link', { name: /on ReFurrer/ })).toHaveCount(1);
-			await shot(page, testInfo, 'choose-saved-unnamed');
+			await expect(rows.nth(1)).toHaveAccessibleName(/^test_artist\s*ReFurrer credits this post/);
+			for (const row of await rows.all()) await expect(row).not.toBeChecked();
+			await shot(page, testInfo, 'choose-same-name', true);
 			await rows.nth(0).check();
-			await use.click();
+			await act(page, 'Use selected artist');
 			await expect(button(page, 'Using Test Artist')).toBeFocused();
 			await expect(artistSelect(page)).toHaveValue('1');
+			expect(saved).toHaveLength(1);
+		});
+
+		// The poster's handle, the artist's name, and the artist's links all differ, as
+		// they do when the post is by somebody's alt.
+		const maincat = registryArtist('Maincat', 'maincat_art');
+		const byAfterdark = strangerBody('afterdark', { site: 'FurAffinity', siteId: '778899', postUrl: POST_URL });
+		const importStates = [
+			{
+				name: 'from ReFurrer',
+				body: identityBody({ kind: 'registry', artist: maincat, via: 'refurrer' }, { credits: false }),
+				line: 'Maincat is in your artist list.'
+			},
+			{
+				name: 'picked in "Which one?"',
+				body: identityBody(
+					{
+						kind: 'choose',
+						why: 'mismatch',
+						choices: [
+							{ kind: 'registry', artist: maincat },
+							{ kind: 'person', person: INKFOX }
+						]
+					},
+					{ credits: false }
+				),
+				line: 'Maincat is in your artist list.'
+			},
+			{
+				name: 'with this account',
+				body: identityBody(
+					{ kind: 'registry', artist: maincat, via: 'post' },
+					{ refurrer: 'not_asked', credits: false }
+				),
+				line: 'afterdark is already in your artist list as Maincat.'
+			}
+		];
+		const save = async (page: Page) => {
+			const row = panel(page).getByRole('radio', { name: /^Maincat/ });
+			if (await row.count()) await row.check();
+			await panel(page)
+				.getByRole('button', { name: /^(Import Maincat|Use selected artist)$/ })
+				.press('Enter');
+		};
+
+		for (const [where, open] of [
+			['upload', oneDoneTile],
+			['edit', gotoEditHydrated]
+		] as const) {
+			for (const { name, body, line } of importStates) {
+				test(`${where} page: what an artist imported ${name} is called`, async ({ page }, testInfo) => {
+					await stubLookup(page, byAfterdark);
+					await stubIdentity(page, body);
+					await stubSaveArtist(page);
+					await open(page);
+					await lookUp(page);
+					await expect(outcomeLine(page)).toContainText('Maincat');
+					await save(page);
+					await expect(button(page, 'Using Maincat')).toBeFocused();
+					await expect(artistSelect(page)).toHaveValue('9001');
+					await expect(outcomeLine(page)).toHaveText(line);
+					// Nor does any other line, button, or announcement put the two together.
+					const both = page
+						.locator('p, button, span, [aria-live]:not(:has(p))')
+						.filter({ hasText: 'afterdark' })
+						.filter({ hasText: 'Maincat' });
+					if (!line.includes('afterdark')) await expect(both).toHaveCount(0);
+					await shot(page, testInfo, `imported-${where}-${name.replace(/\W+/g, '-').toLowerCase()}`);
+				});
+			}
+
+			test(`${where} page: an import that changes a saved artist says so and renames them`, async ({
+				page
+			}, testInfo) => {
+				await stubLookup(page, byAfterdark);
+				await stubIdentity(page, importStates[0].body);
+				await open(page);
+				const options = artistSelect(page).locator('option');
+				await expect(options.filter({ hasText: /^\s*Test Artist\s*$/ })).toHaveCount(1);
+				const before = await options.count();
+				for (const [status, toast] of [
+					['linked', 'Linked to your existing artist "Maincat"'],
+					['reused', 'Using your existing registry-linked artist "Maincat"']
+				]) {
+					await stubSaveArtist(page, 1, status);
+					await lookUp(page);
+					await save(page);
+					await expect(page.getByText(toast)).toBeVisible();
+					await expect(button(page, 'Using Maincat')).toBeVisible();
+					await expect(artistSelect(page)).toHaveValue('1');
+					await expect(artistSelect(page).locator('option:checked')).toHaveText('Maincat');
+					await expect(options.filter({ hasText: /^\s*Test Artist\s*$/ })).toHaveCount(0);
+					await expect(options).toHaveCount(before);
+					await shot(page, testInfo, `import-${status}-${where}`);
+					await button(page, 'Close').click();
+				}
+			});
+
+			test(`${where} page: an artist picked while an import saves is kept`, async ({ page }) => {
+				await stubLookup(page, byAfterdark);
+				await stubIdentity(page, importStates[0].body);
+				const release = await holdSave(page);
+				await open(page);
+				await lookUp(page);
+				await save(page);
+				await expect(button(page, 'Importing…')).toBeVisible();
+				await artistSelect(page).selectOption('1');
+				release();
+				await expect(artistSelect(page).locator('option', { hasText: 'Maincat' })).toHaveCount(1);
+				await expect(artistSelect(page)).toHaveValue('1');
+			});
+		}
+
+		for (const [where, open] of [
+			['upload', oneDoneTile],
+			['edit', gotoEditHydrated]
+		] as const) {
+			test(`${where} page: a click meant for Close doesn't import the artist who took its place`, async ({ page }) => {
+				await stubLookup(page, byAfterdark);
+				const { answer } = await holdIdentity(page, importStates[0].body);
+				const saved = await stubSaveArtist(page);
+				await open(page);
+				await lookUp(page);
+				await expect(statusLine(page)).toBeVisible();
+				const before = await artistSelect(page).inputValue();
+				const importButton = button(page, 'Import Maincat');
+
+				// Clicked in the frame that shows the button, sooner than a person could.
+				await clickOnArrival(page, 'Close', 'Import Maincat', answer);
+				await expect(button(page, 'Close')).toBeVisible();
+				await expect(importButton).toHaveAttribute('aria-disabled', 'false');
+				expect(saved).toHaveLength(0);
+				await expect(artistSelect(page)).toHaveValue(before);
+
+				await page.waitForTimeout(REFLEX_MS);
+				await importButton.click();
+				await expect(button(page, 'Using Maincat')).toBeVisible();
+				expect(saved).toHaveLength(1);
+			});
+
+			test(`${where} page: Try again's answer gets the same guard, and the keyboard none`, async ({ page }) => {
+				await stubLookup(page, byAfterdark);
+				const down = identityBody(NOBODY, { refurrer: 'unavailable' });
+				let answer!: () => void;
+				const held = new Promise<void>((resolve) => (answer = resolve));
+				let asked = 0;
+				await page.route('**/api/admin/artist-identity', async (route) => {
+					if (++asked === 2) await held;
+					return route.fulfill({ json: asked === 1 ? down : importStates[0].body });
+				});
+				const saved = await stubSaveArtist(page);
+				await open(page);
+				await lookUp(page);
+				await act(page, 'Try again');
+				await expect.poll(() => asked).toBe(2);
+				await clickOnArrival(page, null, 'Import Maincat', answer);
+				await expect(button(page, 'Import Maincat')).toHaveAttribute('aria-disabled', 'false');
+				expect(saved).toHaveLength(0);
+				// Straight after it, and well inside the guard.
+				await button(page, 'Import Maincat').press('Enter');
+				await expect(button(page, 'Using Maincat')).toBeVisible();
+				expect(saved).toHaveLength(1);
+			});
+		}
+
+		/** Hold what is saved through POST /api/artists until the returned call. */
+		async function holdSave(page: Page) {
+			let release!: () => void;
+			const held = new Promise<void>((resolve) => (release = resolve));
+			await stubSaveArtist(page);
+			await page.route('**/api/artists', async (route) => {
+				await held;
+				await route.fallback();
+			});
+			return release;
+		}
+
+		test('an import that outlasts its panel only adds the artist to the list', async ({ page }) => {
+			await stubLookup(page, byAfterdark);
+			await stubIdentity(page, importStates[0].body);
+			const release = await holdSave(page);
+			await oneDoneTile(page);
+			await lookUp(page);
+			await save(page);
+			await expect(button(page, 'Importing…')).toBeVisible();
+			await button(page, 'Close').click();
+			release();
+			await expect(artistSelect(page).locator('option', { hasText: 'Maincat' })).toHaveCount(1);
+			await expect(artistSelect(page)).toHaveValue('');
+			await expect(panel(page).getByRole('button')).toHaveCount(0);
+		});
+
+		test('an import that outlasts its tile being the parent leaves the new parent alone', async ({
+			page
+		}, testInfo) => {
+			await stubLookup(page, byAfterdark);
+			await stubIdentity(page, importStates[0].body);
+			const release = await holdSave(page);
+			await twoDoneTiles(page);
+			await tileLookup(page).nth(0).click();
+			await save(page);
+			await expect(button(page, 'Importing…')).toBeVisible();
+			await page.locator('input[name="parentPick"]').nth(1).check();
+			release();
+			await expect(artistSelect(page).locator('option', { hasText: 'Maincat' })).toHaveCount(1);
+			await expect(artistSelect(page)).toHaveValue('');
+
+			// The tile now warns about the artist, not about who posted.
+			await artistSelect(page).selectOption('1');
+			await expect(page.locator('main').getByText('Different artist: Maincat', { exact: true }).first()).toBeVisible();
+			await expect(page.locator('body')).not.toContainText('Different artist: afterdark');
+			await tileLookup(page).nth(0).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+			const path = testInfo.outputPath('variant-different-artist.png');
+			await page.screenshot({ path });
+			await testInfo.attach('variant-different-artist', { path, contentType: 'image/png' });
 		});
 
 		test('v: says so when neither service names an artist', async ({ page }, testInfo) => {
@@ -8049,12 +8275,12 @@ test.describe('with a key saved', () => {
 			await oneDoneTile(page);
 			await lookUp(page);
 			await expect(outcomeLine(page)).toHaveText(
-				'Neither the shared registry nor ReFurrer names an artist for this post.'
+				'Neither the shared registry nor ReFurrer has an artist Sona can suggest for this post.'
 			);
 			await expect(footerButtons(page)).toHaveText(['Add thistle as a new artist', 'Close']);
 			await shot(page, testInfo, 'v-no-artist');
 			// Today's dialog, from the match and not from ReFurrer.
-			await button(page, 'Add thistle as a new artist').click();
+			await act(page, 'Add thistle as a new artist');
 			await expect(dialog(page).locator('#lookup-guess-lines')).toContainText('from an image match');
 		});
 
@@ -8075,12 +8301,12 @@ test.describe('with a key saved', () => {
 			await shot(page, testInfo, 'w-refurrer-down');
 
 			// Still down: the button stays, and so does focus.
-			await button(page, 'Try again').click();
+			await act(page, 'Try again');
 			await expect.poll(() => sent.length).toBe(2);
 			await expect(button(page, 'Try again')).toHaveAttribute('aria-disabled', 'false');
 			await expect(button(page, 'Try again')).toBeFocused();
 
-			await button(page, 'Try again').click();
+			await act(page, 'Try again');
 			await expect(footerButtons(page)).toHaveText(['Add Inkfox as a new artist', 'Close']);
 			await expect(button(page, 'Close')).toBeFocused();
 			expect(sent).toHaveLength(3);
@@ -8105,13 +8331,13 @@ test.describe('with a key saved', () => {
 			await twoDoneTiles(page);
 			await tileLookup(page).nth(0).click();
 			await expect(warning(page)).toBeVisible();
-			await button(page, 'Try again').click();
+			await act(page, 'Try again');
 			await expect.poll(() => held.length).toBe(1);
 
 			// Another tile becomes the parent, with its own answer on screen.
 			await page.locator('input[name="parentPick"]').nth(1).check();
 			await tileLookup(page).nth(1).click();
-			const neither = 'Neither the shared registry nor ReFurrer names an artist for this post.';
+			const neither = 'Neither the shared registry nor ReFurrer has an artist Sona can suggest for this post.';
 			await expect(outcomeLine(page)).toHaveText(neither);
 			const landed = page.waitForResponse('**/api/admin/artist-identity');
 			held[0]();
@@ -8135,7 +8361,7 @@ test.describe('with a key saved', () => {
 			});
 			await button(page, 'Close').click();
 			await tileLookup(page).nth(0).click();
-			await button(page, 'Try again').click();
+			await act(page, 'Try again');
 			await expect.poll(() => asked).toBe(2);
 			const dropped = givenUp(page);
 			await button(page, 'Close').click();
@@ -8178,7 +8404,7 @@ test.describe('with a key saved', () => {
 					name: 'registry-failed',
 					body: identityBody(NOBODY, { registry: 'failed' }),
 					notice: "Sona couldn't finish searching the shared registry, so the artist might still be in it.",
-					line: "ReFurrer doesn't name an artist for this post.",
+					line: 'ReFurrer has no artist Sona can suggest for this post.',
 					actions: [add, 'Try again', 'Close']
 				},
 				{
@@ -8262,11 +8488,11 @@ test.describe('with a key saved', () => {
 			await gotoEditHydrated(page);
 			await pill(page).click();
 			// The answer can change under a form the first one filled.
-			await button(page, 'Add inkfoxart as a new artist').click();
+			await act(page, 'Add inkfoxart as a new artist');
 			const name = page.locator('#artistName');
 			await expect(name).toHaveValue('inkfoxart');
-			await button(page, 'Try again').click();
-			await button(page, 'Add Inkfox as a new artist').click();
+			await act(page, 'Try again');
+			await act(page, 'Add Inkfox as a new artist');
 
 			await expect(name).toHaveValue('Inkfox');
 			await expect(page.locator('#new-artist-furaffinity')).toHaveValue(INKFOX.prefill.furaffinity);
@@ -8303,10 +8529,10 @@ test.describe('with a key saved', () => {
 			const saved = await stubSaveArtist(page);
 			await gotoEditHydrated(page);
 			await pill(page).click();
-			await button(page, 'Add Inkfox as a new artist').click();
+			await act(page, 'Add Inkfox as a new artist');
 			await page.locator('#artistName').fill('Ink');
 			await page.locator('#new-artist-bluesky').fill('');
-			await button(page, 'Add Inkfox as a new artist').click();
+			await act(page, 'Add Inkfox as a new artist');
 			await expect(page.locator('#artistName')).toHaveValue('Ink');
 			await expect(page.locator('#new-artist-bluesky')).toHaveValue('inkfox.example');
 
@@ -8315,7 +8541,7 @@ test.describe('with a key saved', () => {
 			await expect(outcomeLine(page)).toHaveText(
 				"ReFurrer's answer matches Inkfox, who is in the shared registry."
 			);
-			await button(page, 'Import Inkfox').click();
+			await act(page, 'Import Inkfox');
 			await expect(button(page, 'Using Inkfox')).toBeFocused();
 			await expect(artistSelect(page)).toHaveValue('9001');
 			await expect(page.locator('input[name="refurrerPersonId"]')).toHaveCount(0);

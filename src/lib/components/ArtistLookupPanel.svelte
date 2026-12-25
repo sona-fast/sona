@@ -391,6 +391,39 @@
 	const isAsking = $derived(!!data && asking === data);
 	const isImporting = $derived(!!data && importing === data);
 
+	// The answer to who drew the post swaps buttons in where Close or Try again
+	// stood, so a click already on its way there could save an artist. For this long
+	// after it, a pointer click on a button it brought in does nothing.
+	const ANSWER_REFLEX_MS = 500;
+	let actionsEl = $state<HTMLDivElement | null>(null);
+	// Not reactive: only the two functions below read them. `standing` holds the
+	// buttons from before the answer with their words, since one can stay in place
+	// and come to mean somebody else.
+	let answeredAt = -Infinity;
+	let standing = new Map<Element, string | null>();
+	let before: Pick<LookupResponse, 'matches' | 'identity'> | null = null;
+	$effect.pre(() => {
+		// By its matches: an answer replaces the result it belongs to, not the lookup.
+		// Another file's result, with its answer already in, is a different one.
+		const now = data && { matches: data.matches, identity: data.identity };
+		const sameResult = now?.matches === before?.matches;
+		const answered = sameResult && now?.identity !== before?.identity;
+		before = now;
+		if (!sameResult) answeredAt = -Infinity;
+		if (!answered) return;
+		answeredAt = performance.now();
+		const buttons = untrack(() => actionsEl)?.querySelectorAll('button, a') ?? [];
+		standing = new Map([...buttons].map((el) => [el, el.textContent]));
+	});
+	function blockReflexClick(event: MouseEvent) {
+		// A keyboard activation carries detail 0: it can't land on the wrong button.
+		if (event.detail === 0 || performance.now() - answeredAt >= ANSWER_REFLEX_MS) return;
+		const target = event.target instanceof Element ? event.target.closest('button, a') : null;
+		if (!target || standing.get(target) === target.textContent) return;
+		event.preventDefault();
+		event.stopPropagation();
+	}
+
 	/** Put focus back once a request replaced the button that sent it. Focus the
 	 * operator moved somewhere else stays there (2.4.3). */
 	async function keepFocus() {
@@ -1036,7 +1069,7 @@
 		</div>
 
 		{#if lookup.kind !== 'idle' || movedEmptied || artistCleared}
-		<div class="lookup-actions" class:results={!!data}>
+		<div class="lookup-actions" class:results={!!data} bind:this={actionsEl} onclickcapture={blockReflexClick}>
 			<!-- One Use button for both action rows. Under a clash it used to render
 			     unapplied whatever the state, so clicking it moved the select and the
 			     live region while the button itself never changed — a sighted

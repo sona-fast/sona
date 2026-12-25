@@ -336,6 +336,7 @@ test.describe('admin settings artist lookup key', () => {
 
 		await remove.click();
 		await expect(refurrer.getByRole('button', { name: 'Keep', exact: true })).toBeFocused();
+		await shoot('refurrer-key-remove');
 		await page.waitForTimeout(REFLEX_GUARD_MS);
 		await refurrer.getByRole('button', { name: 'Remove', exact: true }).click();
 		await expect(field).toBeFocused();
