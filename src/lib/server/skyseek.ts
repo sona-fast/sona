@@ -141,11 +141,11 @@ export type SkyseekResult =
  * an empty or malformed label. Anything else is dropped: the DID
  * goes into a URL the operator is shown, and a value that is not one cannot be
  * trusted to stay inside the path segment it is put in. */
-const DID_PATTERN =
+export const DID_PATTERN =
 	/^did:(?:plc:[a-z2-7]{24}|web:(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)$/;
 /** The record-key grammar from the AT Protocol spec, minus ':': the path
  * separator's neighbour, and never present in the timestamp keys posts use. */
-const RKEY_PATTERN = /^[A-Za-z0-9._~-]{1,512}$/;
+export const RKEY_PATTERN = /^[A-Za-z0-9._~-]{1,512}$/;
 
 /** Seconds since the epoch for the first Bluesky post anyone could have made
  * (the network's 2022 start), used as a floor: a timestamp before it is not a

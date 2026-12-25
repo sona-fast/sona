@@ -1,0 +1,1 @@
+ALTER TABLE `artists` ADD `refurrer_person_id` text;

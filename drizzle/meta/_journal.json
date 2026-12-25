@@ -232,6 +232,13 @@
       "when": 1793345990061,
       "tag": "0032_commission_receipt_url",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "6",
+      "when": 1798165777351,
+      "tag": "0033_artist_refurrer_person_id",
+      "breakpoints": true
     }
   ]
 }

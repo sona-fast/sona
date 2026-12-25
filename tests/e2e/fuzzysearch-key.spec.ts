@@ -28,7 +28,8 @@ const section = (page: Page) => page.locator('section.lookup-section');
 const keyInput = (page: Page) => page.locator('input[name="fuzzysearchApiKey"]');
 const saveButton = (page: Page) =>
 	page.locator('form[action="?/saveFuzzysearchKey"] button[type="submit"]');
-const removeButton = (page: Page) => section(page).locator('button.btn-remove');
+const removeButton = (page: Page) =>
+	section(page).getByRole('button', { name: 'Remove key for FuzzySearch' });
 const confirmPanel = (page: Page) => section(page).locator('.remove-confirm');
 const keyRecord = (page: Page) => section(page).locator('.key-record');
 const replaceLine = (page: Page) => section(page).locator('.replace-line');
@@ -129,7 +130,21 @@ async function removeSavedKey(page: Page): Promise<boolean> {
 	return true;
 }
 
-// Serial: the three tests below share one settings row, and each one's starting
+// The ReFurrer key is a second row this file writes. Left behind, it would put a
+// second Remove key button in the section, which artist-lookup.spec.ts reads as one.
+async function removeSavedRefurrerKey(page: Page): Promise<boolean> {
+	const refurrer = section(page).locator('.refurrer-key');
+	const remove = refurrer.getByRole('button', { name: 'Remove key for ReFurrer' });
+	if ((await remove.count()) === 0) return false;
+	await remove.click();
+	await page.waitForTimeout(REFLEX_GUARD_MS);
+	await refurrer.getByRole('button', { name: 'Remove', exact: true }).click();
+	await expect(remove).toHaveCount(0);
+	await expect(refurrer.locator('.key-record')).toHaveCount(0);
+	return true;
+}
+
+// Serial: the tests below share one settings row, and each one's starting
 // point is the state the seed leaves behind.
 test.describe.configure({ mode: 'serial' });
 
@@ -145,6 +160,9 @@ test.describe('admin settings artist lookup key', () => {
 		await adminLogin(page, PASSWORD);
 		await page.goto('/admin/settings');
 		await openConnectionsTab(page, section(page));
+		if (await removeSavedRefurrerKey(page)) {
+			console.warn('fuzzysearch-key: a ReFurrer key was saved before this test; removed it');
+		}
 		if (await removeSavedKey(page)) {
 			console.warn('fuzzysearch-key: a key was saved before this test; removed it');
 			await openConnectionsTab(page, section(page));
@@ -276,6 +294,58 @@ test.describe('admin settings artist lookup key', () => {
 		// that replaced them rather than on <body>.
 		await expect(keyInput(page)).toBeFocused();
 	});
+
+	// The ReFurrer key sits in the same section and is saved, refused, and removed
+	// on its own (SONA-244). Nothing here calls ReFurrer: saving a key doesn't.
+	test('a ReFurrer key saves and goes without touching the FuzzySearch one', async ({ page }, testInfo) => {
+		const refurrer = section(page).locator('.refurrer-key');
+		const field = page.getByLabel('ReFurrer API key');
+		const save = refurrer.getByRole('button', { name: 'Save key' });
+		const remove = refurrer.getByRole('button', { name: 'Remove key for ReFurrer' });
+		const shoot = async (name: string) =>
+			testInfo.attach(name, { body: await section(page).screenshot(), contentType: 'image/png' });
+
+		// Only the lookup uses the key, so there's no field while the lookup is off.
+		await expect(refurrer).toHaveCount(0);
+		await expect(async () => {
+			await page.goto('/admin/settings');
+			await openConnectionsTab(page, section(page));
+			if ((await removeButton(page).count()) === 0) {
+				await keyInput(page).fill(FAKE_KEY);
+				await saveButton(page).click();
+			}
+			await expect(removeButton(page)).toBeVisible({ timeout: 1500 });
+		}).toPass();
+
+		await field.fill(FAKE_KEY);
+		await save.click();
+		await expect(refurrer.getByRole('alert')).toContainText('It starts with rfr_.');
+		await expect(field).toHaveAttribute('aria-invalid', 'true');
+		await expect(field).toBeFocused();
+		await shoot('refurrer-key-invalid');
+
+		await field.fill('rfr_e2e0000invented7m2x');
+		await save.click();
+		await expect(refurrer.locator('.key-record')).toContainText('rfr_••••••••7m2x');
+		await expect(remove).toBeFocused();
+		await expect(section(page)).not.toContainText('invented');
+		await shoot('refurrer-key-connected');
+		await page.setViewportSize({ width: 390, height: 844 });
+		await waitForNavHeight(page);
+		await shoot('refurrer-key-connected-390');
+
+		await remove.click();
+		await expect(refurrer.getByRole('button', { name: 'Keep', exact: true })).toBeFocused();
+		await page.waitForTimeout(REFLEX_GUARD_MS);
+		await refurrer.getByRole('button', { name: 'Remove', exact: true }).click();
+		await expect(field).toBeFocused();
+		await expect(field).toHaveValue('');
+		await expect(removeButton(page)).toBeVisible();
+
+		await removeButton(page).click();
+		await confirmRemoval(page);
+		await expect(refurrer).toHaveCount(0);
+	});
 });
 
 // The save above writes to the SHARED seeded DB. If anything between it and the
@@ -289,6 +359,7 @@ test.afterAll(async ({ browser }) => {
 		await adminLogin(page, PASSWORD);
 		await page.goto('/admin/settings');
 		await openConnectionsTab(page, section(page));
+		await removeSavedRefurrerKey(page);
 		if (await removeSavedKey(page)) {
 			console.warn('fuzzysearch-key: the serial chain left the key behind; removed it here');
 		}
