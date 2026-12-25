@@ -44,8 +44,12 @@
 		type LookupMatch,
 		type LookupSite,
 		type LookupState,
-		type SourceClash
+		type SourceClash,
+		withFreshIdentity
 	} from '$lib/artist-lookup';
+	import { importRegistryArtist, shareArtist } from '$lib/artist-identity-actions';
+	import { filledSites, type ShareStep } from '$lib/artist-identity-view';
+	import type { RefurrerPerson, RegistryCandidate } from '$lib/artist-identity';
 	import { extractImageFiles, isTextEditable, shouldHandleImagePaste } from '$lib/clipboard';
 	import { dropFiles, partitionByAccept, swallowStrayFileDrop } from '$lib/drop-files';
 	import { GALLERY_ACCEPT, MAX_BUFFER_BYTES } from '$lib/config';
@@ -152,6 +156,9 @@
 		// tick made afterwards claim a file that went out published, and an untick
 		// hide a true notice about a private one.
 		sentPrivate: boolean;
+		// Sharing the artist created from this lookup with the registry (SONA-244).
+		// It goes with the result it belongs to.
+		share: ShareStep | null;
 	};
 	let tiles = $state<Tile[]>([]);
 	let tileKey = 0;
@@ -310,6 +317,7 @@
 				// A refused file is never looked up either, so it holds no bytes.
 				file: error ? null : file,
 				lookup: { kind: 'idle' },
+				share: null,
 				sentPrivate: false
 			};
 			tiles = [...tiles, tile];
@@ -508,7 +516,16 @@
 		handleFiles(accepted, rejected);
 	}
 
-	async function onArtistCreated(artist: { id: number; name: string }) {
+	async function onArtistCreated({
+		status,
+		refurrerPersonId,
+		...artist
+	}: {
+		id: number;
+		name: string;
+		status?: string;
+		refurrerPersonId?: string | null;
+	}) {
 		// Which button opened the dialog, captured before the seed is cleared
 		// below. The panel's "Add {handle} as a new artist" seeds it; the
 		// standalone "+ Add New Artist" button above the panel does not, and an
@@ -556,6 +573,11 @@
 		// own pick, which the fill never replaces.
 		confirmPossible(tile);
 		tile.lookup = { ...tile.lookup, data: withCreatedArtist(tile.lookup.data, artist, seedHandle) };
+		// Offered for an artist ReFurrer named and this dialog created. One that was
+		// already here has its own Share button in Artists.
+		if (data.registryEnabled && status === 'created' && refurrerPersonId) {
+			tile.share = { artist, status: 'offer', reason: null };
+		}
 		// That swap destroys the button the dialog captured as its opener, so its
 		// onDestroy has nothing connected to restore focus to and the operator
 		// lands on <body> with the next Tab restarting at the top of the page
@@ -578,7 +600,11 @@
 			announcer.say(m.admin_lookup_announce_using({ name: artist.name }));
 			return;
 		}
-		(document.getElementById('lookup-applied-artist') ?? artistSelect)?.focus();
+		(
+			document.getElementById('lookup-applied-artist') ??
+			document.getElementById('lookup-share-artist') ??
+			artistSelect
+		)?.focus();
 	}
 
 	// ---- Artist lookup (SONA-156) -------------------------------------------
@@ -669,6 +695,8 @@
 	// seed so the two are cleared together and can never drift apart.
 	let artistSeed = $state<{
 		handle: string;
+		/** Whom ReFurrer named, when the dialog opens with what it has on them. */
+		person: RefurrerPerson | null;
 		site: LookupSite;
 		linkable: boolean;
 		tileKey: number | null;
@@ -720,6 +748,7 @@
 		const controller = new AbortController();
 		lookupAborts.set(key, controller);
 		tile.lookup = { kind: 'searching' };
+		tile.share = null;
 		tile.sentPrivate = isPrivate;
 		// The fields the last prefill wrote are NOT emptied here. Blanking the
 		// source post URL for the length of the round trip tears down everything
@@ -996,7 +1025,10 @@
 		// saying Sona cleared two fields that have been blank the whole time.
 		if (pendingCleared?.key === key) pendingCleared = null;
 		const tile = tiles.find((t) => t.key === key);
-		if (tile) tile.lookup = { kind: 'idle' };
+		if (tile) {
+			tile.lookup = { kind: 'idle' };
+			tile.share = null;
+		}
 		// `sharedCleared` is NOT dropped here. Cancelling ends the search, but the
 		// two shared fields stay blank, and that record is the only account of why
 		// they are (4.1.3): dropped, the panel collapsed and the sentence went with
@@ -1475,9 +1507,80 @@
 		// reached from the keyboard, and the result the created artist belongs to
 		// is the one that offered the handle, not whichever tile is parent later.
 		artistSeed = seed.handle
-			? { ...seed, tileKey: parentTile?.key ?? null, result: parentTile?.lookup ?? null }
+			? { ...seed, person: null, tileKey: parentTile?.key ?? null, result: parentTile?.lookup ?? null }
 			: null;
 		showNewArtist = true;
+	}
+
+	/** New Artist with what ReFurrer has on the person it named (SONA-244). */
+	function openPersonDialog(person: RefurrerPerson) {
+		artistSeed = {
+			handle: person.name,
+			site: 'FurAffinity',
+			linkable: false,
+			person,
+			tileKey: parentTile?.key ?? null,
+			result: parentTile?.lookup ?? null
+		};
+		showNewArtist = true;
+	}
+
+	/** Save the registry artist to this site and use them for the piece. The
+	 * operator can pick someone else, start another lookup, or move the parent
+	 * while it saves: the artist is in the list either way, and only a page that
+	 * still shows this result takes them as its artist. */
+	async function importArtist(candidate: RegistryCandidate): Promise<boolean> {
+		const tile = parentTile;
+		const result = tile?.lookup;
+		if (!tile || result?.kind !== 'results') return false;
+		const key = tile.key;
+		const held = selectedArtistId;
+		const artist = await importRegistryArtist(candidate);
+		if (!artist) return false;
+		const live = tiles.find((t) => t.key === key);
+		const current = live?.lookup === result;
+		if (live && current) live.lookup = { ...result, data: withCreatedArtist(result.data, artist) };
+		if (current && isParent(key) && selectedArtistId === held) useLookupArtist(artist);
+		else if (!artistList.some((a) => a.id === artist.id)) {
+			artistList = [...artistList, artist].sort((a, b) => a.name.localeCompare(b.name));
+		}
+		return true;
+	}
+
+	/** Try again on the identity check alone. An answer lands only on the result it
+	 * was asked about: a new lookup, a closed panel, or an artist created since
+	 * then replaced that result. */
+	async function askIdentityAgain() {
+		const tile = parentTile;
+		const result = tile?.lookup;
+		if (!tile || result?.kind !== 'results') return;
+		const key = tile.key;
+		const fresh = await withFreshIdentity(result.data);
+		const live = tiles.find((t) => t.key === key);
+		if (fresh && live?.lookup === result) live.lookup = { ...result, data: fresh };
+	}
+
+	/** Send the new artist to the registry's moderators. The panel says how it
+	 * went, or a toast does when the panel has moved on. */
+	async function shareNewArtist() {
+		const tile = parentTile;
+		const step = tile?.share;
+		if (!tile || !step || step.status === 'sending' || step.status === 'sent') return;
+		const { key } = tile;
+		const { artist } = step;
+		tile.share = { artist, status: 'sending', reason: null };
+		const sending = tile.share;
+		const result = await shareArtist(artist.id);
+		const live = tiles.find((t) => t.key === key);
+		const shown = live?.share === sending;
+		if (live && shown) {
+			live.share = result.ok
+				? { artist, status: 'sent', reason: null }
+				: { artist, status: 'failed', reason: result.reason };
+		}
+		if (shown && isParent(key) && appliedArtist?.id === artist.id) return;
+		if (result.ok) toast.success(m.admin_lookup_share_sent({ name: artist.name }));
+		else toast.error(m.admin_lookup_share_failed({ name: artist.name }));
 	}
 
 	async function addAsVariant(clash: Pick<SourceClash, 'imageId' | 'title'>) {
@@ -1516,7 +1619,10 @@
 	 * and focus return survives only because an event has no `focus` property. */
 	function closeSharedLookup(options: { focus?: boolean } = {}) {
 		const tile = parentTile;
-		if (tile) tile.lookup = { kind: 'idle' };
+		if (tile) {
+			tile.lookup = { kind: 'idle' };
+			tile.share = null;
+		}
 		// And the record of what that lookup emptied: the idle arm draws it, so a
 		// record left standing kept the panel open as a bordered card holding the
 		// sentence after the operator asked for it to go (SONA-220).
@@ -2110,6 +2216,11 @@
 				onuseartist={useLookupArtist}
 				onaddnew={openLookupDialog}
 				onaddvariant={addAsVariant}
+				share={parentTile?.share ?? null}
+				onshare={shareNewArtist}
+				onimport={importArtist}
+				onaddperson={openPersonDialog}
+				onaskagain={askIdentityAgain}
 			/>
 		{/if}
 	</fieldset>
@@ -2284,13 +2395,20 @@
 	<NewArtistDialog
 		registryEnabled={data.registryEnabled}
 		initialName={artistSeed?.handle ?? ''}
-		initialSocials={artistSeed && artistSeed.linkable
-			? {
-					[seedColumn(artistSeed.site)]: profileUrlFor(artistSeed.site, artistSeed.handle) ?? ''
-				}
-			: undefined}
-		prefillSource={artistSeed ? 'lookup' : undefined}
-		prefillSite={artistSeed && artistSeed.linkable ? siteLabel(artistSeed.site) : ''}
+		initialSocials={artistSeed?.person
+			? artistSeed.person.prefill
+			: artistSeed && artistSeed.linkable
+				? {
+						[seedColumn(artistSeed.site)]: profileUrlFor(artistSeed.site, artistSeed.handle) ?? ''
+					}
+				: undefined}
+		prefillSource={artistSeed?.person ? 'refurrer' : artistSeed ? 'lookup' : undefined}
+		prefillSite={artistSeed?.person
+			? filledSites(artistSeed.person.prefill)
+			: artistSeed && artistSeed.linkable
+				? siteLabel(artistSeed.site)
+				: ''}
+		refurrerPerson={artistSeed?.person ?? null}
 		oncreated={onArtistCreated}
 		oncancel={() => { showNewArtist = false; artistSeed = null; }}
 	/>

@@ -53,12 +53,16 @@
 		type LookupEdited,
 		type LookupFields,
 		type LookupMatch,
+		type LookupResponse,
 		type LookupSite,
 		type LookupState,
 		type NewArtistSeed,
 		type SeedEdited,
 		type SourceClash
 	} from '$lib/artist-lookup';
+	import { choiceKey } from '$lib/artist-identity-client';
+	import { choiceMeta, identityView, type ShareStep } from '$lib/artist-identity-view';
+	import type { RefurrerPerson, RegistryCandidate } from '$lib/artist-identity';
 
 	interface Props {
 		lookup: LookupState;
@@ -107,6 +111,19 @@
 		onuseartist: (artist: { id: number; name: string }) => void;
 		onaddnew: (seed: { handle: string; site: LookupSite; linkable: boolean }) => void;
 		onaddvariant: (clash: SourceClash) => void;
+		/** What an inline form holds from ReFurrer, said in place of the seeded
+		 * sentence. Edit page only. */
+		personLine?: string;
+		/** Sharing the artist just created from this result. Upload page only. */
+		share?: ShareStep | null;
+		onshare?: () => Promise<void>;
+		/** Save a registry artist to this site and use them. Resolves to false when
+		 * that failed, and never rejects. */
+		onimport: (artist: RegistryCandidate) => Promise<boolean>;
+		/** Start a new artist from the person ReFurrer named. */
+		onaddperson: (person: RefurrerPerson) => void;
+		/** Ask who drew the post again, without sending the image. Never rejects. */
+		onaskagain: () => Promise<void>;
 	}
 
 	let {
@@ -128,7 +145,13 @@
 		oncancel,
 		onuseartist,
 		onaddnew,
-		onaddvariant
+		onaddvariant,
+		personLine = '',
+		share = null,
+		onshare,
+		onimport,
+		onaddperson,
+		onaskagain
 	}: Props = $props();
 
 	const data = $derived(lookup.kind === 'results' ? lookup.data : null);
@@ -145,6 +168,14 @@
 	const crossSite = $derived(data ? isCrossSiteAmbiguity(data) : false);
 	const nameHits = $derived(data ? nameMatchArtists(data) : []);
 	const clash = $derived(data?.sourceClash ?? null);
+	// Who drew the post, where the artist list had no answer (SONA-244). Null
+	// leaves everything below as it reads without one.
+	const identity = $derived(data ? identityView(data) : null);
+	const finding = $derived(identity?.finding ?? null);
+	const choices = $derived(finding?.kind === 'choose' ? finding.choices : []);
+	const credits = $derived(data?.identity?.credits === true);
+	// Only while the select still holds that artist: the step says they are set.
+	const shareStep = $derived(share && appliedArtist?.id === share.artist.id ? share : null);
 	// Under a clash the post the endpoint checked is the prefill row: the
 	// confident one, or the possible one once its offer is accepted. It sits with
 	// the piece it is already the source of; any other post goes under its own
@@ -260,7 +291,11 @@
 	// "Use {name}", with nothing saying what pressing it does. The one candidate,
 	// or the known artist a possible match offers.
 	const hintArtist = $derived(
-		outcome === 'existing' ? (candidates[0] ?? null) : (possible?.artist ?? null)
+		outcome === 'existing'
+			? (candidates[0] ?? null)
+			: finding?.kind === 'local'
+				? finding.artist
+				: (possible?.artist ?? null)
 	);
 	const artistHintShown = $derived(editMode && !appliedArtist && !!hintArtist);
 	// "{artist} · {w} x {h} · {n} variants", with any part dropped when the row
@@ -287,9 +322,14 @@
 	// exactly one, and the click that applies it is still the operator's.
 	const credited = $derived(data ? creditedPicks(data) : []);
 	let pickedCredit = $state('');
+	// The registry's artists and ReFurrer's, when the operator has to say which.
+	// It opens on nobody: neither service is sure.
+	let pickedKey = $state('');
+	const pickedChoice = $derived(choices.find((x) => choiceKey(x) === pickedKey) ?? null);
 	$effect(() => {
 		void data;
 		picked = '';
+		pickedKey = '';
 		const picks = data ? creditedPicks(data) : [];
 		// An artist the operator just created from this list is the pick: the
 		// result changed under them, and the list must not fall back to nothing.
@@ -333,6 +373,60 @@
 		if (active && active !== document.body) return;
 		panelEl?.querySelector<HTMLButtonElement>('[data-lookup-close]')?.focus();
 	});
+
+	// The result each request is out for, not a flag: the panel can move on to
+	// another file's result, which has nothing running.
+	let asking = $state.raw<LookupResponse | null>(null);
+	let importing = $state.raw<LookupResponse | null>(null);
+	let importFailed = $state.raw<LookupResponse | null>(null);
+	const isAsking = $derived(!!data && asking === data);
+	const isImporting = $derived(!!data && importing === data);
+
+	/** Put focus back once a request replaced the button that sent it. Focus the
+	 * operator moved somewhere else stays there (2.4.3). */
+	async function keepFocus() {
+		await tick();
+		const active = document.activeElement;
+		if (active && active !== document.body) return;
+		(
+			document.getElementById('lookup-applied-artist') ??
+			panelEl?.querySelector<HTMLButtonElement>('[data-lookup-close]')
+		)?.focus();
+	}
+
+	async function askAgain() {
+		const asked = data;
+		if (!asked || asking === asked) return;
+		asking = asked;
+		await onaskagain();
+		if (asking === asked) asking = null;
+		await keepFocus();
+	}
+
+	async function importArtist(artist: RegistryCandidate) {
+		const from = data;
+		if (!from || importing === from) return;
+		importing = from;
+		importFailed = null;
+		const saved = await onimport(artist);
+		if (importing === from) importing = null;
+		if (!saved) importFailed = from;
+		await keepFocus();
+	}
+
+	async function useChoice() {
+		if (pickedChoice?.kind === 'registry') await importArtist(pickedChoice.artist);
+		else if (pickedChoice?.local) {
+			onuseartist({ id: pickedChoice.local.id, name: pickedChoice.local.name });
+			await keepFocus();
+		} else if (pickedChoice) onaddperson(pickedChoice.person);
+	}
+
+	async function shareArtist() {
+		if (share?.status === 'sending') return;
+		await onshare?.();
+		await keepFocus();
+	}
 
 	/** The metadata line under a result row, with unknown segments dropped
 	 * rather than spelled out as blanks. Each part is drawn unbroken, so a
@@ -507,6 +601,19 @@
 						{/if}
 						{#if unchecked}
 							<p class="lookup-partial-lead">{m.admin_lookup_possible_unchecked()}</p>
+						{/if}
+					</div>
+				{/if}
+
+				<!-- What the identity check couldn't find out, in the same place. -->
+				{#if identity?.notices.length}
+					<div class="lookup-partial">
+						{#each identity.notices as notice (notice.lead)}
+							<p class="lookup-partial-lead">{notice.lead}</p>
+							{#if notice.rest && !isAsking}<p class="lookup-partial-rest">{notice.rest}</p>{/if}
+						{/each}
+						{#if isAsking}
+							<p class="lookup-partial-rest">{m.admin_lookup_identity_asking()}</p>
 						{/if}
 					</div>
 				{/if}
@@ -693,7 +800,84 @@
 						{@render creditedPick()}
 					{/if}
 				{:else}
-					{#if outcome === 'existing'}
+					{#if shareStep}
+						<p class="outcome">
+							<Check size={14} aria-hidden="true" />
+							{m.admin_lookup_share_saved({ name: shareStep.artist.name })}
+						</p>
+						{#if shareStep.status === 'sent'}
+							<p class="lookup-status lookup-said">
+								{m.admin_lookup_share_sent({ name: shareStep.artist.name })}
+							</p>
+						{:else}
+							{#if shareStep.status === 'failed'}
+								<p class="lookup-status lookup-warn">
+									{m.admin_lookup_share_failed({ name: shareStep.artist.name })}
+								</p>
+								{#if shareStep.reason}
+									<p class="lookup-status">
+										{m.admin_lookup_share_failed_reason({ reason: shareStep.reason })}
+									</p>
+								{/if}
+							{/if}
+							<p class="lookup-status lookup-said">
+								{m.admin_lookup_share_body({ name: shareStep.artist.name })}
+							</p>
+							<!-- A new tab: this page holds an unsaved upload. -->
+							<p class="lookup-status">
+								{m.admin_lookup_share_later_before()}<a
+									class="link"
+									href="/admin/artists"
+									target="_blank"
+									rel="noopener noreferrer"
+									>{m.admin_nav_artists()}<span class="sr-only"
+										>{' '}{m.link_opens_new_tab()}</span
+									></a
+								>{m.admin_lookup_share_later_after()}
+							</p>
+						{/if}
+					{:else if identity?.text}
+						<p class="outcome">
+							{#if finding?.kind === 'registry' || finding?.kind === 'local'}
+								<Check size={14} aria-hidden="true" />
+							{:else}
+								<Info size={14} aria-hidden="true" />
+							{/if}
+							{identity.text}
+						</p>
+						{#if choices.length}
+							<fieldset class="pick-list">
+								<legend class="sr-only">{m.admin_lookup_which_one()}</legend>
+								{#each choices as choice (choiceKey(choice))}
+									<label class="pick-row stacked">
+										<input
+											type="radio"
+											name="lookup-identity-pick"
+											value={choiceKey(choice)}
+											bind:group={pickedKey}
+										/>
+										<span class="pick-who">
+											<span>{choice.kind === 'registry' ? choice.artist.name : choice.person.name}</span>
+											<span class="pick-meta">{choiceMeta(choice, credits)}</span>
+										</span>
+									</label>
+								{/each}
+							</fieldset>
+						{/if}
+						{#each identity.people as person (person.id)}
+							<p class="lookup-status">
+								<a class="match-link" href={person.url} target="_blank" rel="noopener noreferrer"
+									>{m.admin_lookup_identity_view_person({ name: person.name })}<ExternalLink
+										size={12}
+										aria-hidden="true"
+									/><span class="sr-only">{' '}{m.link_opens_new_tab()}</span></a
+								>
+							</p>
+						{/each}
+						{#if importFailed === data}
+							<p class="lookup-status lookup-warn">{m.admin_lookup_identity_import_failed()}</p>
+						{/if}
+					{:else if outcome === 'existing'}
 						<p class="outcome">
 							<Check size={14} aria-hidden="true" />
 							{existingText}
@@ -793,7 +977,9 @@
 
 				<!-- The seed obeys the same never-overwrite rule as the two fields
 				     above, so the sentence names only what it actually wrote. -->
-				{#if seedKind !== 'none' && prefill}
+				{#if personLine}
+					<p class="lookup-status">{personLine}</p>
+				{:else if seedKind !== 'none' && prefill}
 					<p class="lookup-status">
 						{#if seedKind === 'both'}
 							{m.admin_lookup_status_seed_both({ site: siteLabel(prefill.site) })}
@@ -1023,6 +1209,63 @@
 						     no name-match callout to explain an offer here. -->
 						{@render useArtistAction(nameHits[0], false)}
 					{/if}
+				{:else if shareStep}
+					{#if shareStep.status !== 'sent'}
+						<!-- aria-disabled, not disabled: focus stays on it while it sends. -->
+						<button
+							type="button"
+							class="btn btn-secondary"
+							id="lookup-share-artist"
+							aria-disabled={shareStep.status === 'sending'}
+							onclick={shareArtist}
+						>
+							{shareStep.status === 'sending'
+								? m.admin_lookup_share_sending()
+								: m.admin_lookup_share_action()}
+						</button>
+					{/if}
+				{:else if finding?.kind === 'registry'}
+					{@const artist = finding.artist}
+					<button
+						type="button"
+						class="btn btn-primary"
+						aria-disabled={isImporting}
+						onclick={() => importArtist(artist)}
+					>
+						{isImporting
+							? m.admin_registry_importing()
+							: m.admin_lookup_identity_import({ name: artist.name })}
+					</button>
+				{:else if finding?.kind === 'local'}
+					{@render useArtistAction(finding.artist, true)}
+				{:else if finding?.kind === 'new'}
+					{@const person = finding.person}
+					<button type="button" class="btn btn-primary" onclick={() => onaddperson(person)}>
+						{m.admin_lookup_add_new({ handle: person.name })}
+					</button>
+				{:else if finding?.kind === 'choose'}
+					{@const saved = pickedChoice?.kind === 'person' ? pickedChoice.local : null}
+					{#if saved && appliedArtist?.id === saved.id}
+						<button
+							type="button"
+							class="btn btn-secondary applied"
+							id="lookup-applied-artist"
+							onclick={useChoice}
+						>
+							<Check size={14} aria-hidden="true" />
+							{m.admin_lookup_using_artist({ name: saved.name })}
+						</button>
+					{:else}
+						<button
+							type="button"
+							class="btn btn-primary"
+							disabled={!pickedChoice}
+							aria-disabled={isImporting || undefined}
+							onclick={useChoice}
+						>
+							{isImporting ? m.admin_registry_importing() : m.admin_lookup_use_selected()}
+						</button>
+					{/if}
 				{:else if outcome === 'existing' && candidates[0]}
 					{@render useArtistAction(candidates[0], true)}
 					{#if otherPoster}
@@ -1102,11 +1345,16 @@
 				     rows that did come back allow. -->
 				<!-- An offer the gallery check missed can come back on a second send
 				     too, through the same one Try again. -->
-				{#if unanswered?.service === 'fuzzysearch' && unanswered.reason === 'key_refused'}
+				{#if identity?.settings || (unanswered?.service === 'fuzzysearch' && unanswered.reason === 'key_refused')}
 					{@render openSettings()}
 				{/if}
+				<!-- One Try again. A whole new lookup asks who drew the post too. -->
 				{#if unansweredRetry || unchecked}
 					<button type="button" class="btn btn-secondary" onclick={retry}>{m.admin_lookup_try_again()}</button>
+				{:else if identity?.retry}
+					<button type="button" class="btn btn-secondary" aria-disabled={isAsking} onclick={askAgain}
+						>{m.admin_lookup_try_again()}</button
+					>
 				{/if}
 				<button type="button" class="btn btn-secondary" data-lookup-close onclick={() => onclose()}>{m.admin_lookup_close()}</button>
 			{/if}
@@ -1171,6 +1419,14 @@
 	   consider rather than as something that happened. */
 	.lookup-emptied {
 		color: var(--foreground);
+	}
+	/* Something that happened, or that the operator needs to decide, next to the
+	   muted lines of advice. */
+	.lookup-said {
+		color: var(--foreground);
+	}
+	.lookup-warn {
+		color: var(--status-warn);
 	}
 	/* On the no-match and failed arms it lands under the lead that explains the
 	   result: a change of subject and of size, 14px to 13px. On the searching
@@ -1397,6 +1653,19 @@
 		gap: 8px;
 		font-size: 14px;
 	}
+	/* Where the row's small print is long, it goes under the name. */
+	.pick-row.stacked {
+		align-items: flex-start;
+	}
+	.pick-row.stacked input {
+		margin-top: 3px;
+	}
+	.pick-who {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
 	.pick-meta {
 		font-size: 12px;
 		color: var(--muted-foreground);
@@ -1422,7 +1691,8 @@
 	/* "Use selected artist" is disabled until a radio is picked, and a
 	   full-strength primary button that does nothing reads as broken. Same
 	   pattern as .form-actions button:disabled on the upload page. */
-	.lookup-actions button:disabled {
+	.lookup-actions button:disabled,
+	.lookup-actions button[aria-disabled='true'] {
 		opacity: 0.5;
 		cursor: not-allowed;
 	}

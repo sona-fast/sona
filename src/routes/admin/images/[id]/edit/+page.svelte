@@ -35,8 +35,13 @@
 		type LookupSite,
 		type LookupState,
 		type NewArtistSeed,
-		type SourceClash
+		type SourceClash,
+		withCreatedArtist,
+		withFreshIdentity
 	} from '$lib/artist-lookup';
+	import { importRegistryArtist } from '$lib/artist-identity-actions';
+	import { refurrerGuessLine, stillThatPerson } from '$lib/artist-identity-view';
+	import type { RefurrerPerson, RegistryCandidate } from '$lib/artist-identity';
 
 	let { data, form } = $props();
 
@@ -189,6 +194,34 @@
 		profileUrl:
 			lookupSeeded.profileUrl !== undefined && !twitterTagged && !furaffinityTagged && !blueskyTagged
 	});
+	// Whom ReFurrer named, once their name and links went into the inline form
+	// (SONA-244). Their ID is saved with the new artist while the form still
+	// describes them.
+	let formPerson = $state<RefurrerPerson | null>(null);
+	const refurrerPersonId = $derived(
+		formPerson &&
+			stillThatPerson(formPerson, {
+				name: artistName,
+				twitter: newTwitter,
+				bluesky: newBluesky,
+				furaffinity: newFuraffinity
+			})
+			? formPerson.id
+			: null
+	);
+	// What the form still holds from them, for the panel's status line.
+	const personLine = $derived.by(() => {
+		if (!formPerson) return '';
+		const { name, prefill } = formPerson;
+		const held = (tagged: boolean, value: string, filled?: string) =>
+			tagged && value === filled ? filled : undefined;
+		return refurrerGuessLine({
+			name: nameTagged && artistName === name,
+			twitter: held(twitterTagged, newTwitter, prefill.twitter),
+			bluesky: held(blueskyTagged, newBluesky, prefill.bluesky),
+			furaffinity: held(furaffinityTagged, newFuraffinity, prefill.furaffinity)
+		});
+	});
 	let lookupAbort: AbortController | null = null;
 	// The artist select sits above the panel and the panel's own status region
 	// does not change when an artist is applied, so this is the only thing that
@@ -230,6 +263,7 @@
 		lookup = { kind: 'idle' };
 		lookupFilled = {};
 		lookupSeeded = {};
+		formPerson = null;
 		sourcePostUrl = data.image.sourcePostUrl || '';
 		commissionedAt = data.image.commissionedAt || '';
 		selectedArtistId = data.image.artistId ?? '';
@@ -329,6 +363,7 @@
 		blueskyTagged = false;
 		lookupFilled = {};
 		lookupSeeded = {};
+		formPerson = null;
 		lookupCleared = {};
 		sourceTypedIn = false;
 		dateTypedIn = false;
@@ -502,6 +537,64 @@
 		// merged record, which survives a click that wrote nothing and would
 		// therefore report the first click's work as this one's.
 		return seed;
+	}
+
+	/** The inline form with what ReFurrer has on the person it named (SONA-244).
+	 * The same rule: only what is empty, or what a lookup filled and nobody has
+	 * edited since, because this is the later answer about the same post. */
+	function addPerson(person: RefurrerPerson) {
+		artistMode = 'new';
+		const { twitter, bluesky, furaffinity } = person.prefill;
+		const free = (value: string, tagged: boolean) => tagged || value.trim() === '';
+		let wrote = false;
+		if (free(artistName, nameTagged)) {
+			artistName = person.name;
+			nameTagged = wrote = true;
+		}
+		if (twitter && free(newTwitter, twitterTagged)) {
+			newTwitter = twitter;
+			twitterTagged = wrote = true;
+		}
+		if (bluesky && free(newBluesky, blueskyTagged)) {
+			newBluesky = bluesky;
+			blueskyTagged = wrote = true;
+		}
+		if (furaffinity && free(newFuraffinity, furaffinityTagged)) {
+			newFuraffinity = furaffinity;
+			furaffinityTagged = wrote = true;
+		}
+		// The panel's line about this person replaces the one about the poster.
+		lookupSeeded = {};
+		formPerson = person;
+		// The panel's status line reports what was filled.
+		if (!wrote) announcer.say(m.admin_lookup_announce_seed_kept());
+	}
+
+	/** Save the registry artist to this site and use them for the piece, unless the
+	 * page has moved on to another result, artist, or image while it saved. */
+	async function importArtist(candidate: RegistryCandidate): Promise<boolean> {
+		const result = lookup;
+		if (result.kind !== 'results') return false;
+		const held = selectedArtistId;
+		const mode = artistMode;
+		const artist = await importRegistryArtist(candidate);
+		if (!artist) return false;
+		const current = lookup === result;
+		if (current) lookup = { ...result, data: withCreatedArtist(result.data, artist) };
+		if (current && selectedArtistId === held && artistMode === mode) useLookupArtist(artist);
+		else if (!artistList.some((a) => a.id === artist.id)) {
+			artistList = [...artistList, artist].sort((a, b) => a.name.localeCompare(b.name));
+		}
+		return true;
+	}
+
+	/** Try again on the identity check alone. An answer lands only on the result it
+	 * was asked about. */
+	async function askIdentityAgain() {
+		const result = lookup;
+		if (result.kind !== 'results') return;
+		const fresh = await withFreshIdentity(result.data);
+		if (fresh && lookup === result) lookup = { ...result, data: fresh };
 	}
 
 	/** "Use {name}" or "Add {handle} as a new artist" on a possible match is the
@@ -797,6 +890,10 @@
 							}
 						}}
 						onaddvariant={addAsVariant}
+						personLine={artistMode === 'new' ? personLine : ''}
+						onimport={importArtist}
+						onaddperson={addPerson}
+						onaskagain={askIdentityAgain}
 					/>
 				{/if}
 
@@ -812,6 +909,9 @@
 					</label>
 				{:else}
 					<input type="hidden" name="artistId" value="new" />
+					{#if refurrerPersonId}
+						<input type="hidden" name="refurrerPersonId" value={refurrerPersonId} />
+					{/if}
 					<!-- Same shape as the commissioned-date and source-URL fields: the
 					     label wraps its own text, the "From lookup" tag is a sibling
 					     reached through aria-describedby (SONA-220), and typing in the
