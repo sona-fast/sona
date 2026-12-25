@@ -34,13 +34,23 @@ export async function importRegistryArtist(
 	}
 }
 
-export type ShareResult = { ok: true } | { ok: false; reason: string | null };
+export type ShareResult = { ok: true } | { ok: false; reason: string | null; confirmPrivate: boolean };
+
+/** The same limit New Artist puts on a refusal: the text can be the registry's. */
+const REASON_MAX = 300;
 
 /** Send an artist to the registry's moderators, through the same action as the
- * Share button in Artists. `reason` is what the action said, where it said why. */
-export async function shareArtist(id: number, fetchFn: typeof fetch = fetch): Promise<ShareResult> {
+ * Share button in Artists. `reason` is what the action said, where it said why. The
+ * action asks before it shares an artist marked Keep private: `confirmPrivate`
+ * comes back true, and passing it in is the owner's yes. */
+export async function shareArtist(
+	id: number,
+	confirmPrivate = false,
+	fetchFn: typeof fetch = fetch
+): Promise<ShareResult> {
 	const body = new FormData();
 	body.append('id', String(id));
+	if (confirmPrivate) body.append('confirmPrivate', '1');
 	try {
 		const res = await fetchFn('/admin/artists?/submitToRegistry', {
 			method: 'POST',
@@ -49,9 +59,13 @@ export async function shareArtist(id: number, fetchFn: typeof fetch = fetch): Pr
 		});
 		const result = deserialize(await res.text());
 		if (result.type === 'success') return { ok: true };
-		const reason = result.type === 'failure' ? result.data?.error : null;
-		return { ok: false, reason: isText(reason) ? reason : null };
+		const data = result.type === 'failure' ? result.data : null;
+		return {
+			ok: false,
+			reason: isText(data?.error) ? data.error.slice(0, REASON_MAX) : null,
+			confirmPrivate: data?.confirmPrivate === true
+		};
 	} catch {
-		return { ok: false, reason: null };
+		return { ok: false, reason: null, confirmPrivate: false };
 	}
 }

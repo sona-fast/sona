@@ -21,6 +21,7 @@ import type {
 	IdentityAnswer,
 	IdentityChoice,
 	IdentityFinding,
+	LocalArtist,
 	RefurrerPerson,
 	ShownAccount
 } from './artist-identity';
@@ -33,7 +34,8 @@ export interface IdentityNotice {
 /** Sharing a new artist with the registry, offered once they are saved. */
 export interface ShareStep {
 	artist: { id: number; name: string };
-	status: 'offer' | 'sending' | 'sent' | 'failed';
+	/** `confirm`: the artist was marked Keep private since, so the owner is asked. */
+	status: 'offer' | 'sending' | 'sent' | 'failed' | 'confirm';
 	/** Why it failed, where the site or the registry said. */
 	reason: string | null;
 }
@@ -63,7 +65,7 @@ function offered(answer: IdentityAnswer, mayAdd: boolean): IdentityFinding {
 	if (mayAdd) return finding;
 	if (finding.kind === 'new') return { kind: 'none', similar: null };
 	if (finding.kind !== 'choose') return finding;
-	const choices = finding.choices.filter((x) => x.kind === 'registry' || x.local !== null);
+	const choices = finding.choices.filter((x) => x.kind !== 'person' || x.local !== null);
 	return choices.length ? { ...finding, choices } : { kind: 'none', similar: null };
 }
 
@@ -77,6 +79,9 @@ function askedLine(answer: IdentityAnswer, handle: string): string {
 function chooseLine(finding: Extract<IdentityFinding, { kind: 'choose' }>, credits: boolean): string {
 	const check = m.admin_lookup_identity_check_post();
 	if (finding.why === 'several') {
+		// A saved artist nothing is said about: naming ReFurrer's people beside them
+		// would tell the owner whose account it is.
+		if (finding.choices.some((x) => x.kind === 'local')) return join(m.admin_lookup_identity_several_open(), check);
 		return join(credits ? m.admin_lookup_identity_several_credits() : m.admin_lookup_identity_several_account(), check);
 	}
 	const registry = finding.choices.filter((x) => x.kind === 'registry');
@@ -158,9 +163,16 @@ export function identityView(data: LookupResponse): IdentityView | null {
 	const { credits } = answer;
 
 	const notices: IdentityNotice[] = [];
-	// Any other finding already says the registry didn't answer, in askedLine.
-	if (answer.registry === 'failed' && finding.kind === 'none') {
-		notices.push({ lead: m.admin_lookup_identity_registry_failed(), rest: '' });
+	// One failed search is enough for `failed`, so the answer can still hold an
+	// artist from the registry. A person ReFurrer named has it in askedLine.
+	const failed = answer.registry === 'failed';
+	if (failed && (finding.kind === 'none' || finding.kind === 'choose')) {
+		const someFound =
+			finding.kind === 'none' ? !!finding.similar : finding.choices.some((x) => x.kind === 'registry');
+		notices.push({
+			lead: someFound ? m.admin_lookup_identity_registry_partial() : m.admin_lookup_identity_registry_failed(),
+			rest: ''
+		});
 	}
 	const refurrer = refurrerNotice(answer);
 	if (refurrer) notices.push(refurrer);
@@ -179,8 +191,14 @@ export function identityView(data: LookupResponse): IdentityView | null {
 		case 'local': {
 			const { name } = finding.artist;
 			const { person } = finding;
-			if (!person) text = m.admin_lookup_identity_local_registry({ name, site });
-			else {
+			// With no person, either the registry tied the artist to the post or
+			// ReFurrer did through an account the panel mustn't mention.
+			if (!person) {
+				text =
+					answer.refurrer === 'answered'
+						? m.admin_lookup_identity_local_match({ name })
+						: m.admin_lookup_identity_local_registry({ name, site });
+			} else {
 				const line = !credits
 					? m.admin_lookup_identity_local_account({ name })
 					: person.account
@@ -218,7 +236,7 @@ export function identityView(data: LookupResponse): IdentityView | null {
 		finding,
 		text,
 		notices,
-		retry: notices.length > 0,
+		retry: notices.length > 0 || (failed && finding.kind === 'new'),
 		settings: answer.refurrer === 'key_refused' || answer.refurrer === 'no_permission',
 		people
 	};
@@ -228,8 +246,15 @@ function accountLine(account: ShownAccount | null): string {
 	return account ? m.admin_lookup_match_line({ handles: account.handle, site: account.site }) : '';
 }
 
+/** The artist a row stands for when they are already in the list. */
+export function choiceLocal(choice: IdentityChoice | null): LocalArtist | null {
+	if (choice?.kind === 'local') return choice.artist;
+	return choice?.kind === 'person' ? choice.local : null;
+}
+
 /** The small print under one row of "Which one?". */
 export function choiceMeta(choice: IdentityChoice, credits: boolean): string {
+	if (choice.kind === 'local') return m.admin_lookup_identity_row_saved();
 	const parts =
 		choice.kind === 'registry'
 			? [m.admin_lookup_identity_row_registry(), accountLine(choice.artist.account)]

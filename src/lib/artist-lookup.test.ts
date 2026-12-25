@@ -3480,6 +3480,9 @@ describe('the identity check', () => {
 	it("sends the account the operator's own post credits", () => {
 		const own = match({ site: 'Bluesky', handles: ['inkfox.example'], creditedDids: ['did:plc:a'] });
 		expect(identityRequest(response({ matches: [own] }))?.creditedDids).toEqual(['did:plc:a']);
+		// The endpoint refuses an empty list.
+		const none = match({ creditedDids: [] });
+		expect(identityRequest(response({ matches: [none] }))).not.toHaveProperty('creditedDids');
 	});
 
 	it('leaves the result as it is when the check fails', async () => {

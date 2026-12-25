@@ -959,7 +959,9 @@ export function identityRequest(data: LookupResponse): IdentityRequest | null {
 		site: match.site,
 		siteId: match.siteId,
 		handles: match.handles,
-		...(match.creditedDids ? { creditedDids: match.creditedDids } : {})
+		// Exactly one, or none: several were ruled out above, and the endpoint
+		// refuses an empty list.
+		...(isCredited(match) ? { creditedDids: match.creditedDids } : {})
 	};
 }
 

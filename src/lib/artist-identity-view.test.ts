@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { IdentityAnswer, IdentityFinding, RefurrerPerson, RegistryCandidate } from './artist-identity';
-import { choiceMeta, filledSites, identityView, refurrerGuessLine, stillThatPerson } from './artist-identity-view';
+import { choiceLocal, choiceMeta, filledSites, identityView, refurrerGuessLine, stillThatPerson } from './artist-identity-view';
 import type { LookupMatch, LookupResponse } from './artist-lookup';
 
 const PERSON: RefurrerPerson = {
@@ -157,6 +157,29 @@ describe('identityView: what it may say', () => {
 		expect(failed?.notices[0].lead).toContain("The shared registry didn't answer");
 	});
 
+	it('says the registry answered in part when it failed but still named someone', () => {
+		for (const finding of [
+			{ kind: 'none', similar: 'Inkfoxart' },
+			{ kind: 'choose', why: 'incomparable', choices: [{ kind: 'registry', artist: ARTIST }] }
+		] satisfies IdentityFinding[]) {
+			const view = identityView(result(finding, { registry: 'failed' }));
+			expect(view?.notices.map((n) => n.lead)).toEqual([
+				"The shared registry didn't answer every search, so it may have a closer match."
+			]);
+			expect(view?.text).toContain('Inkfoxart');
+			expect(view?.retry).toBe(true);
+		}
+		// A person ReFurrer named can still turn out to be in the registry.
+		expect(identityView(result({ kind: 'new', person: PERSON }, { registry: 'failed' }))?.retry).toBe(true);
+	});
+
+	it("doesn't say ReFurrer was checked for the operator's own post", () => {
+		const own = { ...BLUESKY, creditedDids: ['did:plc:a'] };
+		const view = identityView(result(NONE, { refurrer: 'not_asked', credits: false }, own));
+		expect(view?.text).toBe('The shared registry has no match for poster.example.');
+		expect(view?.notices).toEqual([]);
+	});
+
 	it('never mentions ReFurrer to a site without a key', () => {
 		const view = identityView(result(NONE, { refurrer: 'off' }));
 		expect(view?.text).toBe('The shared registry has no match for inkfoxart.');
@@ -178,6 +201,32 @@ describe('identityView: what it may say', () => {
 	it('names a similar registry artist without tying them to the post', () => {
 		expect(identityView(result({ kind: 'none', similar: 'Inkfoxart' }, { refurrer: 'unavailable' }))?.text).toBe(
 			"The shared registry has an artist with a similar name, Inkfoxart, but Sona couldn't check them against this post."
+		);
+	});
+
+	it('names only the saved artist when the server says nothing about the person', () => {
+		for (const credits of [true, false]) {
+			const saved = { ...LOCAL, name: 'Thistle' };
+			const alone = identityView(result({ kind: 'local', artist: saved, person: null }, { credits }));
+			expect(alone?.text).toBe("ReFurrer's answer matches Thistle, who is in your artist list.");
+			expect(alone?.people).toEqual([]);
+
+			const row = { kind: 'local', artist: saved } as const;
+			const choices = [row, { kind: 'person', person: PERSON, local: null } as const];
+			const several = identityView(result({ kind: 'choose', why: 'several', choices }, { credits }));
+			expect(several?.text).toBe('More than one artist could match this post. Check the post before you pick one.');
+			expect(several?.people).toEqual([PERSON]);
+			expect(choiceMeta(row, credits)).toBe('In your artist list');
+			expect(choiceLocal(row)).toEqual(saved);
+		}
+	});
+
+	it('still credits the registry for a saved artist it tied to the post', () => {
+		const view = identityView(
+			result({ kind: 'local', artist: LOCAL, person: null }, { refurrer: 'not_asked', ...poster }, FA)
+		);
+		expect(view?.text).toBe(
+			'The shared registry says this FurAffinity account belongs to Inkfox, who is in your artist list.'
 		);
 	});
 

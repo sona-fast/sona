@@ -61,7 +61,7 @@
 		type SourceClash
 	} from '$lib/artist-lookup';
 	import { choiceKey } from '$lib/artist-identity-client';
-	import { choiceMeta, identityView, type ShareStep } from '$lib/artist-identity-view';
+	import { choiceLocal, choiceMeta, identityView, type ShareStep } from '$lib/artist-identity-view';
 	import type { RefurrerPerson, RegistryCandidate } from '$lib/artist-identity';
 
 	interface Props {
@@ -326,6 +326,7 @@
 	// It opens on nobody: neither service is sure.
 	let pickedKey = $state('');
 	const pickedChoice = $derived(choices.find((x) => choiceKey(x) === pickedKey) ?? null);
+	const pickedSaved = $derived(choiceLocal(pickedChoice));
 	$effect(() => {
 		void data;
 		picked = '';
@@ -416,10 +417,10 @@
 
 	async function useChoice() {
 		if (pickedChoice?.kind === 'registry') await importArtist(pickedChoice.artist);
-		else if (pickedChoice?.local) {
-			onuseartist({ id: pickedChoice.local.id, name: pickedChoice.local.name });
+		else if (pickedSaved) {
+			onuseartist({ id: pickedSaved.id, name: pickedSaved.name });
 			await keepFocus();
-		} else if (pickedChoice) onaddperson(pickedChoice.person);
+		} else if (pickedChoice?.kind === 'person') onaddperson(pickedChoice.person);
 	}
 
 	async function shareArtist() {
@@ -810,7 +811,9 @@
 								{m.admin_lookup_share_sent({ name: shareStep.artist.name })}
 							</p>
 						{:else}
-							{#if shareStep.status === 'failed'}
+							{#if shareStep.status === 'confirm'}
+								<p class="lookup-status lookup-warn">{m.admin_artists_share_private_message()}</p>
+							{:else if shareStep.status === 'failed'}
 								<p class="lookup-status lookup-warn">
 									{m.admin_lookup_share_failed({ name: shareStep.artist.name })}
 								</p>
@@ -857,7 +860,7 @@
 											bind:group={pickedKey}
 										/>
 										<span class="pick-who">
-											<span>{choice.kind === 'registry' ? choice.artist.name : choice.person.name}</span>
+											<span>{choice.kind === 'person' ? choice.person.name : choice.artist.name}</span>
 											<span class="pick-meta">{choiceMeta(choice, credits)}</span>
 										</span>
 									</label>
@@ -1221,7 +1224,9 @@
 						>
 							{shareStep.status === 'sending'
 								? m.admin_lookup_share_sending()
-								: m.admin_lookup_share_action()}
+								: shareStep.status === 'confirm'
+									? m.admin_artists_share_private_confirm()
+									: m.admin_lookup_share_action()}
 						</button>
 					{/if}
 				{:else if finding?.kind === 'registry'}
@@ -1244,8 +1249,7 @@
 						{m.admin_lookup_add_new({ handle: person.name })}
 					</button>
 				{:else if finding?.kind === 'choose'}
-					{@const saved = pickedChoice?.kind === 'person' ? pickedChoice.local : null}
-					{#if saved && appliedArtist?.id === saved.id}
+					{#if pickedSaved && appliedArtist?.id === pickedSaved.id}
 						<button
 							type="button"
 							class="btn btn-secondary applied"
@@ -1253,7 +1257,7 @@
 							onclick={useChoice}
 						>
 							<Check size={14} aria-hidden="true" />
-							{m.admin_lookup_using_artist({ name: saved.name })}
+							{m.admin_lookup_using_artist({ name: pickedSaved.name })}
 						</button>
 					{:else}
 						<button

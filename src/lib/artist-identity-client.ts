@@ -16,7 +16,7 @@ import {
 } from './artist-identity';
 
 const REFURRER_PEOPLE = 'https://refurrer.com/people/';
-/** Longer than the endpoint's own limits (5 s for each service). Past it the
+/** Longer than the endpoint's own worst case, about 13 seconds. Past it the
  * matches that already came back are shown without an answer. */
 export const IDENTITY_TIMEOUT_MS = 15_000;
 
@@ -44,6 +44,14 @@ function parseLocal(raw: unknown): LocalArtist | null {
 	return { id: raw.id, name: raw.name, pieces: typeof raw.pieces === 'number' ? raw.pieces : 0 };
 }
 
+/** A Bluesky profile link as the handle it names, which is how the forms show one.
+ * Done here, so every later check compares the same value the form was given. A
+ * link by DID has no handle and stays a link. */
+function blueskyHandle(value: string): string {
+	const [, handle] = /^https:\/\/bsky\.app\/profile\/([a-z0-9-]+(?:\.[a-z0-9-]+)+)\/?$/i.exec(value) ?? [];
+	return handle ?? value;
+}
+
 function parsePerson(raw: unknown): RefurrerPerson | null {
 	if (!isObject(raw) || !isRefurrerPersonId(raw.id) || !isText(raw.name)) return null;
 	// The one link drawn from this answer: that person's own page and nothing else.
@@ -52,7 +60,7 @@ function parsePerson(raw: unknown): RefurrerPerson | null {
 	const prefill: RefurrerPerson['prefill'] = {};
 	for (const key of ['furaffinity', 'bluesky', 'twitter'] as const) {
 		const value = links[key];
-		if (isText(value)) prefill[key] = value;
+		if (isText(value)) prefill[key] = key === 'bluesky' ? blueskyHandle(value) : value;
 	}
 	return { id: raw.id, url: raw.url, name: raw.name, account: parseAccount(raw.account), prefill };
 }
@@ -78,6 +86,10 @@ function parseChoice(raw: unknown): IdentityChoice | null {
 	if (raw.kind === 'registry') {
 		const artist = parseRegistry(raw.artist);
 		return artist && { kind: 'registry', artist };
+	}
+	if (raw.kind === 'local') {
+		const artist = parseLocal(raw.artist);
+		return artist && { kind: 'local', artist };
 	}
 	if (raw.kind !== 'person') return null;
 	const person = parsePerson(raw.person);
@@ -116,7 +128,8 @@ function parseFinding(raw: unknown): IdentityFinding | null {
 
 /** What tells one row of "Which one?" from another. */
 export function choiceKey(choice: IdentityChoice): string {
-	return choice.kind === 'registry' ? `registry:${choice.artist.globalId}` : `person:${choice.person.id}`;
+	if (choice.kind === 'registry') return `registry:${choice.artist.globalId}`;
+	return choice.kind === 'local' ? `local:${choice.artist.id}` : `person:${choice.person.id}`;
 }
 
 /** The endpoint's answer, or null when it isn't one. A status this client doesn't

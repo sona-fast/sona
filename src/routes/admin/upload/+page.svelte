@@ -1568,15 +1568,17 @@
 		if (!tile || !step || step.status === 'sending' || step.status === 'sent') return;
 		const { key } = tile;
 		const { artist } = step;
+		// The button reads "Share anyway" then, under what sharing changes.
+		const confirmed = step.status === 'confirm';
 		tile.share = { artist, status: 'sending', reason: null };
 		const sending = tile.share;
-		const result = await shareArtist(artist.id);
+		const result = await shareArtist(artist.id, confirmed);
 		const live = tiles.find((t) => t.key === key);
 		const shown = live?.share === sending;
 		if (live && shown) {
 			live.share = result.ok
 				? { artist, status: 'sent', reason: null }
-				: { artist, status: 'failed', reason: result.reason };
+				: { artist, status: result.confirmPrivate ? 'confirm' : 'failed', reason: result.reason };
 		}
 		if (shown && isParent(key) && appliedArtist?.id === artist.id) return;
 		if (result.ok) toast.success(m.admin_lookup_share_sent({ name: artist.name }));

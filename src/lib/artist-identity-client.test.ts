@@ -43,12 +43,25 @@ describe('parseIdentity', () => {
 				why: 'mismatch',
 				choices: [
 					{ kind: 'registry', artist: ARTIST },
-					{ kind: 'person', person: PERSON, local: null }
+					{ kind: 'person', person: PERSON, local: null },
+					{ kind: 'local', artist: local }
 				]
 			},
 			{ kind: 'none', similar: 'Inkfoxart' }
 		]) {
 			expect(parseIdentity(answer(finding))).toEqual(answer(finding));
+		}
+	});
+
+	it('turns a Bluesky link into its handle, and leaves a link by DID alone', () => {
+		const filled = (bluesky: string) => {
+			const parsed = parseIdentity(answer({ kind: 'new', person: { ...PERSON, prefill: { bluesky } } }));
+			return parsed?.finding.kind === 'new' ? parsed.finding.person.prefill.bluesky : null;
+		};
+		expect(filled('https://bsky.app/profile/inkfox.example')).toBe('inkfox.example');
+		expect(filled('https://bsky.app/profile/inkfox.example/')).toBe('inkfox.example');
+		for (const link of ['https://bsky.app/profile/did:plc:abc', 'https://elsewhere.example/profile/inkfox.example']) {
+			expect(filled(link)).toBe(link);
 		}
 	});
 
@@ -97,6 +110,8 @@ describe('parseIdentity', () => {
 		);
 		expect(parsed?.finding.kind === 'choose' && parsed.finding.choices).toHaveLength(1);
 		expect(parseIdentity(answer({ kind: 'choose', why: 'several', choices: [null] }))).toBeNull();
+		const nameless = { kind: 'local', artist: { id: 4, name: '' } };
+		expect(parseIdentity(answer({ kind: 'choose', why: 'several', choices: [nameless] }))).toBeNull();
 	});
 
 	it('reads a wait only when it is a positive number, and credits only when true', () => {
