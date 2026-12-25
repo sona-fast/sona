@@ -262,8 +262,14 @@ export function decideIdentity(inputs: IdentityInputs): IdentityFinding {
 		const own = person.accounts.filter((a) => isOwn(a, person));
 		const row =
 			rows.find((r) => r.refurrerPersonId === person.id) ?? rowsWith(rows, own)[0] ?? linkedTo(registry);
+		// An alt that posted, or that is all the saved artist has in common with the
+		// person, is a tie the owner may not know about. Then only the artist is named.
+		const open = person.accounts.filter((a) => isOpen(a, person));
+		const tieIsOpen =
+			!row || (!person.knownOnly && (row.refurrerPersonId === person.id || rowsWith([row], open).length > 0));
 		return {
 			person: shownPerson(person, post),
+			tieIsOpen,
 			mayBeNew: mayBeNew(person),
 			local: local(row),
 			registry: registry && candidate(registry, person)
@@ -278,7 +284,11 @@ export function decideIdentity(inputs: IdentityInputs): IdentityFinding {
 				.map((x) => ({ kind: 'registry' as const, artist: x.registry! })),
 			...found
 				.filter((x) => x.local || (!x.registry && x.mayBeNew))
-				.map((x) => ({ kind: 'person' as const, person: x.person, local: x.local }))
+				.map((x) =>
+					x.local && !x.tieIsOpen
+						? { kind: 'local' as const, artist: x.local }
+						: { kind: 'person' as const, person: x.person, local: x.local }
+				)
 		];
 		return choices.length ? { kind: 'choose', choices, why: 'several' } : { kind: 'none', similar: null };
 	}
@@ -287,7 +297,7 @@ export function decideIdentity(inputs: IdentityInputs): IdentityFinding {
 	if (!person) return { kind: 'none', similar: candidates[0]?.name ?? null };
 
 	const found = resolve(person);
-	if (found.local) return { kind: 'local', artist: found.local, person: found.person };
+	if (found.local) return { kind: 'local', artist: found.local, person: found.tieIsOpen ? found.person : null };
 	if (found.registry) return { kind: 'registry', artist: found.registry, via: 'refurrer' };
 
 	// The ones a link rules out matter only when every one of them is ruled out.

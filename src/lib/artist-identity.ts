@@ -50,14 +50,18 @@ export interface RegistryCandidate extends RegResult {
 /** One row of "Which one?". The registry's artists come first. */
 export type IdentityChoice =
 	| { kind: 'registry'; artist: RegistryCandidate }
-	| { kind: 'person'; person: RefurrerPerson; local: LocalArtist | null };
+	| { kind: 'person'; person: RefurrerPerson; local: LocalArtist | null }
+	/** A saved artist, with nothing said about the person ReFurrer named: naming
+	 * them would tell the owner whose alt it is. */
+	| { kind: 'local'; artist: LocalArtist };
 
 export type IdentityFinding =
 	/** A registry artist to import. `via` is what tied them to the post: the
 	 * account that posted it, or the person ReFurrer named. */
 	| { kind: 'registry'; artist: RegistryCandidate; via: 'post' | 'refurrer' }
 	/** The person is already in the site's artist list. `person` is null when the
-	 * registry artist behind the post is the one already saved. */
+	 * registry artist behind the post is the one already saved, and when only an alt
+	 * ties the saved artist to the person ReFurrer named. */
 	| { kind: 'local'; artist: LocalArtist; person: RefurrerPerson | null }
 	| { kind: 'new'; person: RefurrerPerson }
 	/** The owner has to pick. `why`: no link in common, no link to compare, or

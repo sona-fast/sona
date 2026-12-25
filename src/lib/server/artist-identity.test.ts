@@ -279,7 +279,8 @@ describe('decideIdentity', () => {
 		const candidates = [reg('g1', 'Inkfox', { furAffinityUrl: FA('other') }), reg('g2', 'Inkfox')];
 		const finding = decide({ people: [inkfox], candidates });
 		expect(finding).toMatchObject({ kind: 'choose', why: 'incomparable' });
-		expect(finding.kind === 'choose' && finding.choices.map((c) => (c.kind === 'registry' ? c.artist.globalId : c.person.id))).toEqual(['g2', 'p1']);
+		expect(finding).toMatchObject({ choices: [{ artist: { globalId: 'g2' } }, { person: { id: 'p1' } }] });
+		expect(finding.kind === 'choose' && finding.choices).toHaveLength(2);
 	});
 
 	it('asks which one when a post credits several people', () => {
@@ -340,6 +341,35 @@ describe('decideIdentity', () => {
 			});
 			const personHits = [reg('g1', 'Inkfox', { furAffinityUrl: FA('inkfox') })];
 			expect(decide({ people, personHits })).toMatchObject({ kind: 'registry', via: 'refurrer' });
+		});
+	});
+
+	describe('when only an alt ties the person to a saved artist', () => {
+		const person = human([
+			acct({ handle: 'maincat' }),
+			acct({ site: 'bluesky', handle: 'afterdark.example', relation: 'alt' })
+		], 'p1', 'Maincat');
+		const rows = [row(2, { name: 'Afterdark', blueskyUrl: BSKY('afterdark.example') })];
+		const saved = { id: 2, name: 'Afterdark', pieces: 0 };
+
+		it.each([
+			['on e621', { post: e621Post, people: [person] }],
+			['when an alt posted', { people: [{ ...person, knownOnly: true }] }]
+		])('names the saved artist and nothing about the person, %s', (_, over) => {
+			expect(decide({ ...over, rows })).toEqual({ kind: 'local', artist: saved, person: null });
+		});
+
+		it('says no more among several people', () => {
+			const thistle = human([acct({ handle: 'thistle' })], 'p2', 'Thistle');
+			const finding = decide({ post: e621Post, people: [person, thistle], rows });
+			expect(finding).toMatchObject({ choices: [{ kind: 'local', artist: saved }, { kind: 'person', person: { id: 'p2' } }] });
+			expect(JSON.stringify(finding)).not.toMatch(/maincat|p1/i);
+		});
+
+		it('names nobody but the saved artist when an alt posted, even with a main link saved', () => {
+			const people = [{ ...person, knownOnly: true }];
+			const main = [row(2, { name: 'Afterdark', furAffinityUrl: FA('maincat') })];
+			expect(decide({ people, rows: main })).toEqual({ kind: 'local', artist: saved, person: null });
 		});
 	});
 
