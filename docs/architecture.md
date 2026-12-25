@@ -44,6 +44,7 @@ graph TB
         FurTrack[📸 FurTrack]
         FuzzySearch[🔍 FuzzySearch — reverse image search]
         Skyseek[🦋 Skyseek — reverse image search over Bluesky posts]
+        ReFurrer[🪪 ReFurrer — who is behind an account]
         Resend[✉️ Resend]
         Turnstile[🧩 Cloudflare Turnstile]
         ConsFYI[📅 cons.fyi]
@@ -103,6 +104,7 @@ graph TB
     Importers -->|photo import| FurTrack
     Admin -->|artist lookup| FuzzySearch
     Admin -->|artist lookup| Skyseek
+    Admin -->|who drew a matched post, after the registry| ReFurrer
     Admin -->|handles for the artist lookup's Bluesky matches| Avatars
     Admin -->|account behind a Bluesky source link, on save| Avatars
     Auth -->|reset email| Resend
@@ -159,7 +161,7 @@ graph TB
 - The cons.fyi feed supplies each convention's IANA timezone as well as its
   dates, which is what lets `/connect` decide "here now" in the event's own
   zone rather than the reader's or UTC.
-- Telegram, FurTrack, FuzzySearch, Resend, and Turnstile are optional
+- Telegram, FurTrack, FuzzySearch, ReFurrer, Resend, and Turnstile are optional
   integrations, keyed off secrets or settings (see `wrangler.toml.example` for the full list).
 - Skyseek needs no key or secret of its own. The artist lookup searches it
   whenever the FuzzySearch lookup is on, in the same click. The lookup answers
@@ -175,6 +177,15 @@ graph TB
   replies, for up to three posts, and reads them for the accounts the operator
   credited, whose handles it asks for the same way. Every request sends a User-Agent that names the software. The one
   to Skyseek also names the site's hostname, which Skyseek's owner asked for.
+- When the artist lookup finds a post by an account that isn't in the site's
+  artist list, a second request (`/api/admin/artist-identity`) asks who drew it.
+  It checks the shared registry first, by the account's profile link and by name.
+  Only when no registry artist holds that account does it ask ReFurrer, and only
+  with a key saved in the settings. ReFurrer gets the post's site and ID, never
+  the image or the site's hostname. The calls to it share a 5-second budget and
+  never follow a redirect to another host. If either service fails, the answer
+  says so and keeps what the other one found. The operator's own posts aren't
+  sent to ReFurrer.
 - Saving a piece on the upload or edit page checks whether another piece
   already uses its source link, and answers 409 with the list until the owner
   confirms. For a Bluesky post link, the check may make one getProfile request
