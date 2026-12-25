@@ -453,6 +453,11 @@ export const actions = {
 			targetGlobalId: a.globalId ?? undefined,
 			baseVersion,
 			siteLabel,
+			// ReFurrer suggested this artist when the owner added them (SONA-244), so the
+			// moderator knows to check it. An update edits an artist who is already shared.
+			...(!a.globalId && a.refurrerPersonId
+				? { suggestedBy: 'refurrer' as const, suggestedRef: a.refurrerPersonId }
+				: {}),
 			payload: {
 				displayName: a.name,
 				avatarUrl: a.avatarUrl,

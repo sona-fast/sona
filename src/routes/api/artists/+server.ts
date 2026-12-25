@@ -6,6 +6,7 @@ import { resolveOrCreateArtist } from '$lib/server/sticker-import';
 import { getSettings } from '$lib/server/settings';
 import { sanitizeText, sanitizeUrl } from '$lib/server/validate';
 import { normalizeSocialUrl, socialsToHandles } from '$lib/server/handle-normalize';
+import { isRefurrerPersonId } from '$lib/artist-identity';
 import type { RequestHandler } from './$types';
 
 // POST /api/artists  (admin-only via hooks)
@@ -109,7 +110,8 @@ export const POST: RequestHandler = async ({ request, platform, url }) => {
 	// 3. No existing match → create. Re-host a socially-resolved avatar to our CDN
 	// (a registry-provided avatarUrl is used as-is and isn't re-resolved). The
 	// "keep private" flag applies only to a new local artist: one pulled from the
-	// registry is already shared.
+	// registry is already shared. The ReFurrer id is dropped for one too, because the
+	// owner took the registry's artist over ReFurrer's suggestion.
 	const settings = await getSettings(db);
 	const id = await resolveOrCreateArtist(db, {
 		artistId: null,
@@ -119,7 +121,8 @@ export const POST: RequestHandler = async ({ request, platform, url }) => {
 		registryVersion,
 		avatarUrl: globalId ? sanitizeUrl(body.avatarUrl ?? '') || null : null,
 		rehost: { env: platform?.env, settings, origin: url.origin, keyHint: name },
-		ledgerPrivate: !globalId && (body as Record<string, unknown>).ledgerPrivate === true
+		ledgerPrivate: !globalId && (body as Record<string, unknown>).ledgerPrivate === true,
+		refurrerPersonId: !globalId && isRefurrerPersonId(body.refurrerPersonId) ? body.refurrerPersonId : null
 	});
 	if (!id) error(400, 'Could not create artist');
 

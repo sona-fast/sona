@@ -30,7 +30,7 @@ function makeDb() {
 		twitter_url TEXT, bluesky_url TEXT, telegram_url TEXT, furaffinity_url TEXT,
 		deviantart_url TEXT, patreon_url TEXT, instagram_url TEXT,
 		global_id TEXT UNIQUE, registry_version INTEGER, registry_synced_at TEXT,
-		aliases TEXT, avatar_resolved_at TEXT, ledger_private INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+		aliases TEXT, avatar_resolved_at TEXT, ledger_private INTEGER NOT NULL DEFAULT 0, refurrer_person_id TEXT, created_at TEXT NOT NULL
 	);
 	CREATE TABLE images (id INTEGER PRIMARY KEY AUTOINCREMENT, artist_id INTEGER NOT NULL, published INTEGER NOT NULL DEFAULT 1, parent_image_id INTEGER);
 	CREATE TABLE stickers (id INTEGER PRIMARY KEY AUTOINCREMENT, artist_id INTEGER NOT NULL, pack_id INTEGER);
@@ -593,6 +593,20 @@ describe('submitToRegistry action — surfaces the registry outcome', () => {
 
 		const result = await actions.submitToRegistry(submitEvent(platform, id));
 		expect(result).toEqual({ success: true, submitted: true });
+	});
+
+	// SONA-244: the moderator is told only about an artist who is new to the registry.
+	it.each([
+		['a new artist ReFurrer suggested', { refurrerPersonId: 'p1' }, { suggestedBy: 'refurrer', suggestedRef: 'p1' }],
+		['a new artist the owner typed', {}, {}],
+		['an artist already in the registry', { refurrerPersonId: 'p1', globalId: 'g-9', registryVersion: 3 }, {}]
+	])('says who suggested %s', async (_, columns, expected) => {
+		const { db, platform } = makeDb();
+		const id = await seedEnabledArtist(db, columns);
+		mockRegistrySubmit.mockResolvedValue({ id: 1, status: 'pending', matchedGlobalId: null });
+		await actions.submitToRegistry(submitEvent(platform, id));
+		const { suggestedBy, suggestedRef } = mockRegistrySubmit.mock.calls[0][1];
+		expect({ suggestedBy, suggestedRef }).toEqual({ suggestedBy: undefined, suggestedRef: undefined, ...expected });
 	});
 
 	it('submits an update with the stored registryVersion as baseVersion (unchanged path)', async () => {

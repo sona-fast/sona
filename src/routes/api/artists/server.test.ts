@@ -17,7 +17,7 @@ function makeDb() {
 		twitter_url TEXT, bluesky_url TEXT, telegram_url TEXT, furaffinity_url TEXT,
 		deviantart_url TEXT, patreon_url TEXT, instagram_url TEXT,
 		global_id TEXT UNIQUE, registry_version INTEGER, registry_synced_at TEXT,
-		aliases TEXT, avatar_resolved_at TEXT, ledger_private INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+		aliases TEXT, avatar_resolved_at TEXT, ledger_private INTEGER NOT NULL DEFAULT 0, refurrer_person_id TEXT, created_at TEXT NOT NULL
 	);`);
 	const d1 = makeD1(sqlite);
 	const platform = { env: { DB: d1 } } as unknown as App.Platform;
@@ -168,6 +168,30 @@ describe('POST /api/artists — explicit registry import overrides the local cop
 		expect(((await res.json()) as { status: string }).status).toBe('created');
 		const row = await db.select().from(artists).where(eq(artists.globalId, GID)).get();
 		expect(row!.patreonUrl).toBe('https://www.patreon.com/Bob_Art');
+	});
+});
+
+// SONA-244: the id says ReFurrer suggested the artist, so it belongs only to one
+// the owner created from that suggestion.
+describe('POST /api/artists — ReFurrer id', () => {
+	const saved = async (body: Record<string, unknown>) => {
+		const { db, platform } = makeDb();
+		expect((await post(platform, { name: 'Inkfox', ...body })).status).toBe(200);
+		return (await db.select().from(artists).get())!.refurrerPersonId;
+	};
+
+	it('is saved with a new artist', async () => {
+		expect(await saved({ refurrerPersonId: 'p1abc' })).toBe('p1abc');
+	});
+
+	it('is dropped when the artist came from the registry', async () => {
+		expect(await saved({ refurrerPersonId: 'p1abc', globalId: GID, registryVersion: 1 })).toBeNull();
+	});
+
+	it('is dropped, and the artist still saved, when it is not an id', async () => {
+		for (const bad of ['../people', 'P1', '', 7, { id: 'p1' }]) {
+			expect(await saved({ refurrerPersonId: bad })).toBeNull();
+		}
 	});
 });
 

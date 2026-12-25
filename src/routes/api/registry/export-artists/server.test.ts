@@ -39,6 +39,16 @@ async function exportedNames(platform: App.Platform): Promise<string[]> {
 // SONA-236: the export seeds a registry, so it follows the daily sync's rule and
 // leaves out artists who are private to the owner's commission ledger.
 describe('GET /api/registry/export-artists', () => {
+	// The registry hears of a ReFurrer id only when the owner shares the artist (SONA-244).
+	it('leaves out the ReFurrer id', async () => {
+		const { db, platform } = makeDb();
+		await db.insert(artists).values({ name: 'Inkfox', refurrerPersonId: 'p1secret', createdAt: now });
+		const res = await GET({ platform } as never);
+		const text = await res.text();
+		expect(text).toContain('Inkfox');
+		expect(text).not.toContain('p1secret');
+	});
+
 	it('leaves out Keep private artists with no public work and keeps everyone else', async () => {
 		const { db, platform } = makeDb();
 		await db.insert(artists).values([

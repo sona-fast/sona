@@ -107,6 +107,15 @@ describe('/gallery/[slug] load', () => {
 		expect(data.image.slug).toBe('pub');
 	});
 
+	it("keeps the artist's ReFurrer id off the public page (SONA-244)", async () => {
+		const { db, platform } = makeDb();
+		await seed(db, [{ slug: 'pub', published: true }]);
+		await db.update(artists).set({ refurrerPersonId: 'p1secret' });
+		const text = JSON.stringify(await load(loadEvent(platform, 'pub')));
+		expect(text).toContain('Arty');
+		expect(text).not.toContain('p1secret');
+	});
+
 	it('404s an unpublished image — indistinguishable from a nonexistent one', async () => {
 		const { db, platform } = makeDb();
 		await seed(db, [{ slug: 'draft', published: false }]);
