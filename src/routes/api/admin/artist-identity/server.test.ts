@@ -533,6 +533,40 @@ describe('POST /api/admin/artist-identity', () => {
 		expect(await run('main')).toEqual(found);
 	});
 
+	// FurAffinity leaves the underscore out of the profile link, and an artist can have
+	// been shared under either spelling.
+	describe('a FurAffinity account shown as Thistle_Wren, whose link says thistlewren', () => {
+		beforeEach(async () => {
+			await saveKey();
+			const wren = acct('furaffinity', 'Thistle_Wren', { stable_id: 'thistlewren' });
+			refurrer = ties([{ id: 'p1', name: 'Thistle', accounts: [wren] }], wren);
+		});
+		const e621Post = { site: 'e621', siteId: '5', handles: ['thistle_wren'] };
+		const wrenPost = { site: 'FurAffinity', siteId: '5', handles: ['Thistle_Wren'] };
+
+		it.each([
+			['an e621 post, stored as the link', e621Post, 'thistlewren'],
+			['a FurAffinity post, stored as the link', wrenPost, 'thistlewren'],
+			['an e621 post, stored as the name', e621Post, 'Thistle_Wren'],
+			['a FurAffinity post, stored as the name', wrenPost, 'Thistle_Wren']
+		])('finds the registry artist from %s', async (_, post, stored) => {
+			registry = holds(regArtist('g1', 'Wren Arts', link.furaffinity(stored)));
+			expect((await answer(post, withRegistry)).finding).toMatchObject({ kind: 'registry', artist: { globalId: 'g1' } });
+		});
+
+		it('fills in the link and shows the name', async () => {
+			for (const post of [e621Post, wrenPost]) {
+				expect((await answer(post, withRegistry)).finding).toMatchObject({
+					kind: 'new',
+					person: {
+						account: { site: 'FurAffinity', handle: 'Thistle_Wren' },
+						prefill: { furaffinity: 'https://www.furaffinity.net/user/thistlewren' }
+					}
+				});
+			}
+		});
+	});
+
 	it('clears the refused marker once the key works', async () => {
 		await saveKey();
 		await setRawSetting(ctx.db, REFURRER_KEY_REFUSED_SETTING, '2026-12-01T00:00:00.000Z');

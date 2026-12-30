@@ -33,8 +33,9 @@ import {
 export const MAX_CANDIDATES = 3;
 /** Handles of one post that are looked up. An e621 post can carry many tags. */
 const MAX_POST_HANDLES = 3;
-/** Registry searches for a person's own accounts. */
-const MAX_PERSON_SEARCHES = 2;
+/** Registry searches for a person's own accounts: enough for each site Sona fills a
+ * link for. */
+const MAX_PERSON_SEARCHES = 3;
 
 /** An artist row: the columns this reads, with its socials under their own names. */
 export interface LocalArtistRow extends Record<string, unknown> {
@@ -189,27 +190,34 @@ function incomparable(artist: RegResult, person: RefurrerPersonRecord): boolean 
 	);
 }
 
-/** An open account as a storable profile link, or undefined. */
-function profileLink(account: RefurrerAccount | undefined): string | undefined {
-	const platform = account && platformOf(account.site);
-	if (!platform || !account.handle) return undefined;
-	const value = platform === 'bluesky' ? blueskyHandleLink(account.handle) : account.handle;
-	return normalizeSocialUrl(platform, value) || undefined;
+/** A link as it's compared with another one built here. */
+const linkKey = (link: string) => link.toLowerCase().replace(/\/$/, '');
+
+/** An open account as storable profile links, its own first. FurAffinity shows a name
+ * its links can spell another way, as Thistle_Wren for /user/thistlewren, and an
+ * artist can have been shared under either. */
+function profileLinks(account: RefurrerAccount): string[] {
+	const platform = platformOf(account.site);
+	if (!platform) return [];
+	const names = platform === 'furaffinity' ? [account.stableId, account.handle] : [account.handle];
+	const links = names.filter(Boolean).flatMap((name) => {
+		return normalizeSocialUrl(platform, platform === 'bluesky' ? blueskyHandleLink(name) : name) || [];
+	});
+	return links.filter((link, i) => links.findIndex((x) => linkKey(x) === linkKey(link)) === i);
 }
 
-/** Registry searches for the person's own accounts, less the post's, which the
- * first search covered. Only accounts the owner may be shown are sent, and none for
- * a person the site already has: the answer is that artist whatever the registry
- * says, and the link could be one the owner keeps private. */
+/** Registry searches for the person's own accounts, less the spelling of the post's
+ * that the first search sent. Another spelling comes after every account's own link,
+ * so it never takes the place of another site. Only accounts the owner may be shown
+ * are sent, and none for a person the site already has: the answer is that artist
+ * whatever the registry says, and the link could be one the owner keeps private. */
 export function personLinks(person: RefurrerPersonRecord, post: IdentityRequest, rows: LocalArtistRow[]): string[] {
 	const open = person.accounts.filter((a) => isOpen(a, person));
 	if (rows.some((row) => row.refurrerPersonId === person.id) || rowsWith(rows, open).length) return [];
-	const links = open.flatMap((account) => {
-		const link = profileLink(account);
-		const column = Object.entries(SOCIAL_KEY_TO_PLATFORM).find(([, p]) => p === account.site)?.[0];
-		return link && column && !findLocalArtists([{ [column]: link }], post).length ? [link] : [];
-	});
-	return [...new Set(links)].slice(0, MAX_PERSON_SEARCHES);
+	const sent = new Set(registryQueries(post).links.map(linkKey));
+	const links = open.map(profileLinks);
+	const ordered = [...links.flatMap((x) => x.slice(0, 1)), ...links.flatMap((x) => x.slice(1))];
+	return [...new Set(ordered)].filter((link) => !sent.has(linkKey(link))).slice(0, MAX_PERSON_SEARCHES);
 }
 
 /** The person as the browser may see them. */
@@ -221,7 +229,8 @@ function shownPerson(person: RefurrerPersonRecord, post: IdentityRequest): Refur
 		.find((a) => a?.handle);
 	const prefill: RefurrerPerson['prefill'] = {};
 	for (const site of ['twitter', 'bluesky', 'furaffinity'] as const) {
-		const link = profileLink(on(site));
+		const account = on(site);
+		const [link] = account ? profileLinks(account) : [];
 		if (link) prefill[site] = link;
 	}
 	return {

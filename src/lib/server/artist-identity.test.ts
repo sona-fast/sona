@@ -814,15 +814,62 @@ describe('what the panel says about an alt', () => {
 });
 
 describe('personLinks', () => {
-	it('searches by open accounts the first search did not cover, two at most', () => {
+	it('searches by open accounts the first search did not cover, three at most', () => {
 		const person = human([
 			acct(),
 			acct({ site: 'bluesky', handle: 'afterdark.example', relation: 'alt' }),
 			acct({ site: 'bluesky', handle: 'inkfox.example', stableId: DID }),
 			acct({ site: 'twitter', handle: 'inkfoxart' }),
-			acct({ site: 'instagram', handle: 'inkfoxgram' })
+			acct({ site: 'instagram', handle: 'inkfoxgram' }),
+			acct({ site: 'telegram', handle: 'inkfoxgram' })
 		]);
-		expect(personLinks(person, faPost, [])).toEqual([BSKY('inkfox.example'), 'https://twitter.com/inkfoxart']);
+		expect(personLinks(person, faPost, [])).toEqual([
+			BSKY('inkfox.example'),
+			'https://twitter.com/inkfoxart',
+			'https://www.instagram.com/inkfoxgram'
+		]);
+	});
+
+	describe('when FurAffinity shows a name its links spell another way', () => {
+		const link = 'https://www.furaffinity.net/user/thistlewren';
+		const shownAs = 'https://www.furaffinity.net/user/Thistle_Wren';
+		const wren = acct({ handle: 'Thistle_Wren', stableId: 'thistlewren' });
+		const bluesky = acct({ site: 'bluesky', handle: 'wren.example', stableId: DID });
+		const twitter = acct({ site: 'twitter', handle: 'wrenarts' });
+
+		it('searches by both, the extra spelling last and never in place of another site', () => {
+			expect(personLinks(human([wren, bluesky]), e621Post, [])).toEqual([link, BSKY('wren.example'), shownAs]);
+			expect(personLinks(human([wren, bluesky, twitter]), e621Post, [])).toEqual([
+				link,
+				BSKY('wren.example'),
+				'https://twitter.com/wrenarts'
+			]);
+		});
+
+		it('leaves out only the spelling the first search sent', () => {
+			expect(personLinks(human([wren]), { ...faPost, handles: ['Thistle_Wren'] }, [])).toEqual([link]);
+			expect(personLinks(human([wren]), { ...faPost, handles: ['thistlewren'] }, [])).toEqual([shownAs]);
+		});
+
+		it('does not count letter case as another spelling', () => {
+			expect(personLinks(human([acct({ handle: 'InkFox', stableId: 'inkfox' })]), e621Post, [])).toEqual([
+				'https://www.furaffinity.net/user/inkfox'
+			]);
+		});
+
+		it('fills in the link and shows the name', () => {
+			expect(decide({ people: [human([wren])] })).toMatchObject({
+				kind: 'new',
+				person: { account: { site: 'FurAffinity', handle: 'Thistle_Wren' }, prefill: { furaffinity: link } }
+			});
+			// Another site's ID isn't a name its links use.
+			const numbered = human([acct({ site: 'twitter', handle: 'wrenarts', stableId: '99' })]);
+			expect(decide({ people: [numbered] })).toMatchObject({ person: { prefill: { twitter: 'https://twitter.com/wrenarts' } } });
+			// Nor is an ID no link can hold.
+			expect(decide({ people: [human([acct({ handle: 'inkfox', stableId: 'not a name' })])] })).toMatchObject({
+				person: { prefill: { furaffinity: 'https://www.furaffinity.net/user/inkfox' } }
+			});
+		});
 	});
 
 	it('searches for nobody the site already has', () => {
