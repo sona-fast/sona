@@ -792,7 +792,8 @@ describe('what the panel says about an alt', () => {
 
 	it('reads the name in a Bluesky alt the way it reads the tag', () => {
 		const accounts = [acct({ handle: 'maincat' }), acct({ site: 'bluesky', handle: 'after-dark.example', relation: 'alt' })];
-		expect(shown(tagged('after_dark'), [credited(human(accounts, 'p1', 'Maincat'))]).people).toEqual([]);
+		// Named like the tag, so only the account can say it's an alt.
+		expect(shown(tagged('after_dark'), [credited(human(accounts, 'p1', 'After Dark'))]).people).toEqual([]);
 	});
 
 	it('says nothing about who they are among several people', () => {

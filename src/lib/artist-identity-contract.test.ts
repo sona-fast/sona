@@ -194,6 +194,19 @@ describe('asking who drew a post', () => {
 		expect(finding.choices.map((x) => x.kind).sort()).toEqual(['person', 'registry']);
 	});
 
+	it('takes the saved artist over one in the registry when the same person is both', async () => {
+		await ctx.db.insert(schema.artists).values({
+			name: 'Ink',
+			furAffinityUrl: 'https://www.furaffinity.net/user/inkfox/',
+			createdAt: '2026-01-01'
+		});
+		const blueskyUrl = 'https://bsky.app/profile/inkfox.example';
+		registry = (url) =>
+			Response.json({ artists: url.searchParams.has('q') ? [{ ...regArtist('g1', 'Inkfox', ''), socials: { blueskyUrl } }] : [] });
+		refurrer = names([account(), account({ site: 'bluesky', handle: 'inkfox.example', stable_id: DID })]);
+		expect((await find('e621')).finding).toEqual({ kind: 'local', artist: { id: 1, name: 'Ink' } });
+	});
+
 	it('names nobody', async () => {
 		refurrer = () => Response.json({ posts: [] });
 		expect((await find('FurAffinity')).finding).toEqual({ kind: 'none', similar: null });
