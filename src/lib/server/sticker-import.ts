@@ -174,7 +174,7 @@ async function getOrCreatePack(
 		.get();
 	if (existing) return { packId: existing.id, packSlug: existing.slug, created: false };
 
-	const slug = await uniqueSlug(db, slugify(opts.title));
+	const slug = await uniqueSlug(db, slugify(opts.title, 'stickers'));
 	const inserted = await db
 		.insert(stickerPacks)
 		.values({
@@ -1162,7 +1162,7 @@ export async function saveManualPack(opts: {
 	const characterId = await resolveSiteCharacterId(db, settings);
 	// Derive a collision-free slug (deterministic -2/-3 suffix) so a name that slugifies
 	// to an existing pack's slug doesn't fail the atomic batch on the UNIQUE constraint.
-	const slug = input.slug ?? (await uniqueSlug(db, slugify(input.name)));
+	const slug = input.slug ?? (await uniqueSlug(db, slugify(input.name, 'stickers')));
 
 	// Enforce the single-artist invariant on the per-sticker artist ids.
 	const resolvedArtistIds = resolveStickerArtistIds(input.managerArtistId, input.stickerInputs.map((s) => s.artistId));
