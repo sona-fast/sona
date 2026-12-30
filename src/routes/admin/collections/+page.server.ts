@@ -61,11 +61,15 @@ export const actions = {
 		}
 
 		const base = slugify(name);
-		if (base) {
-			const existing = await db.select().from(collections).where(eq(collections.slug, base)).get();
-			if (existing) {
-				return fail(400, { error: 'A collection with that name already exists' });
-			}
+		// A name with no ASCII letters or digits has no slug to compare, so
+		// compare the name itself.
+		const existing = await db
+			.select()
+			.from(collections)
+			.where(base ? eq(collections.slug, base) : eq(collections.name, name))
+			.get();
+		if (existing) {
+			return fail(400, { error: 'A collection with that name already exists' });
 		}
 		const slug = base || (await fallbackSlug(db));
 
@@ -86,13 +90,17 @@ export const actions = {
 		if (!name) return fail(400, { error: 'Collection name is required' });
 
 		let slug = slugify(name);
-		if (slug) {
-			// Check slug collision with other collections
-			const existing = await db.select().from(collections).where(eq(collections.slug, slug)).get();
-			if (existing && existing.id !== id) {
-				return fail(400, { error: 'A collection with that name already exists' });
-			}
-		} else {
+		// Check slug collision with other collections, or the name itself when
+		// it has no ASCII letters or digits to make a slug from.
+		const existing = await db
+			.select()
+			.from(collections)
+			.where(slug ? eq(collections.slug, slug) : eq(collections.name, name))
+			.get();
+		if (existing && existing.id !== id) {
+			return fail(400, { error: 'A collection with that name already exists' });
+		}
+		if (!slug) {
 			// A name with no ASCII letters or digits keeps the slug it has, so its
 			// links don't break, and gets a fallback only when it has none.
 			const current = await db.select({ slug: collections.slug }).from(collections).where(eq(collections.id, id)).get();

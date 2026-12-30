@@ -99,6 +99,25 @@ describe('collections actions — names with no ASCII letters or digits', () => 
 		expect(res).toMatchObject({ status: 400, data: { error: 'A collection with that name already exists' } });
 	});
 
+	it('refuses a second collection with the same Japanese-only name', async () => {
+		const { sqlite, platform } = makeDb();
+		await post('create', platform, { name: '狐の絵' });
+		const res = await post('create', platform, { name: '狐の絵' });
+		expect(res).toMatchObject({ status: 400, data: { error: 'A collection with that name already exists' } });
+		expect(Object.keys(slugs(sqlite))).toEqual(['狐の絵']);
+	});
+
+	it('refuses a rename to a Japanese-only name another collection has', async () => {
+		const { sqlite, platform } = makeDb();
+		sqlite
+			.prepare("INSERT INTO collections (id, name, slug) VALUES (1, '狐の絵', 'collection-ab12'), (2, 'Cats', 'cats')")
+			.run();
+		const res = await post('update', platform, { id: '2', name: '狐の絵' });
+		expect(res).toMatchObject({ status: 400, data: { error: 'A collection with that name already exists' } });
+		// Saving a collection under its own name still works.
+		expect(await post('update', platform, { id: '1', name: '狐の絵' })).toEqual({ success: true });
+	});
+
 	it('keeps the current slug when a rename leaves no ASCII letters or digits', async () => {
 		const { sqlite, platform } = makeDb();
 		sqlite.prepare("INSERT INTO collections (id, name, slug) VALUES (1, 'Fox art', 'fox-art')").run();
