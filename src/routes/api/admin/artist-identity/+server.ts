@@ -101,7 +101,10 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	const onFail = () => {
 		registryFailed = true;
 	};
-	const search = async (params: Array<{ handle: string } | { q: string }>): Promise<RegResult[]> => {
+	const search = async (
+		params: Array<{ handle: string } | { q: string }>,
+		onFail: () => void
+	): Promise<RegResult[]> => {
 		if (!registryOn) return [];
 		try {
 			const found = await Promise.all(params.map((p) => registrySearch(renv, p, { onFail })));
@@ -115,8 +118,8 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 
 	const { links, names } = registryQueries(post);
 	const [byLink, byName] = await Promise.all([
-		search(links.map((handle) => ({ handle }))),
-		search(names.map((q) => ({ q })))
+		search(links.map((handle) => ({ handle })), onFail),
+		search(names.map((q) => ({ q })), onFail)
 	]);
 	const { match, candidates } = sortRegistryHits(post, byLink, byName);
 
@@ -133,26 +136,40 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	}
 
 	const people = result?.ok ? usablePeople(result.credits, post) : [];
+	/** People whose own accounts the registry didn't answer for. One person's failure
+	 * takes nothing from another's answer. */
+	const unsearched = new Set<string>();
 	const personHits = registryFailed
 		? []
-		: await withTimeout(
-				search(people.flatMap((person) => personLinks(person, post, rows)).map((handle) => ({ handle }))),
-				PERSON_SEARCH_MS,
-				null
+		: await Promise.all(
+				people.map(async (person) => {
+					const onFail = () => unsearched.add(person.id);
+					const handles = personLinks(person, post, rows).map((handle) => ({ handle }));
+					const hits = await withTimeout(search(handles, onFail), PERSON_SEARCH_MS, null);
+					if (!hits) onFail();
+					return hits ?? [];
+				})
 			);
-	if (!personHits) onFail();
 
-	const finding = decideIdentity({ post, match, candidates, people, personHits: personHits ?? [], rows });
-	// Whether the last search ran depends on which of the person's accounts is known,
-	// so a failure must not show beside an artist it led to.
+	const finding = decideIdentity({ post, match, candidates, people, personHits: personHits.flat(), rows });
 	const settled = finding.kind === 'local' || finding.kind === 'registry';
+	// Whether a person is searched for depends on which of their accounts is known or
+	// posted, so a failure there shows only where they are offered as somebody new.
+	// Anywhere else it would be a clue that an account is an alt.
+	const offeredNew =
+		finding.kind === 'new'
+			? [finding.person]
+			: finding.kind === 'choose'
+				? finding.choices.flatMap((x) => (x.kind === 'person' ? [x.person] : []))
+				: [];
+	const failed = !settled && (registryFailed || offeredNew.some((person) => unsearched.has(person.id)));
 
 	const answer: IdentityAnswer = {
 		finding,
 		// One failed search is enough: the artist it would have found may be the one,
 		// so "no match" would be a guess. An artist who is known settles it whatever
 		// else failed.
-		registry: !registryOn ? 'off' : registryFailed && !settled ? 'failed' : 'checked',
+		registry: !registryOn ? 'off' : failed ? 'failed' : 'checked',
 		refurrer: !key ? 'off' : !result ? 'not_asked' : result.ok ? 'answered' : result.reason,
 		retryAfter: result && !result.ok && result.reason === 'rate_limited' ? result.retryAfter : null,
 		credits: refurrerCreditsArtist(post.site)

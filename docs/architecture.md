@@ -185,8 +185,9 @@ graph TB
   the image or the site's hostname. The calls to it share a 5-second budget and
   never follow a redirect to another host. If either service fails, the answer
   says so and keeps what the other one found. A failed registry search isn't
-  mentioned once an artist the site or the registry already has is found. The
-  operator's own posts aren't sent to ReFurrer.
+  mentioned once an artist the site or the registry already has is found, or when
+  it was about a person the answer doesn't offer. The operator's own posts aren't
+  sent to ReFurrer.
 - Saving a piece on the upload or edit page checks whether another piece
   already uses its source link, and answers 409 with the list until the owner
   confirms. For a Bluesky post link, the check may make one getProfile request

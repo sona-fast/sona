@@ -73,7 +73,8 @@ export type IdentityFinding =
 	| { kind: 'none'; similar: string | null };
 
 /** `off`: not connected. `failed`: it didn't answer, so "no match" would be false.
- * Never `failed` beside an artist who is known (`local` or `registry`). */
+ * Never `failed` beside an artist who is known (`local` or `registry`), nor for a
+ * search about a person who isn't offered. */
 export type RegistryStatus = 'off' | 'checked' | 'failed';
 
 /** `off`: no key saved. `not_asked`: the registry settled it. */

@@ -409,6 +409,26 @@ describe('POST /api/admin/artist-identity', () => {
 		return ok({ artists: entries.filter(has) });
 	};
 
+	/** The registry, except that it's down for links with `user` in them, or never answers. */
+	const without = (user: string, how: string, rest: (url: URL) => Response) => (url: URL) => {
+		if (!url.searchParams.get('handle')?.includes(user)) return rest(url);
+		return how === 'fails' ? new Response('down', { status: 503 }) : (new Promise(() => {}) as unknown as Response);
+	};
+	/** `shown`, past the time the last search gets. */
+	async function shownLate(post: IdentityRequest, user: string) {
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+		try {
+			const before = calls.length;
+			const pending = shown(post);
+			await vi.waitFor(() => expect(calls.slice(before).map((c) => c.url.href).join()).toContain(user));
+			await vi.advanceTimersByTimeAsync(3000);
+			return await pending;
+		} finally {
+			vi.useRealTimers();
+		}
+	}
+
 	// The owner mustn't be able to tell an alt from an account ReFurrer doesn't list.
 	describe('a poster ReFurrer knows and Sona cannot offer', () => {
 		beforeEach(saveKey);
@@ -458,6 +478,12 @@ describe('POST /api/admin/artist-identity', () => {
 			const accounts = [acct('furaffinity', 'maincat'), acct('bluesky', 'maincat.example', { stable_id: OTHER_DID }), posted];
 			refurrer = ties([{ id: 'p1', name: 'Maincat', accounts }], posted);
 			expect(await shown(request)).toEqual(unlisted);
+			// Nor when the search for their own accounts, which nobody unlisted gets, doesn't end well.
+			if (kind !== 'alt' && kind !== 'main') return;
+			for (const how of ['fails', 'stalls']) {
+				registry = without('maincat', how, holds(regArtist('g9', 'NightOwl', socials)));
+				expect(await shownLate(request, 'maincat')).toEqual(unlisted);
+			}
 		});
 	});
 
@@ -489,7 +515,12 @@ describe('POST /api/admin/artist-identity', () => {
 				[thistle, maincat]
 			]) {
 				refurrer = ties(people, null);
+				registry = holds(...entries);
 				expect(await shown(post)).toEqual(alone);
+				for (const how of ['fails', 'stalls']) {
+					registry = without('maincat', how, holds(...entries));
+					expect(await shownLate(post, 'maincat')).toEqual(alone);
+				}
 			}
 		});
 
@@ -531,6 +562,26 @@ describe('POST /api/admin/artist-identity', () => {
 		const found = await run('alt');
 		expect(found.result).toMatchObject({ finding: { kind: 'registry', via: 'refurrer' }, registry: 'checked' });
 		expect(await run('main')).toEqual(found);
+	});
+
+	it('says no more of a failed search for one who is known among several people', async () => {
+		await saveKey();
+		await ctx.db.insert(artists).values({ name: 'Moss', ...link.bluesky('nightowl.example'), createdAt: '2026-01-01' });
+		const thistle = { id: 'p2', name: 'Thistle', accounts: [acct('furaffinity', 'thistle')] };
+		const run = (relation: string, down: string) => {
+			registry = without(down, 'fails', holds());
+			const accounts = [acct('furaffinity', 'maincat'), acct('bluesky', 'nightowl.example', { stable_id: DID, relation })];
+			refurrer = ties([{ id: 'p1', name: 'Maincat', accounts }, thistle], null);
+			vi.spyOn(console, 'warn').mockImplementation(() => {});
+			return shown({ site: 'e621', siteId: '5', handles: ['maincat', 'thistle'] });
+		};
+		const main = await run('main', 'user/maincat');
+		expect(main.result).toMatchObject({ finding: { kind: 'choose', why: 'several' }, registry: 'checked' });
+		expect(await run('alt', 'user/maincat')).toEqual(main);
+		// Thistle would be new, and the registry may have them.
+		const unsure = await run('main', 'user/thistle');
+		expect(unsure.result.registry).toBe('failed');
+		expect(await run('alt', 'user/thistle')).toEqual(unsure);
 	});
 
 	// FurAffinity leaves the underscore out of the profile link, and an artist can have
