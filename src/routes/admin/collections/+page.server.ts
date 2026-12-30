@@ -15,8 +15,7 @@ type Db = ReturnType<typeof getDb>;
 /**
  * A free slug for a collection whose name has no ASCII letters or digits, such
  * as one written only in Japanese: "collection-" plus four hex characters. It
- * matches COLLECTION_SLUG in $lib/gallery, and drizzle/0033 repairs old rows
- * with the same shape.
+ * matches COLLECTION_SLUG in $lib/gallery.
  */
 async function fallbackSlug(db: Db): Promise<string> {
 	for (;;) {

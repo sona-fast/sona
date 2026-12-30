@@ -133,8 +133,25 @@ describe('collections actions — names with no ASCII letters or digits', () => 
 		sqlite.exec(readFileSync('drizzle/0033_collection_empty_slug.sql', 'utf-8'));
 
 		const after = slugs(sqlite);
-		expect(after['狐の絵']).toMatch(/^collection-[0-9a-f]{4}$/);
+		expect(after['狐の絵']).toBe('collection-1');
 		expect(isValidCollectionSlug(after['狐の絵'])).toBe(true);
 		expect(after['Fox art']).toBe('fox-art');
+	});
+
+	it('the 0033 migration skips a slug another collection already uses', () => {
+		// A unique-index clash here would fail the migration and stop the deploy.
+		const { sqlite } = makeDb();
+		sqlite
+			.prepare(
+				"INSERT INTO collections (id, name, slug) VALUES (1, '狐の絵', ''), (2, 'Collection 1', 'collection-1'), (3, 'Collection 1 2', 'collection-1-2')"
+			)
+			.run();
+
+		sqlite.exec(readFileSync('drizzle/0033_collection_empty_slug.sql', 'utf-8'));
+
+		const after = slugs(sqlite);
+		expect(after['狐の絵']).toBe('collection-1-3');
+		expect(isValidCollectionSlug(after['狐の絵'])).toBe(true);
+		expect(after['Collection 1']).toBe('collection-1');
 	});
 });
