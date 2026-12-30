@@ -338,15 +338,46 @@ describe('decideIdentity', () => {
 		});
 	});
 
+	describe('a registry artist found by name when a post credits several new people', () => {
+		const thistle = human([acct({ handle: 'thistle' })], 'p2', 'Thistle');
+		const listed = (candidates: RegResult[], people = [inkfox, thistle]) => {
+			const finding = decide({ post: e621Post, people, candidates });
+			if (finding.kind !== 'choose') return finding;
+			return [finding.why, ...finding.choices.map((x) => (x.kind === 'registry' ? x.artist.globalId : x.kind === 'person' && x.person.id))];
+		};
+		const nameOnly = reg('g1', 'Inkfox', { instagramUrl: 'https://instagram.com/inkfox' });
+		const differs = reg('g2', 'Inkfox', { furAffinityUrl: FA('someoneelse') });
+
+		it('is listed first, unless a link rules them out for everybody', () => {
+			expect(listed([nameOnly])).toEqual(['several', 'g1', 'p1', 'p2']);
+			expect(listed([differs, nameOnly])).toEqual(['several', 'g1', 'p1', 'p2']);
+			// With nobody better, as for one person.
+			expect(listed([differs])).toEqual(['several', 'g2', 'p1', 'p2']);
+		});
+
+		it('stays when one of the people could be them', () => {
+			const twitterOnly = human([acct({ site: 'twitter', handle: 'thistle' })], 'p2', 'Thistle');
+			expect(listed([differs, nameOnly], [inkfox, twitterOnly])).toEqual(['several', 'g2', 'g1', 'p1', 'p2']);
+		});
+
+		it('is not listed when everybody is already known', () => {
+			const rows = [row(1, { refurrerPersonId: 'p1' }), row(2, { refurrerPersonId: 'p2' })];
+			expect(decide({ post: e621Post, people: [inkfox, thistle], candidates: [nameOnly], rows })).toMatchObject({
+				why: 'several',
+				choices: [{ artist: { id: 1 } }, { artist: { id: 2 } }]
+			});
+		});
+	});
+
 	describe('on Bluesky, where the poster may have commissioned the piece', () => {
 		it('never offers an unknown poster as a new artist', () => {
 			expect(decide({ post: bskyPost, people: [inkfox] })).toEqual({ kind: 'none', similar: null });
-			const differs = [reg('g1', 'Inkfox', { furAffinityUrl: FA('other') })];
-			expect(decide({ post: bskyPost, people: [inkfox], candidates: differs })).toEqual({ kind: 'none', similar: null });
-			expect(decide({ post: bskyPost, people: [inkfox], candidates: [reg('g1', 'Inkfox')] })).toEqual({
-				kind: 'none',
-				similar: 'Inkfox'
-			});
+			// The same as for a poster nobody names, whatever the artist's links say.
+			for (const links of [{}, { furAffinityUrl: FA('other') }] as Record<string, string>[]) {
+				const candidates = [reg('g1', 'Inkfox', links)];
+				expect(decide({ post: bskyPost, people: [inkfox], candidates })).toEqual(decide({ post: bskyPost, candidates }));
+				expect(decide({ post: bskyPost, candidates })).toEqual({ kind: 'none', similar: 'Inkfox' });
+			}
 		});
 
 		it('still names one the list or the registry has', () => {
@@ -362,11 +393,14 @@ describe('decideIdentity', () => {
 		it('never offers the person as a new artist, alone or among several', () => {
 			expect(decide({ people })).toEqual({ kind: 'none', similar: null });
 			const differs = [reg('g1', 'Inkfox', { furAffinityUrl: FA('other') })];
-			expect(decide({ people, candidates: differs })).toEqual({ kind: 'none', similar: null });
+			expect(decide({ people, candidates: differs })).toEqual({ kind: 'none', similar: 'Inkfox' });
 			const thistle = human([acct({ handle: 'thistle' })], 'p2', 'Thistle');
 			const finding = decide({ people: [...people, thistle] });
-			expect(finding.kind).toBe('choose');
-			expect(JSON.stringify(finding)).not.toMatch(/inkfox/i);
+			expect(finding).toMatchObject({ kind: 'new', person: { id: 'p2' } });
+			expect(finding).toEqual(decide({ people: [thistle] }));
+			// Two of them are still nobody.
+			const both = [...people, { ...thistle, knownOnly: true }];
+			expect(decide({ people: both, candidates: differs })).toEqual({ kind: 'none', similar: 'Inkfox' });
 		});
 
 		it('still names the artist when the list or the registry has them', () => {
@@ -495,13 +529,15 @@ describe('decideIdentity', () => {
 			});
 		});
 
-		it('lists them once when a post credits several people', () => {
+		it('is the answer when every person a post credits is that one artist', () => {
 			const thistle = human([acct({ handle: 'thistle' })], 'p2', 'Thistle');
 			const personHits = [hit, reg('g2', 'Thistle', { furAffinityUrl: FA('thistle'), ...other })];
-			expect(decide({ post: e621Post, people: [inkfox, thistle], personHits, rows: [ink] })).toEqual({
-				kind: 'choose',
-				why: 'several',
-				choices: [local]
+			expect(decide({ post: e621Post, people: [inkfox, thistle], personHits, rows: [ink] })).toEqual(local);
+			const shared = reg('g1', 'Inkfox', { furAffinityUrl: FA('thistle'), blueskyUrl: BSKY('inkfox.example') });
+			expect(decide({ post: e621Post, people: [inkfox, thistle], personHits: [shared] })).toMatchObject({
+				kind: 'registry',
+				artist: { globalId: 'g1' },
+				via: 'refurrer'
 			});
 		});
 	});
@@ -548,8 +584,8 @@ describe('decideIdentity', () => {
 			expect(decide({ post: bskyPost, people: [wren], rows: [saved] })).toEqual({ kind: 'none', similar: null });
 			const thistle = human([acct({ handle: 'thistle' })], 'p2', 'Thistle');
 			const finding = decide({ post: e621Post, people: [thistle, { ...wren, knownOnly: true }], rows: [saved] });
-			expect(finding).toMatchObject({ choices: [{ kind: 'person', person: { id: 'p2' } }] });
-			expect(finding.kind === 'choose' && finding.choices).toHaveLength(1);
+			expect(finding).toEqual(decide({ post: e621Post, people: [thistle], rows: [saved] }));
+			expect(finding).toMatchObject({ kind: 'new', person: { id: 'p2' } });
 		});
 	});
 
@@ -764,14 +800,16 @@ describe('what the panel says about an alt', () => {
 		for (const [post, credits, over] of [
 			[tagged('afterdark', 'thistle'), [credited(maincat), credited(thistle)], { personHits: [inRegistry('Afterdark')] }],
 			[posted('afterdark'), [by(maincat, 'afterdark'), by(thistle, 'thistle')], { personHits: [inRegistry('Afterdark')] }],
-			[tagged('afterdark', 'thistle'), [credited(maincat), credited(thistle)], { rows }],
-			[tagged('afterdark', 'thistle'), [credited(maincat), credited(thistle)], {}]
+			[tagged('afterdark', 'thistle'), [credited(maincat), credited(thistle)], { rows }]
 		] as const) {
 			const { text, rows: listed, people } = shown(post, [...credits], over as Partial<IdentityInputs>);
 			expect(text).toBe('More than one artist could match this post. Check the post before you pick one.');
 			expect(listed.join()).not.toMatch(/maincat/i);
 			expect(people).toEqual(['Thistle']);
 		}
+		// With nobody else to list, it's the answer for the other one alone.
+		const post = tagged('afterdark', 'thistle');
+		expect(shown(post, [credited(maincat), credited(thistle)])).toEqual(shown(post, [credited(thistle)]));
 	});
 });
 

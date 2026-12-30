@@ -131,7 +131,7 @@ describe('identityView: what it may say', () => {
 			{ kind: 'choose', choices, why: 'mismatch' },
 			{ kind: 'choose', choices, why: 'incomparable' },
 			{ kind: 'choose', choices: [...choices.slice(0, 1), ...choices], why: 'incomparable' },
-			{ kind: 'choose', choices: choices.slice(1), why: 'several' },
+			{ kind: 'choose', choices: [{ kind: 'local', artist: LOCAL }, choices[1]], why: 'several' },
 			{ kind: 'choose', choices: [{ kind: 'local', artist: LOCAL }, choices[1]], why: 'same_name' },
 			NONE
 		];
@@ -246,6 +246,23 @@ describe('identityView: what it may say', () => {
 	});
 });
 
+// The endpoint calls the registry checked for both, so nothing on screen may depend on it.
+it('says the same of an artist who is known, whether or not a registry search failed', () => {
+	const known: IdentityFinding[] = [
+		{ kind: 'local', artist: LOCAL },
+		{ kind: 'registry', artist: ARTIST, via: 'refurrer' },
+		{ kind: 'registry', artist: ARTIST, via: 'post' }
+	];
+	for (const finding of known) {
+		for (const refurrer of ['answered', 'not_asked', 'unavailable'] as const) {
+			for (const match of [{}, FA, BLUESKY]) {
+				const view = (registry: 'checked' | 'failed') => identityView(result(finding, { registry, refurrer }, match));
+				expect(view('failed')).toEqual(view('checked'));
+			}
+		}
+	}
+});
+
 describe('identityView: a Bluesky poster', () => {
 	it('is never offered as a new artist', () => {
 		expect(identityView(result({ kind: 'new', person: PERSON }, poster, BLUESKY))).toBeNull();
@@ -263,8 +280,25 @@ describe('identityView: a Bluesky poster', () => {
 				BLUESKY
 			)
 		);
-		expect(several?.finding).toMatchObject({ choices: [{ kind: 'local', artist: LOCAL }] });
+		// With one artist left there is nothing to choose between.
+		expect(several).toEqual(identityView(result({ kind: 'local', artist: LOCAL }, poster, BLUESKY)));
 		expect(several?.people).toEqual([]);
+		const pair = [{ kind: 'registry', artist: ARTIST } as const, { kind: 'person', person: PERSON } as const];
+		expect(identityView(result({ kind: 'choose', why: 'several', choices: pair }, poster, BLUESKY))).toEqual(
+			identityView(result({ kind: 'registry', artist: ARTIST, via: 'refurrer' }, poster, BLUESKY))
+		);
+		const three = [pair[0], pair[1], { kind: 'local', artist: LOCAL } as const];
+		expect(identityView(result({ kind: 'choose', why: 'several', choices: three }, poster, BLUESKY))?.finding).toEqual({
+			kind: 'choose',
+			why: 'several',
+			choices: [three[0], three[2]]
+		});
+		// A registry artist listed beside them by name alone is only similar.
+		for (const why of ['mismatch', 'incomparable'] as const) {
+			expect(identityView(result({ kind: 'choose', why, choices: pair }, poster, BLUESKY))).toEqual(
+				identityView(result({ kind: 'none', similar: 'Inkfoxart' }, poster, BLUESKY))
+			);
+		}
 		// Nor is a saved artist with their name, who is only there beside them.
 		const choices = [{ kind: 'local', artist: LOCAL } as const, { kind: 'person', person: PERSON } as const];
 		expect(identityView(result({ kind: 'choose', why: 'same_name', choices }, poster, BLUESKY))).toBeNull();

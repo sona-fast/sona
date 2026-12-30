@@ -69,10 +69,11 @@ export type IdentityFinding =
 	 * for one post. */
 	| { kind: 'choose'; choices: IdentityChoice[]; why: 'mismatch' | 'incomparable' | 'same_name' | 'several' }
 	/** Nobody to offer. `similar` is a registry artist found by name only, whom
-	 * nothing could be compared with. */
+	 * nothing ties to the post. */
 	| { kind: 'none'; similar: string | null };
 
-/** `off`: not connected. `failed`: it didn't answer, so "no match" would be false. */
+/** `off`: not connected. `failed`: it didn't answer, so "no match" would be false.
+ * Never `failed` beside an artist who is known (`local` or `registry`). */
 export type RegistryStatus = 'off' | 'checked' | 'failed';
 
 /** `off`: no key saved. `not_asked`: the registry settled it. */

@@ -13,7 +13,7 @@
 import { findLocalArtists } from './fuzzysearch';
 import { blueskyHandleLink, findLocalArtistsByHandle, handlesOverlap, normalizeSocialUrl } from './handle-normalize';
 import type { RefurrerAccount, RefurrerCredit, RefurrerPersonRecord } from './refurrer';
-import { uniqueChoices } from '$lib/artist-identity-client';
+import { onlyChoice, uniqueChoices } from '$lib/artist-identity-client';
 import { profileUrlFor } from '$lib/artist-lookup';
 import { SOCIAL_KEY_TO_PLATFORM } from '$lib/handle-classify';
 import { SOCIAL_PLATFORM_NAMES, socialHandle } from '$lib/social-label';
@@ -297,33 +297,25 @@ export function decideIdentity(inputs: IdentityInputs): IdentityFinding {
 		return name ? rows.filter((row) => fold(row.name) === name).map(local) : [];
 	};
 
-	if (people.length > 1) {
-		const choices = listed(
-			people.flatMap((person): IdentityChoice[] => {
-				const artist = known(person);
-				if (artist) return [artist];
-				return mayBeNew(person) ? [...namesakes(person), asNew(person)] : [];
-			})
-		);
-		return choices.length ? { kind: 'choose', choices, why: 'several' } : { kind: 'none', similar: null };
-	}
+	// Somebody who can't be offered goes before anything is counted or compared, so the
+	// answer is the one for a post ReFurrer doesn't tie them to. Any difference would
+	// tell the owner that the account is somebody's alt.
+	const offer = people.map((person) => ({ person, artist: known(person) })).filter((x) => x.artist || mayBeNew(x.person));
+	if (!offer.length) return { kind: 'none', similar: candidates[0]?.name ?? null };
 
-	const [person] = people;
-	if (!person) return { kind: 'none', similar: candidates[0]?.name ?? null };
-
-	const artist = known(person);
-	if (artist) return artist.kind === 'local' ? artist : { ...artist, via: 'refurrer' };
-
-	// The ones a link rules out matter only when every one of them is ruled out.
-	const unknown = candidates.filter((a) => incomparable(a, person));
-	if (!mayBeNew(person)) return { kind: 'none', similar: unknown[0]?.name ?? null };
-	const asked = unknown.length ? unknown : candidates;
-	const sameName = namesakes(person);
-	const choices = listed([...sameName, ...asked.map(fromRegistry), asNew(person)]);
-	if (choices.length === 1) return { kind: 'new', person: shownPerson(person, post) };
+	// Registry artists found by name are listed beside somebody new. The ones a link
+	// rules out for everybody new matter only when that leaves none.
+	const fresh = offer.filter((x) => !x.artist).map((x) => x.person);
+	const unknown = candidates.filter((a) => fresh.some((person) => incomparable(a, person)));
+	const asked = (unknown.length ? unknown : candidates).map(fromRegistry);
+	const choices = listed(
+		offer.flatMap(({ person, artist }) => (artist ? [artist] : [...namesakes(person), ...asked, asNew(person)]))
+	);
+	if (choices.length === 1) return onlyChoice(choices[0]);
+	if (offer.length > 1) return { kind: 'choose', choices, why: 'several' };
 	// A registry artist who is saved here is listed as that artist, so a sentence about
 	// the registry needs one who isn't.
-	const why =
-		choices[0].kind !== 'registry' ? (sameName.length ? 'same_name' : 'several') : unknown.length ? 'incomparable' : 'mismatch';
+	const sameName = namesakes(offer[0].person).length > 0;
+	const why = choices[0].kind !== 'registry' ? (sameName ? 'same_name' : 'several') : unknown.length ? 'incomparable' : 'mismatch';
 	return { kind: 'choose', choices, why };
 }

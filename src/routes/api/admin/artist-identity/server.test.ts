@@ -8,7 +8,10 @@ import { artists } from '$lib/server/db/schema';
 import { makeD1 } from '$lib/server/test/d1';
 import { clearSettingsCache, getRawSetting, setRawSetting } from '$lib/server/settings';
 import { REFURRER_API_KEY_SETTING, REFURRER_KEY_REFUSED_SETTING } from '$lib/server/refurrer';
-import type { IdentityAnswer } from '$lib/artist-identity';
+import type { IdentityAnswer, IdentityRequest } from '$lib/artist-identity';
+import { parseIdentity } from '$lib/artist-identity-client';
+import { identityView } from '$lib/artist-identity-view';
+import { normalizeHandle } from '$lib/handle-classify';
 import { POST } from './+server';
 
 const KEY = 'rfr_test0000invented7m2x';
@@ -355,6 +358,179 @@ describe('POST /api/admin/artist-identity', () => {
 			expect(logged).not.toContain('secret body');
 			expect(logged).not.toContain(KEY);
 		});
+	});
+
+	// What the owner sees for an answer, read the way the page reads it.
+	async function shown(post: IdentityRequest) {
+		const result = await answer(post, withRegistry);
+		const view = identityView({
+			enabled: true,
+			matches: [{ ...post, distance: 0, band: 'exact', postedAt: null, rating: null, postUrl: 'https://example.com/1' }],
+			localArtists: [],
+			nameMatches: [],
+			sourceClash: null,
+			identity: parseIdentity(result) ?? undefined
+		});
+		return { result, view, text: view?.text };
+	}
+	type Account = typeof inkfoxAccount;
+	type Person = { id: string; name: string; accounts: Account[] };
+	const acct = (site: string, handle: string, over: Partial<Account> = {}): Account => ({
+		...inkfoxAccount,
+		site,
+		handle,
+		stable_id: handle,
+		...over
+	});
+	/** ReFurrer ties these people to the post, by the account that posted it. */
+	const ties = (people: Person[], poster: Account | null) => (url: URL) => {
+		if (url.pathname === '/api/v1/posts') {
+			return ok({ posts: people.map(({ id }) => ({ account: poster, person: { public_id: id } })) });
+		}
+		const person = people.find(({ id }) => url.pathname.endsWith(`/${id}`))!;
+		return ok({ public_id: person.id, name: person.name, accounts: person.accounts });
+	};
+	const link = {
+		furaffinity: (user: string) => ({ furAffinityUrl: `https://www.furaffinity.net/user/${user}/` }),
+		bluesky: (handle: string) => ({ blueskyUrl: `https://bsky.app/profile/${handle}` }),
+		instagram: (user: string) => ({ instagramUrl: `https://www.instagram.com/${user}` })
+	};
+	/** Searches a link by exactly the spelling the registry stored, and a name by part of it. */
+	const holds = (...entries: ReturnType<typeof regArtist>[]) => (url: URL) => {
+		const wanted = url.searchParams.get('handle');
+		const q = url.searchParams.get('q')?.toLowerCase();
+		const platforms = { furAffinityUrl: 'furaffinity', blueskyUrl: 'bluesky' } as const;
+		const has = ({ displayName, socials }: (typeof entries)[number]) =>
+			wanted
+				? Object.entries(platforms).some(
+						([key, p]) => socials[key] && normalizeHandle(p, socials[key]) === normalizeHandle(p, wanted)
+					)
+				: !!q && displayName.toLowerCase().includes(q);
+		return ok({ artists: entries.filter(has) });
+	};
+
+	// The owner mustn't be able to tell an alt from an account ReFurrer doesn't list.
+	describe('a poster ReFurrer knows and Sona cannot offer', () => {
+		beforeEach(saveKey);
+		const kinds = {
+			shared: { relation: 'shared' },
+			guessed: { link: 'matched' },
+			alt: { relation: 'alt', link: 'declared' },
+			// The poster of a Bluesky post may be the commissioner.
+			main: {}
+		};
+		const posts = [
+			['Twitter', { site: 'Twitter', siteId: '5', handles: ['nightowl'] }, acct('twitter', 'nightowl', { stable_id: '77' })],
+			['FurAffinity', { site: 'FurAffinity', siteId: '5', handles: ['nightowl'] }, acct('furaffinity', 'nightowl')],
+			[
+				'Bluesky',
+				{ site: 'Bluesky', siteId: `${DID}/3k`, handles: ['nightowl.example'] },
+				acct('bluesky', 'nightowl.example', { stable_id: DID })
+			]
+		] as const;
+		const entries = [
+			['no link to compare', link.instagram('nightowl')],
+			['a link that differs', link.furaffinity('someoneelse')],
+			['links that differ on both sites', { ...link.furaffinity('someoneelse'), ...link.bluesky('someoneelse.example') }]
+		] as const;
+
+		it.each(
+			posts.flatMap(([site, post, poster]) =>
+				entries.flatMap(([links, socials]) =>
+					(['shared', 'guessed', 'alt', ...(site === 'Bluesky' ? (['main'] as const) : [])] as const).map(
+						(kind) => [site, kind, links, post, poster, socials] as const
+					)
+				)
+			)
+		)('on %s, account: %s, beside a registry artist with %s', async (_site, kind, _links, post, poster, socials) => {
+			registry = holds(regArtist('g9', 'NightOwl', socials));
+			refurrer = ties([], poster);
+			const request = { ...post, handles: [...post.handles] };
+			const unlisted = await shown(request);
+			expect(unlisted.result).toMatchObject({
+				finding: { kind: 'none', similar: 'NightOwl' },
+				registry: 'checked',
+				refurrer: 'answered'
+			});
+			expect(unlisted.text).toBe("NightOwl in the shared registry could match this post, but Sona couldn't confirm it.");
+
+			const posted = { ...poster, ...kinds[kind] };
+			const accounts = [acct('furaffinity', 'maincat'), acct('bluesky', 'maincat.example', { stable_id: OTHER_DID }), posted];
+			refurrer = ties([{ id: 'p1', name: 'Maincat', accounts }], posted);
+			expect(await shown(request)).toEqual(unlisted);
+		});
+	});
+
+	describe('an e621 post that credits two people, one of whom Sona cannot offer', () => {
+		beforeEach(saveKey);
+		const post: IdentityRequest = { site: 'e621', siteId: '5', handles: ['nightowl', 'thistle'] };
+		const thistle = { id: 'p2', name: 'Thistle', accounts: [acct('furaffinity', 'thistle')] };
+		const maincat = {
+			id: 'p1',
+			name: 'Maincat',
+			accounts: [acct('furaffinity', 'maincat'), acct('furaffinity', 'nightowl', { relation: 'alt', link: 'declared' })]
+		};
+		const byName = regArtist('g9', 'NightOwl', link.instagram('nightowl'));
+
+		it.each([
+			['saved', 'local', [], true],
+			['saved, beside a registry artist found by name', 'local', [byName], true],
+			['in the registry', 'registry', [regArtist('g1', 'Wren', link.furaffinity('thistle'))], false],
+			['new', 'new', [], false],
+			['new, beside a registry artist found by name', 'choose', [byName], false]
+		])('answers as if it credited the other alone, who is %s', async (_, kind, entries, save) => {
+			if (save) await ctx.db.insert(artists).values({ name: 'Moss', ...link.furaffinity('thistle'), createdAt: '2026-01-01' });
+			registry = holds(...entries);
+			refurrer = ties([thistle], null);
+			const alone = await shown(post);
+			expect(alone.result.finding.kind).toBe(kind);
+			for (const people of [
+				[maincat, thistle],
+				[thistle, maincat]
+			]) {
+				refurrer = ties(people, null);
+				expect(await shown(post)).toEqual(alone);
+			}
+		});
+
+		it('answers as if it credited nobody when neither can be offered', async () => {
+			registry = holds(byName);
+			refurrer = ties([], null);
+			const nobody = await shown(post);
+			expect(nobody.result.finding).toEqual({ kind: 'none', similar: 'NightOwl' });
+			const other = { ...maincat, id: 'p3', name: 'Inkfox' };
+			refurrer = ties([maincat, other], null);
+			expect(await shown(post)).toEqual(nobody);
+		});
+	});
+
+	// A main account saved here ends the search, and an alt doesn't, so only the alt's
+	// answer could carry a failure.
+	it('says the registry was checked for an artist who is known, though the last search failed', async () => {
+		await saveKey();
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		const moss = { name: 'Moss', ...link.bluesky('nightowl.example'), createdAt: '2026-01-01' };
+		await ctx.db.insert(artists).values(moss);
+		registry = (url) =>
+			url.searchParams.get('handle')?.includes('inkfoxart') ? new Response('down', { status: 503 }) : ok({ artists: [] });
+		const run = (relation: string) => {
+			const nightowl = acct('bluesky', 'nightowl.example', { stable_id: DID, relation });
+			const accounts = [inkfoxAccount, acct('twitter', 'inkfoxart', { stable_id: '99' }), nightowl];
+			refurrer = ties([{ id: 'p1', name: 'Inkfox', accounts }], inkfoxAccount);
+			return shown(faPost as IdentityRequest);
+		};
+		const main = await run('main');
+		expect(main.result).toMatchObject({ finding: { kind: 'local', artist: { name: 'Moss' } }, registry: 'checked' });
+		expect(await run('alt')).toEqual(main);
+
+		// The same for one only the registry has.
+		await ctx.db.delete(artists);
+		const down = registry;
+		registry = (url) =>
+			url.searchParams.has('q') ? ok({ artists: [regArtist('g1', 'Inkfox', link.bluesky('nightowl.example'))] }) : down(url);
+		const found = await run('alt');
+		expect(found.result).toMatchObject({ finding: { kind: 'registry', via: 'refurrer' }, registry: 'checked' });
+		expect(await run('main')).toEqual(found);
 	});
 
 	it('clears the refused marker once the key works', async () => {

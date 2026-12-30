@@ -143,12 +143,16 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	if (!personHits) onFail();
 
 	const finding = decideIdentity({ post, match, candidates, people, personHits: personHits ?? [], rows });
+	// Whether the last search ran depends on which of the person's accounts is known,
+	// so a failure must not show beside an artist it led to.
+	const settled = finding.kind === 'local' || finding.kind === 'registry';
 
 	const answer: IdentityAnswer = {
 		finding,
 		// One failed search is enough: the artist it would have found may be the one,
-		// so "no match" would be a guess. A match settles it whatever else failed.
-		registry: !registryOn ? 'off' : registryFailed && !match ? 'failed' : 'checked',
+		// so "no match" would be a guess. An artist who is known settles it whatever
+		// else failed.
+		registry: !registryOn ? 'off' : registryFailed && !settled ? 'failed' : 'checked',
 		refurrer: !key ? 'off' : !result ? 'not_asked' : result.ok ? 'answered' : result.reason,
 		retryAfter: result && !result.ok && result.reason === 'rate_limited' ? result.retryAfter : null,
 		credits: refurrerCreditsArtist(post.site)

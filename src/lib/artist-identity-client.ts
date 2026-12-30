@@ -137,6 +137,12 @@ export function uniqueChoices(choices: IdentityChoice[]): IdentityChoice[] {
 	return [...new Map(choices.map((x) => [choiceKey(x), x])).values()];
 }
 
+/** The answer when "Which one?" has one row: that artist, with nothing to choose. */
+export function onlyChoice(choice: IdentityChoice): IdentityFinding {
+	if (choice.kind === 'person') return { kind: 'new', person: choice.person };
+	return choice.kind === 'local' ? choice : { ...choice, via: 'refurrer' };
+}
+
 /** The endpoint's answer, or null when it isn't one. A status this client doesn't
  * know is refused too: it can't say what was checked. */
 export function parseIdentity(raw: unknown): IdentityAnswer | null {

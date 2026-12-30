@@ -17,6 +17,7 @@ import {
 	siteLabel,
 	type LookupResponse
 } from './artist-lookup';
+import { onlyChoice } from './artist-identity-client';
 import type {
 	IdentityAnswer,
 	IdentityChoice,
@@ -65,8 +66,11 @@ function offered(answer: IdentityAnswer, mayAdd: boolean): IdentityFinding {
 	if (finding.kind === 'new') return { kind: 'none', similar: null };
 	if (finding.kind !== 'choose') return finding;
 	const choices = finding.choices.filter((x) => x.kind !== 'person');
-	// A saved artist with their name is only there beside them.
-	return choices.length && finding.why !== 'same_name' ? { ...finding, choices } : { kind: 'none', similar: null };
+	// Anybody else in a list for one person is there by name alone, beside them.
+	if (finding.why !== 'several' || !choices.length) {
+		return { kind: 'none', similar: choices.find((x) => x.kind === 'registry')?.artist.name ?? null };
+	}
+	return choices.length === 1 ? onlyChoice(choices[0]) : { ...finding, choices };
 }
 
 /** Why ReFurrer was asked, the first sentence of what it answered. */
