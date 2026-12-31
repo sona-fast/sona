@@ -29,6 +29,7 @@ import { cleanMessage } from '$lib/server/metrics';
 import { artistIsLedgerOnly, artistShownPublicly } from '$lib/server/artist-visibility';
 import { artistDeleteBlockerCounts, artistDeleteBlockedError } from '$lib/server/artist-delete-blockers';
 import { parseDismissed, addDismissed } from '$lib/server/registry-dismissals';
+import { socialHandle } from '$lib/social-label';
 import type { Actions, PageServerLoad } from './$types';
 
 // site_settings key: JSON array of registry submission ids the contributor has
@@ -324,9 +325,13 @@ export const actions = {
 		// there was. Filling an empty one changes nothing.
 		const links = { furAffinityUrl, blueskyUrl, twitterUrl };
 		const held = (['furAffinityUrl', 'blueskyUrl', 'twitterUrl'] as const).filter((key) => existing?.[key]);
-		const sameAccount = (key: (typeof held)[number]) =>
-			links[key] === existing![key] ||
-			findLocalArtistsByHandle([{ [key]: existing![key] }], SOCIAL_KEY_TO_PLATFORM[key], [links[key] ?? '']).length > 0;
+		const sameAccount = (key: (typeof held)[number]) => {
+			if (links[key] === existing![key]) return true;
+			const platform = SOCIAL_KEY_TO_PLATFORM[key];
+			// The handle, not the link: a link on sfw.furaffinity.net would be read as its host.
+			const typed = socialHandle(platform, links[key]) ?? '';
+			return findLocalArtistsByHandle([{ [key]: existing![key] }], platform, [typed]).length > 0;
+		};
 		const personChanged = held.length
 			? !held.every(sameAccount)
 			: name !== existing?.name;

@@ -887,6 +887,35 @@ describe('update action — the ReFurrer person of an artist who becomes somebod
 		expect(await edit(links, { ...typed, [field]: '' })).toEqual(cleared);
 	});
 
+	const sfw = (user: string) => `https://sfw.furaffinity.net/user/${user}/`;
+	it.each([
+		['one sfw. link to another', sfw('inkfox'), sfw('thistle')],
+		['an sfw. link to a www. one', sfw('inkfox'), 'https://www.furaffinity.net/user/thistle'],
+		['a www. link to an sfw. one', links.furAffinityUrl, sfw('thistle')]
+	])("forgets it when FurAffinity goes from %s of somebody else's", async (_, stored, furaffinity) => {
+		expect(await edit({ ...links, furAffinityUrl: stored }, { ...typed, furaffinity })).toEqual(cleared);
+	});
+
+	it.each([
+		['sfw. to www.', sfw('inkfox'), links.furAffinityUrl],
+		['www. to sfw.', links.furAffinityUrl, sfw('InkFox')],
+		['sfw. to sfw. in other letters', sfw('inkfox'), sfw('Ink_Fox')]
+	])('keeps it when the FurAffinity link of the same person goes from %s', async (_, stored, furaffinity) => {
+		expect(await edit({ ...links, furAffinityUrl: stored }, { ...typed, furaffinity })).toEqual(kept);
+	});
+
+	it('reads "www." as part of a Bluesky handle', async () => {
+		const www = { ...links, blueskyUrl: 'https://bsky.app/profile/www.inkfox.example' };
+		expect(await edit(www, { ...typed, bluesky: 'WWW.inkfox.example' })).toEqual(kept);
+		expect(await edit(www, { ...typed, bluesky: 'inkfox.example' })).toEqual(cleared);
+		expect(await edit(links, { ...typed, bluesky: 'www.inkfox.example' })).toEqual(cleared);
+	});
+
+	it('keeps it when a Bluesky link by DID is saved again', async () => {
+		const did = 'https://bsky.app/profile/did:plc:inkfox2222222222222222ab';
+		expect(await edit({ ...links, blueskyUrl: did }, { ...typed, bluesky: `${did}/` })).toEqual(kept);
+	});
+
 	it('forgets it when a Twitter link gains an underscore, which is another account there', async () => {
 		expect(await edit(links, { ...typed, twitter: 'ink_fox' })).toEqual(cleared);
 	});
