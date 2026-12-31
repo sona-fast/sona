@@ -10,7 +10,8 @@ import {
 	galleryPageHref,
 	collectionContextQuery,
 	isValidCollectionSlug,
-	parseGalleryRating
+	parseGalleryRating,
+	showAllContentHref
 } from './gallery';
 
 // resolveGallerySort is the fallback chain the gallery load relies on: an
@@ -217,5 +218,38 @@ describe('galleryPageHref', () => {
 		const params = new URLSearchParams('q=fox&page=2');
 		galleryPageHref('/gallery', params, 5);
 		expect(params.toString()).toBe('q=fox&page=2');
+	});
+});
+
+// The empty grid's "Show all content" link (SONA-257). It drops only the
+// Content filter, and a timed-out load gets no link: dropping the filter
+// wouldn't bring the pieces back.
+describe('showAllContentHref', () => {
+	it('drops rating and page and keeps the other filters', () => {
+		const params = new URLSearchParams('q=fox&tag=reference&rating=nsfw&sort=oldest&page=3');
+		expect(showAllContentHref('/gallery', params, false)).toBe('/gallery?q=fox&tag=reference&sort=oldest');
+	});
+
+	it('returns the bare path when the rating was the only filter', () => {
+		expect(showAllContentHref('/gallery', new URLSearchParams('rating=sfw&page=2'), false)).toBe('/gallery');
+	});
+
+	it('returns null on a degraded load', () => {
+		expect(showAllContentHref('/gallery', new URLSearchParams('tag=reference&rating=nsfw'), true)).toBeNull();
+	});
+
+	it('returns null with no rating set', () => {
+		expect(showAllContentHref('/gallery', new URLSearchParams('tag=reference'), false)).toBeNull();
+	});
+
+	it('returns null for a rating the filter ignores', () => {
+		expect(showAllContentHref('/gallery', new URLSearchParams('rating=SFW'), false)).toBeNull();
+		expect(showAllContentHref('/gallery', new URLSearchParams('rating='), false)).toBeNull();
+	});
+
+	it('does not change the params it was given', () => {
+		const params = new URLSearchParams('rating=nsfw&page=2');
+		showAllContentHref('/gallery', params, false);
+		expect(params.toString()).toBe('rating=nsfw&page=2');
 	});
 });

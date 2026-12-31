@@ -536,6 +536,13 @@ select.input.input-sm {
 	.input-form-width {
 		max-width: 100%;
 	}
+
+	/* A field that shows on a phone at 16px: iOS Safari zooms the page when a
+	   field under 16px takes focus. Written as .input.input-no-zoom-mobile so it
+	   outranks .input's 14px wherever the two are declared. */
+	.input.input-no-zoom-mobile {
+		font-size: 16px;
+	}
 }
 
 /* Card — matches Lunaris Card (radius-none, card fill, 1px border, shadow) */

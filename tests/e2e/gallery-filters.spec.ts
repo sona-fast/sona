@@ -247,6 +247,58 @@ test.describe('gallery Content filter', () => {
 		await expect(cardLinks(page)).toHaveCount(3);
 		await expect(contentSelect(page)).toHaveValue('');
 	});
+
+	// A shared link unfurls with og:image unblurred, so the preview must never
+	// be an NSFW piece. mature-ref-sheet is the newest card, and the only one
+	// under NSFW only; ref-sheet is the newest SFW card.
+	const ogImage = (page: Page) => page.locator('meta[property="og:image"]');
+
+	test('the link preview skips NSFW cards', async ({ page }) => {
+		await page.goto('/gallery');
+		await expect(cardLinks(page).first()).toHaveAttribute('href', cardHref('mature-ref-sheet'));
+		await expect(ogImage(page)).toHaveAttribute('content', /\/e2e\/refsheet\.png$/);
+
+		await page.goto('/gallery?rating=nsfw');
+		await expect(cardLinks(page)).toHaveCount(1);
+		await expect(ogImage(page)).toHaveCount(0);
+	});
+});
+
+// On a phone the other filter selects hide to save room, but the Content
+// select stays, on its own row under the search box: a shared ?rating= link
+// must show the filter it applies, and a visitor must be able to clear it.
+test.describe('gallery Content filter on a phone', () => {
+	test.use({ viewport: { width: 390, height: 844 } });
+	test.beforeEach(() => test.slow());
+
+	test('shows the Content select and hides the other filter selects', async ({ page }) => {
+		await gotoHydrated(page);
+		const content = page.getByRole('combobox', { name: 'Content', exact: true });
+		await expect(content).toBeVisible();
+		// iOS Safari zooms the page when a field under 16px takes focus.
+		const fontSize = await content.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+		expect(fontSize).toBeGreaterThanOrEqual(16);
+		const search = page.locator('.filters input[type="search"]');
+		const [searchBox, contentBox] = [await search.boundingBox(), await content.boundingBox()];
+		// Its own full-width row, directly under the search box.
+		expect(contentBox!.y).toBeGreaterThan(searchBox!.y + searchBox!.height - 1);
+		expect(Math.abs(contentBox!.width - searchBox!.width)).toBeLessThanOrEqual(1);
+		for (const hidden of [
+			page.locator('.filters select[aria-label="Tag"]'),
+			page.locator('.filters input[aria-label="Artist"]'),
+			page.locator('.filters select[aria-label="Character"]'),
+			page.locator('.filters select[aria-label="Sort by"]')
+		]) {
+			await expect(hidden).toHaveCount(1);
+			await expect(hidden).toBeHidden();
+		}
+
+		await content.selectOption('sfw');
+		await expect(page).toHaveURL(/[?&]rating=sfw(&|$)/);
+		await expect(cardLinks(page)).toHaveCount(2);
+		await expect(cardLinks(page).first()).toHaveAttribute('href', cardHref('ref-sheet'));
+		await page.screenshot({ path: test.info().outputPath('gallery-content-phone.png'), fullPage: true });
+	});
 });
 
 // The worst case for the NSFW card's overlay is white art under the 60% scrim:

@@ -10,7 +10,7 @@
 	import GalleryTabs from '$lib/components/GalleryTabs.svelte';
 	import Meta from '$lib/components/Meta.svelte';
 	import { formatDate, cdnImage, rawFallback } from '$lib';
-	import { galleryContextQuery, galleryPageHref } from '$lib/gallery';
+	import { galleryContextQuery, galleryPageHref, showAllContentHref } from '$lib/gallery';
 	import * as m from '$lib/paraglide/messages';
 	import { galleryStatus } from '$lib/result-status';
 
@@ -50,15 +50,8 @@
 	// Pagination links keep the active search, filters, and sort.
 	const pageHref = (p: number) => galleryPageHref(pageState.url.pathname, pageState.url.searchParams, p);
 
-	// The empty grid's way back when the Content filter emptied it: the same
-	// URL without `rating` (and back on page 1), so the other filters stay.
-	const showAllContentHref = $derived.by(() => {
-		const params = new URLSearchParams(pageState.url.searchParams);
-		params.delete('rating');
-		params.delete('page');
-		const query = params.toString();
-		return query ? `${pageState.url.pathname}?${query}` : pageState.url.pathname;
-	});
+	// The empty grid's way back when the Content filter emptied it.
+	const showAllHref = $derived(showAllContentHref(pageState.url.pathname, pageState.url.searchParams, data.degraded));
 
 	const siteName = data.settings?.siteName ?? APP_NAME;
 	const metaTitle = m.gallery_meta_title({ siteName });
@@ -162,7 +155,7 @@
 	title={metaTitle}
 	description={metaDescription}
 	url={`${pageState.url.origin}${pageState.url.pathname}`}
-	image={data.images[0]?.imageUrl ?? null}
+	image={data.images.find((i) => !i.nsfw)?.imageUrl ?? null}
 	{siteName}
 />
 
@@ -414,9 +407,9 @@
 				{/each}
 			</select>
 		</div>
-		<div class="select-wrapper">
+		<div class="select-wrapper content-filter">
 			<select
-				class="input filter-select"
+				class="input filter-select input-no-zoom-mobile"
 				aria-label={m.gallery_filter_rating()}
 				value={data.filters.rating}
 				onchange={(e) => updateFilter('rating', e.currentTarget.value)}
@@ -485,8 +478,8 @@
 			<p class="empty">
 				{m.gallery_empty_artwork()}
 				<!-- A timed-out load is empty too, but dropping the filter wouldn't help there. -->
-				{#if data.filters.rating && !data.degraded}
-					<a href={showAllContentHref}>{m.gallery_empty_show_all()}</a>
+				{#if showAllHref}
+					<a href={showAllHref}>{m.gallery_empty_show_all()}</a>
 				{/if}
 			</p>
 		{/each}
@@ -931,6 +924,17 @@
 
 		.select-wrapper {
 			display: none;
+		}
+
+		/* The Content filter stays on a phone, on its own row under the search
+		   box, so a shared ?rating= link shows the filter it applies. */
+		.select-wrapper.content-filter {
+			display: block;
+			width: 100%;
+		}
+
+		.content-filter .filter-select {
+			width: 100%;
 		}
 
 		.view-toggle {

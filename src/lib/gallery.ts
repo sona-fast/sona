@@ -179,3 +179,16 @@ export function galleryPageHref(pathname: string, params: URLSearchParams, page:
 	const query = next.toString();
 	return query ? `${pathname}?${query}` : pathname;
 }
+
+/**
+ * The empty grid's way back when the Content filter emptied it (SONA-257): the
+ * same URL without `rating`, back on page 1, so the other filters stay. Null
+ * when no valid rating is set, or on a degraded load, where dropping the
+ * filter wouldn't bring any pieces back.
+ */
+export function showAllContentHref(pathname: string, params: URLSearchParams, degraded: boolean): string | null {
+	if (degraded || !parseGalleryRating(params.get(CONTEXT_PARAMS.rating))) return null;
+	const next = new URLSearchParams(params);
+	next.delete(CONTEXT_PARAMS.rating);
+	return galleryPageHref(pathname, next, 1);
+}
