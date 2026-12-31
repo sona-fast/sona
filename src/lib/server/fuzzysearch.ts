@@ -484,8 +484,9 @@ const SITE_PLATFORM: Partial<Record<LookupSite, Platform>> = {
 /**
  * Local artists whose stored socials point at one of a match's handles: the
  * site's platform, then findLocalArtistsByHandle, which the ledger's paste-a-
- * link lookup shares, so both agree with the registry import and the artists
- * API on what a match is.
+ * link lookup shares, so both agree on what a match is. The registry import and
+ * the artists API agree too, except that they tell a FurAffinity name's two
+ * spellings apart.
  *
  * A Bluesky match also offers its poster's DID, so an artist whose link was
  * saved as bsky.app/profile/did:plc:... is found with or without a resolved

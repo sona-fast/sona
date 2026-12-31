@@ -887,6 +887,10 @@ describe('update action — the ReFurrer person of an artist who becomes somebod
 		expect(await edit(links, { ...typed, [field]: '' })).toEqual(cleared);
 	});
 
+	it('forgets it when a Twitter link gains an underscore, which is another account there', async () => {
+		expect(await edit(links, { ...typed, twitter: 'ink_fox' })).toEqual(cleared);
+	});
+
 	it('forgets it when an artist with none of those links is renamed', async () => {
 		expect(await edit({}, { name: 'Thistle' })).toEqual(cleared);
 		expect(await edit({ telegramUrl: 'https://t.me/inkfox' }, { name: 'Thistle', telegram: 'inkfox' })).toEqual(cleared);
@@ -903,6 +907,11 @@ describe('update action — the ReFurrer person of an artist who becomes somebod
 			'the same links are written another way',
 			{ furAffinityUrl: 'inkfox', blueskyUrl: '@inkfox.example', twitterUrl: 'https://x.com/inkfox' },
 			{ furaffinity: 'https://www.furaffinity.net/user/InkFox', bluesky: 'Inkfox.example', twitter: '@InkFox' }
+		],
+		[
+			'the FurAffinity link is written with the underscore the site shows',
+			{ ...links, furAffinityUrl: 'https://www.furaffinity.net/user/inkfox' },
+			{ ...typed, furaffinity: 'https://www.furaffinity.net/user/Ink_Fox' }
 		]
 	])('keeps it when %s', async (_, stored, fields) => {
 		expect(await edit(stored, fields)).toEqual(kept);

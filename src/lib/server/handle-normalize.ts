@@ -65,11 +65,24 @@ export function blueskyHandleLink(handle: string): string {
 }
 
 /**
+ * A FurAffinity name as the account it stands for. FurAffinity shows Thistle_Wren
+ * for the account at /user/thistlewren, so letter case and underscores don't tell
+ * two accounts apart there. That's inferred from how a public FurAffinity library
+ * builds its links. For FurAffinity only: on Twitter an underscore makes it
+ * somebody else. Kept out of normalizeHandle, which has to agree with the registry.
+ */
+export function furAffinityAccount(name: string): string {
+	const lower = name.toLowerCase();
+	return lower.replace(/_/g, '') || lower;
+}
+
+/**
  * Rows whose stored socials hold one of `handles` on `platform`. Compares the
  * normalized forms `handlesOverlap` uses, so a pasted x.com link finds an
  * artist stored as twitter.com in any letter case, and the same name on another
- * platform is someone else. A full scan: there's no handle index, and a site
- * has tens to hundreds of artists.
+ * platform is someone else. On FurAffinity it also reads both spellings of a name
+ * as one account, which `handlesOverlap` doesn't. A full scan: there's no handle
+ * index, and a site has tens to hundreds of artists.
  */
 export function findLocalArtistsByHandle<T extends Record<string, unknown>>(
 	rows: T[],
@@ -82,16 +95,18 @@ export function findLocalArtistsByHandle<T extends Record<string, unknown>>(
 	// socialsToHandles reads it.
 	const read = (h: string) =>
 		normalizeHandle(platform, platform === 'bluesky' && !h.includes('/') ? blueskyHandleLink(h) : h);
-	const wanted = new Set(handles.map(read).filter((h) => h !== ''));
+	const account = (h: string) => (platform === 'furaffinity' ? furAffinityAccount(h) : h);
+	const wanted = new Set(handles.map(read).filter((h) => h !== '').map(account));
 	if (wanted.size === 0) return [];
+	const isWanted = (h: string) => wanted.has(account(h));
 	const stored = (row: T) =>
 		Object.entries(SOCIAL_KEY_TO_PLATFORM)
 			.filter(([key, p]) => p === platform && typeof row[key] === 'string')
 			.map(([key]) => read(row[key] as string));
 	return rows.filter(
 		(row) =>
-			stored(row).some((h) => wanted.has(h)) ||
-			storedProfileHandles(row, platform).some((h) => wanted.has(h)) ||
+			stored(row).some(isWanted) ||
+			storedProfileHandles(row, platform).some(isWanted) ||
 			(platform === 'deviantart' && wanted.has(legacyDeviantArtHandle(row.deviantArtUrl) ?? ''))
 	);
 }

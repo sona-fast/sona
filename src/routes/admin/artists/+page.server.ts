@@ -9,7 +9,7 @@ import {
 	shouldWriteAvatar
 } from '$lib/server/avatar';
 import { sanitizeText, parsePageParam } from '$lib/server/validate';
-import { handlesOverlap, normalizeSocialUrl } from '$lib/server/handle-normalize';
+import { SOCIAL_KEY_TO_PLATFORM, findLocalArtistsByHandle, normalizeSocialUrl } from '$lib/server/handle-normalize';
 import {
 	isRegistryEnabled,
 	isRegistryRefusal,
@@ -324,8 +324,11 @@ export const actions = {
 		// there was. Filling an empty one changes nothing.
 		const links = { furAffinityUrl, blueskyUrl, twitterUrl };
 		const held = (['furAffinityUrl', 'blueskyUrl', 'twitterUrl'] as const).filter((key) => existing?.[key]);
+		const sameAccount = (key: (typeof held)[number]) =>
+			links[key] === existing![key] ||
+			findLocalArtistsByHandle([{ [key]: existing![key] }], SOCIAL_KEY_TO_PLATFORM[key], [links[key] ?? '']).length > 0;
 		const personChanged = held.length
-			? held.some((key) => links[key] !== existing![key] && !handlesOverlap({ [key]: existing![key] }, { [key]: links[key] }))
+			? !held.every(sameAccount)
 			: name !== existing?.name;
 		let avatarUrl = existing?.avatarUrl ?? null;
 		let writeResolved = false;

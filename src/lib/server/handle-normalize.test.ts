@@ -364,3 +364,48 @@ describe('findLocalArtistsByHandle: a stored link on the platform\'s own subdoma
 		expect(normalizeHandle('furaffinity', 'https://sfw.furaffinity.net/user/taro')).toBe('sfw.furaffinity.net');
 	});
 });
+
+// FurAffinity shows Thistle_Wren for the account at /user/thistlewren.
+describe('findLocalArtistsByHandle: a FurAffinity name with and without its underscores (SONA-244)', () => {
+	const rows = [
+		{ id: 1, name: 'As the link', furAffinityUrl: 'https://www.furaffinity.net/user/thistlewren/' },
+		{ id: 2, name: 'As the name', furAffinityUrl: 'https://www.furaffinity.net/user/Thistle_Wren' },
+		{ id: 3, name: 'Sfw link', furAffinityUrl: 'https://sfw.furaffinity.net/user/Thistle_Wren/' },
+		{ id: 4, name: 'Bare', furAffinityUrl: 'thistle_wren' },
+		{ id: 5, name: 'Hyphen', furAffinityUrl: 'https://www.furaffinity.net/user/thistle-wren' },
+		{ id: 6, name: 'Dot', furAffinityUrl: 'https://www.furaffinity.net/user/thistle.wren' },
+		{ id: 7, name: 'Tilde', furAffinityUrl: 'https://www.furaffinity.net/user/~thistlewren' }
+	];
+	const find = (handle: string) => findLocalArtistsByHandle(rows, 'furaffinity', [handle]).map((r) => r.id);
+
+	it('is one account, whichever is stored and whichever is looked for', () => {
+		for (const handle of ['Thistle_Wren', 'thistlewren', 'THISTLEWREN', 'https://www.furaffinity.net/user/Thistle_Wren/']) {
+			expect(find(handle), handle).toEqual([1, 2, 3, 4]);
+		}
+	});
+
+	it('still tells apart names that differ in anything else', () => {
+		expect(find('thistle-wren')).toEqual([5]);
+		expect(find('thistle.wren')).toEqual([6]);
+		expect(find('~Thistle_Wren')).toEqual([7]);
+	});
+
+	it('finds a name that is only underscores under that name alone', () => {
+		const odd = [...rows, { id: 8, name: 'Underscores', furAffinityUrl: 'https://www.furaffinity.net/user/__' }];
+		expect(findLocalArtistsByHandle(odd, 'furaffinity', ['__']).map((r) => r.id)).toEqual([8]);
+	});
+
+	it('is two people on Twitter', () => {
+		const twitter = [
+			{ id: 1, twitterUrl: 'https://twitter.com/sample_artist' },
+			{ id: 2, twitterUrl: 'https://twitter.com/sampleartist' }
+		];
+		expect(findLocalArtistsByHandle(twitter, 'twitter', ['sample_artist']).map((r) => r.id)).toEqual([1]);
+		expect(findLocalArtistsByHandle(twitter, 'twitter', ['sampleartist']).map((r) => r.id)).toEqual([2]);
+	});
+
+	it('leaves the shared normalizer as registry matching knows it', () => {
+		expect(normalizeHandle('furaffinity', 'https://www.furaffinity.net/user/Thistle_Wren')).toBe('thistle_wren');
+		expect(handlesOverlap({ furAffinityUrl: rows[0].furAffinityUrl }, { furAffinityUrl: rows[1].furAffinityUrl })).toBe(false);
+	});
+});
