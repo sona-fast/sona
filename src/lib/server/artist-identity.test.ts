@@ -68,6 +68,16 @@ describe('registryQueries', () => {
 		expect(registryQueries(bskyPost)).toEqual({ links: [BSKY('inkfox.example')], names: ['inkfox'] });
 	});
 
+	it('asks for a FurAffinity account with and without its underscores', () => {
+		const links = (handles: string[], post = faPost) => registryQueries({ ...post, handles }).links;
+		expect(links(['After_Dark'])).toEqual([FA('After_Dark'), FA('afterdark')]);
+		// Letter case is no other spelling, and each link is asked for once.
+		expect(links(['InkFox'])).toEqual([FA('InkFox')]);
+		expect(links(['After_Dark', 'afterdark'])).toEqual([FA('After_Dark'), FA('afterdark')]);
+		// On Twitter that would be somebody else.
+		expect(links(['After_Dark'], { ...faPost, site: 'Twitter' })).toEqual(['https://twitter.com/After_Dark']);
+	});
+
 	it('reads an e621 tag as a name, and has no profile link for the site', () => {
 		expect(registryQueries({ ...e621Post, handles: ['thistle_wren_(artist)'] })).toEqual({
 			links: [],
@@ -88,6 +98,16 @@ describe('sortRegistryHits', () => {
 			globalId: 'g1',
 			account: { site: 'FurAffinity', handle: 'InkFox' }
 		});
+	});
+
+	it('matches a FurAffinity account under either spelling', () => {
+		for (const [handle, stored] of [
+			['After_Dark', 'afterdark'],
+			['afterdark', 'After_Dark']
+		]) {
+			const hit = reg('g1', 'Night', { furAffinityUrl: FA(stored) });
+			expect(sortRegistryHits({ ...faPost, handles: [handle] }, [hit], []).match?.globalId).toBe('g1');
+		}
 	});
 
 	it('treats a handle the artist gave up as a lead, not a match', () => {
@@ -838,18 +858,34 @@ describe('personLinks', () => {
 		const bluesky = acct({ site: 'bluesky', handle: 'wren.example', stableId: DID });
 		const twitter = acct({ site: 'twitter', handle: 'wrenarts' });
 
-		it('searches by both, the extra spelling last and never in place of another site', () => {
-			expect(personLinks(human([wren, bluesky]), e621Post, [])).toEqual([link, BSKY('wren.example'), shownAs]);
-			expect(personLinks(human([wren, bluesky, twitter]), e621Post, [])).toEqual([
-				link,
+		it('searches by both, and counts accounts rather than links', () => {
+			const instagram = acct({ site: 'instagram', handle: 'wrengram' });
+			const three = [link, shownAs, BSKY('wren.example'), 'https://twitter.com/wrenarts'];
+			expect(personLinks(human([wren, bluesky]), e621Post, [])).toEqual(three.slice(0, 3));
+			expect(personLinks(human([wren, bluesky, twitter]), e621Post, [])).toEqual(three);
+			expect(personLinks(human([wren, bluesky, twitter, instagram]), e621Post, [])).toEqual(three);
+			// Last of the three, it still brings both.
+			expect(personLinks(human([bluesky, twitter, wren, instagram]), e621Post, [])).toEqual([...three.slice(2), link, shownAs]);
+		});
+
+		it('leaves out whatever the first search sent', () => {
+			expect(personLinks(human([wren]), { ...faPost, handles: ['Thistle_Wren'] }, [])).toEqual([]);
+			expect(personLinks(human([wren]), { ...faPost, handles: ['thistlewren'] }, [])).toEqual([shownAs]);
+		});
+
+		it('takes no place from another site for the spelling the first search could not know', () => {
+			const instagram = acct({ site: 'instagram', handle: 'wrengram' });
+			expect(personLinks(human([wren, bluesky, twitter, instagram]), { ...faPost, handles: ['thistlewren'] }, [])).toEqual([
+				shownAs,
 				BSKY('wren.example'),
-				'https://twitter.com/wrenarts'
+				'https://twitter.com/wrenarts',
+				'https://www.instagram.com/wrengram'
 			]);
 		});
 
-		it('leaves out only the spelling the first search sent', () => {
-			expect(personLinks(human([wren]), { ...faPost, handles: ['Thistle_Wren'] }, [])).toEqual([link]);
-			expect(personLinks(human([wren]), { ...faPost, handles: ['thistlewren'] }, [])).toEqual([shownAs]);
+		it('searches for nobody the site has under the other spelling', () => {
+			expect(personLinks(human([wren, bluesky]), e621Post, [row(1, { furAffinityUrl: shownAs })])).toEqual([]);
+			expect(personLinks(human([{ ...wren, stableId: 'Thistle_Wren' }, bluesky]), e621Post, [row(1, { furAffinityUrl: link })])).toEqual([]);
 		});
 
 		it('does not count letter case as another spelling', () => {

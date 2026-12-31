@@ -11,7 +11,13 @@
 // the same as if a main account had been recognized.
 
 import { findLocalArtists } from './fuzzysearch';
-import { blueskyHandleLink, findLocalArtistsByHandle, handlesOverlap, normalizeSocialUrl } from './handle-normalize';
+import {
+	blueskyHandleLink,
+	findLocalArtistsByHandle,
+	furAffinityAccount,
+	handlesOverlap,
+	normalizeSocialUrl
+} from './handle-normalize';
 import type { RefurrerAccount, RefurrerCredit, RefurrerPersonRecord } from './refurrer';
 import { onlyChoice, uniqueChoices } from '$lib/artist-identity-client';
 import { profileUrlFor } from '$lib/artist-lookup';
@@ -33,9 +39,9 @@ import {
 export const MAX_CANDIDATES = 3;
 /** Handles of one post that are looked up. An e621 post can carry many tags. */
 const MAX_POST_HANDLES = 3;
-/** Registry searches for a person's own accounts: enough for each site Sona fills a
- * link for. */
-const MAX_PERSON_SEARCHES = 3;
+/** A person's own accounts that the registry is searched for: enough for each site
+ * Sona fills a link for. */
+const MAX_PERSON_ACCOUNTS = 3;
 
 /** An artist row: the columns this reads, with its socials under their own names. */
 export interface LocalArtistRow extends Record<string, unknown> {
@@ -66,13 +72,22 @@ const fold = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
 const postNames = (post: IdentityRequest) =>
 	new Set(post.handles.map((h) => fold(nameFrom(post.site, h))).filter(Boolean));
 
+/** A link as it's compared with another one built here. */
+const linkKey = (link: string) => link.toLowerCase().replace(/\/$/, '');
+const eachLinkOnce = (links: string[]) =>
+	links.filter((link, i) => links.findIndex((x) => linkKey(x) === linkKey(link)) === i);
+
 /** What to search the registry for: the post's account by its profile link, which
- * fixes the site, and the name in the handle. */
+ * fixes the site, and the name in the handle. The registry finds a link only as it
+ * was stored, so a FurAffinity name is also sent without its underscores. Where they
+ * go can't be told from the name without them: a post by thistlewren doesn't find an
+ * artist stored as /user/Thistle_Wren here. */
 export function registryQueries(post: IdentityRequest): { links: string[]; names: string[] } {
 	const handles = post.handles.slice(0, MAX_POST_HANDLES);
 	const dids = post.creditedDids ?? (post.site === 'Bluesky' ? [post.siteId.split('/')[0]] : []);
 	// A DID only where no handle resolved, because registry links hold handles.
-	const links = (handles.length ? handles : dids).flatMap((h) => profileUrlFor(post.site, h) ?? []);
+	const spelled = post.site === 'FurAffinity' ? handles.flatMap((h) => [h, furAffinityAccount(h)]) : handles;
+	const links = eachLinkOnce((spelled.length ? spelled : dids).flatMap((h) => profileUrlFor(post.site, h) ?? []));
 	const names = handles.map((h) => nameFrom(post.site, h)).filter((name) => name.length >= 2);
 	return { links, names: [...new Set(names)] };
 }
@@ -190,9 +205,6 @@ function incomparable(artist: RegResult, person: RefurrerPersonRecord): boolean 
 	);
 }
 
-/** A link as it's compared with another one built here. */
-const linkKey = (link: string) => link.toLowerCase().replace(/\/$/, '');
-
 /** An open account as storable profile links, its own first. FurAffinity shows a name
  * its links can spell another way, as Thistle_Wren for /user/thistlewren, and an
  * artist can have been shared under either. */
@@ -200,24 +212,28 @@ function profileLinks(account: RefurrerAccount): string[] {
 	const platform = platformOf(account.site);
 	if (!platform) return [];
 	const names = platform === 'furaffinity' ? [account.stableId, account.handle] : [account.handle];
-	const links = names.filter(Boolean).flatMap((name) => {
-		return normalizeSocialUrl(platform, platform === 'bluesky' ? blueskyHandleLink(name) : name) || [];
-	});
-	return links.filter((link, i) => links.findIndex((x) => linkKey(x) === linkKey(link)) === i);
+	return eachLinkOnce(
+		names.filter(Boolean).flatMap((name) => {
+			return normalizeSocialUrl(platform, platform === 'bluesky' ? blueskyHandleLink(name) : name) || [];
+		})
+	);
 }
 
-/** Registry searches for the person's own accounts, less the spelling of the post's
- * that the first search sent. Another spelling comes after every account's own link,
- * so it never takes the place of another site. Only accounts the owner may be shown
- * are sent, and none for a person the site already has: the answer is that artist
- * whatever the registry says, and the link could be one the owner keeps private. */
+/** Registry searches for the person's own accounts, less the links the first search
+ * sent. The limit is on accounts that search didn't cover, and each brings every
+ * spelling of its link, so a second spelling never takes the place of another site.
+ * Only accounts the owner may be shown are sent, and none for a person the site
+ * already has: the answer is that artist whatever the registry says, and the link
+ * could be one the owner keeps private. */
 export function personLinks(person: RefurrerPersonRecord, post: IdentityRequest, rows: LocalArtistRow[]): string[] {
 	const open = person.accounts.filter((a) => isOpen(a, person));
 	if (rows.some((row) => row.refurrerPersonId === person.id) || rowsWith(rows, open).length) return [];
 	const sent = new Set(registryQueries(post).links.map(linkKey));
-	const links = open.map(profileLinks);
-	const ordered = [...links.flatMap((x) => x.slice(0, 1)), ...links.flatMap((x) => x.slice(1))];
-	return [...new Set(ordered)].filter((link) => !sent.has(linkKey(link))).slice(0, MAX_PERSON_SEARCHES);
+	const accounts = open.map(profileLinks).filter((links) => links.length);
+	const isCovered = (links: string[]) => links.some((link) => sent.has(linkKey(link)));
+	const others = accounts.filter((links) => !isCovered(links)).slice(0, MAX_PERSON_ACCOUNTS);
+	const links = [...accounts.filter(isCovered), ...others].flat();
+	return eachLinkOnce(links).filter((link) => !sent.has(linkKey(link)));
 }
 
 /** The person as the browser may see them. */

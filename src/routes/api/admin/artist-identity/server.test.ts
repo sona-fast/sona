@@ -605,6 +605,25 @@ describe('POST /api/admin/artist-identity', () => {
 			expect((await answer(post, withRegistry)).finding).toMatchObject({ kind: 'registry', artist: { globalId: 'g1' } });
 		});
 
+		it('finds them for a person with an account on every site Sona fills in', async () => {
+			const wren = acct('furaffinity', 'Thistle_Wren', { stable_id: 'thistlewren' });
+			const accounts = [wren, acct('bluesky', 'wren.example', { stable_id: DID }), acct('twitter', 'wrenarts', { stable_id: '99' })];
+			refurrer = ties([{ id: 'p1', name: 'Thistle', accounts }], null);
+			registry = holds(regArtist('g1', 'Wren Arts', link.furaffinity('Thistle_Wren')));
+			expect((await answer(e621Post, withRegistry)).finding).toMatchObject({ kind: 'registry', artist: { globalId: 'g1' } });
+			// Each link was asked for once.
+			const links = asked(REGISTRY).flatMap((c) => c.url.searchParams.get('handle')?.toLowerCase() ?? []);
+			expect(links).toHaveLength(4);
+			expect(new Set(links).size).toBe(4);
+		});
+
+		// An import would save them a second time: POST /api/artists compares the links as written.
+		it('names the artist saved as the link, not the registry entry stored as the name', async () => {
+			await ctx.db.insert(artists).values({ name: 'Wren', ...link.furaffinity('thistlewren'), createdAt: '2026-01-01' });
+			registry = holds(regArtist('g1', 'Thistle Wren', link.furaffinity('Thistle_Wren')));
+			expect((await answer(e621Post, withRegistry)).finding).toEqual({ kind: 'local', artist: { id: 1, name: 'Wren' } });
+		});
+
 		it('fills in the link and shows the name', async () => {
 			for (const post of [e621Post, wrenPost]) {
 				expect((await answer(post, withRegistry)).finding).toMatchObject({
@@ -616,6 +635,29 @@ describe('POST /api/admin/artist-identity', () => {
 				});
 			}
 		});
+	});
+
+	// The first search knows only the post, so what it finds can't depend on what ReFurrer
+	// calls the account.
+	it('finds the registry artist at /user/afterdark for a post by After_Dark, whoever posted it', async () => {
+		registry = holds(regArtist('g1', 'Night', link.furaffinity('afterdark')));
+		const post: IdentityRequest = { site: 'FurAffinity', siteId: '5', handles: ['After_Dark'] };
+		const poster = acct('furaffinity', 'After_Dark', { stable_id: 'afterdark' });
+		refurrer = ties([], poster);
+		const keyless = await shown(post);
+		expect(keyless.result).toMatchObject({ finding: { kind: 'registry', via: 'post', artist: { globalId: 'g1' } }, refurrer: 'off' });
+
+		await saveKey();
+		const unlisted = await shown(post);
+		expect(unlisted.result.refurrer).toBe('not_asked');
+		expect(unlisted.result.finding).toEqual(keyless.result.finding);
+		expect(unlisted.text).toBe(keyless.text);
+		for (const kind of [{}, { relation: 'alt', link: 'declared' }, { relation: 'shared' }, { link: 'matched' }]) {
+			const posted = { ...poster, ...kind };
+			refurrer = ties([{ id: 'p1', name: 'Maincat', accounts: [acct('twitter', 'maincat', { stable_id: '9' }), posted] }], posted);
+			expect(await shown(post)).toEqual(unlisted);
+		}
+		expect(asked('https://refurrer.com')).toEqual([]);
 	});
 
 	it('clears the refused marker once the key works', async () => {
