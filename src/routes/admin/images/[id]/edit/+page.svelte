@@ -571,23 +571,26 @@
 		clearFilledArtist();
 		const free = (value: string) => value.trim() === '';
 		let wrote = false;
+		// Only the links written here are theirs: one the owner typed says nothing
+		// about who this is. Kept apart from the tags, which an edit clears.
+		const filled: RefurrerPerson['prefill'] = {};
 		if (free(artistName)) {
 			artistName = person.name;
 			nameTagged = wrote = true;
 		}
 		if (twitter && free(newTwitter)) {
-			newTwitter = twitter;
+			newTwitter = filled.twitter = twitter;
 			twitterTagged = wrote = true;
 		}
 		if (bluesky && free(newBluesky)) {
-			newBluesky = bluesky;
+			newBluesky = filled.bluesky = bluesky;
 			blueskyTagged = wrote = true;
 		}
 		if (furaffinity && free(newFuraffinity)) {
-			newFuraffinity = furaffinity;
+			newFuraffinity = filled.furaffinity = furaffinity;
 			furaffinityTagged = wrote = true;
 		}
-		formPerson = person;
+		formPerson = { ...person, prefill: filled };
 		// The panel's status line reports what was filled.
 		if (!wrote) announcer.say(m.admin_lookup_announce_seed_kept());
 	}

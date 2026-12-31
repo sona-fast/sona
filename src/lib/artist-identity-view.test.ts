@@ -343,6 +343,65 @@ describe('what Sona filled from ReFurrer', () => {
 		// No link to go by, and an empty Twitter field isn't one.
 		expect(stillThatPerson({ name: 'Inkfox', prefill: {} }, { name: 'Ink', twitter: '' })).toBe(false);
 	});
+
+	describe('a filled link that now goes to someone else', () => {
+		const fa = (handle: string) => `https://www.furaffinity.net/user/${handle}/`;
+		const THISTLE = { name: 'Thistle', prefill: { furaffinity: fa('thistle') } };
+
+		it('drops the person even when the name still matches', () => {
+			expect(stillThatPerson(THISTLE, { name: 'Thistle', furaffinity: fa('thistlewren') })).toBe(false);
+			expect(stillThatPerson(THISTLE, { name: 'Thistle', furaffinity: 'thistlewren' })).toBe(false);
+		});
+
+		it('drops them when one of two filled links is replaced', () => {
+			expect(stillThatPerson(PERSON, { name: 'Inkfox', furaffinity: PERSON.prefill.furaffinity, bluesky: 'wren.example' })).toBe(false);
+			expect(stillThatPerson(PERSON, { name: 'Ink', furaffinity: fa('maincat'), bluesky: 'inkfox.example' })).toBe(false);
+		});
+
+		it('keeps them when a filled link is only emptied', () => {
+			expect(stillThatPerson(PERSON, { name: 'Inkfox', furaffinity: '  ', bluesky: 'inkfox.example' })).toBe(true);
+			expect(stillThatPerson(PERSON, { name: 'Ink', furaffinity: '', bluesky: 'inkfox.example' })).toBe(true);
+		});
+
+		it('reads the same account written another way as the same', () => {
+			const wren = { name: 'Rowan', prefill: { furaffinity: fa('thistle_wren'), bluesky: 'wren.example', twitter: 'https://twitter.com/Wren_Art' } };
+			for (const furaffinity of [
+				fa('thistlewren'),
+				fa('Thistle_Wren'),
+				'https://sfw.furaffinity.net/user/thistlewren',
+				'furaffinity.net/user/thistle_wren/gallery',
+				'thistlewren',
+				'@Thistle_Wren'
+			]) {
+				expect(stillThatPerson(wren, { name: 'Rowan', furaffinity })).toBe(true);
+				// Without the name, the link is what still ties the form to them.
+				expect(stillThatPerson(wren, { name: 'Wren', furaffinity })).toBe(true);
+			}
+			for (const bluesky of ['https://bsky.app/profile/wren.example', '@Wren.example', 'WREN.EXAMPLE']) {
+				expect(stillThatPerson(wren, { name: 'Wren', bluesky })).toBe(true);
+			}
+			for (const twitter of ['wren_art', '@Wren_Art', 'https://x.com/wren_art']) {
+				expect(stillThatPerson(wren, { name: 'Wren', twitter })).toBe(true);
+			}
+		});
+
+		it('reads an underscore on Twitter as another person', () => {
+			const wren = { name: 'Wren', prefill: { twitter: 'https://twitter.com/wren_art' } };
+			expect(stillThatPerson(wren, { name: 'Wren', twitter: 'https://twitter.com/wrenart' })).toBe(false);
+		});
+
+		it("reads a link that isn't anybody's account as another person", () => {
+			expect(stillThatPerson(THISTLE, { name: 'Thistle', furaffinity: 'not a link' })).toBe(false);
+			expect(stillThatPerson(THISTLE, { name: 'Thistle', furaffinity: 'https://example.com/user/thistle' })).toBe(false);
+		});
+
+		it("ignores a link Sona didn't fill", () => {
+			// The edit page passes only what it filled: the owner had typed FurAffinity.
+			const filledNameOnly = { name: 'Inkfox', prefill: { bluesky: PERSON.prefill.bluesky } };
+			expect(stillThatPerson(filledNameOnly, { name: 'Inkfox', furaffinity: fa('maincat'), bluesky: 'inkfox.example' })).toBe(true);
+			expect(stillThatPerson({ name: 'Inkfox', prefill: {} }, { name: 'Inkfox', furaffinity: fa('maincat') })).toBe(true);
+		});
+	});
 });
 
 it('says when an import changed an artist who was already here', () => {

@@ -18,6 +18,8 @@ import {
 	type LookupResponse
 } from './artist-lookup';
 import { onlyChoice } from './artist-identity-client';
+import { furAffinityAccount } from './handle-classify';
+import { socialHandle } from './social-label';
 import type {
 	IdentityAnswer,
 	IdentityChoice,
@@ -283,13 +285,32 @@ export function refurrerGuessLine(filled: { name: boolean } & RefurrerPerson['pr
 		: m.admin_new_artist_refurrer_guess({ fields: list(fields) });
 }
 
+/** The account a link or handle goes to, however it's written: a full or bare
+ * profile link, a subdomain, an @, letter case, and on FurAffinity underscores.
+ * A value that names no account on the site is compared as typed. */
+function linkAccount(site: keyof RefurrerPerson['prefill'], value: string): string {
+	const trimmed = value.trim();
+	const handle = (socialHandle(site, trimmed) ?? trimmed).toLowerCase();
+	return site === 'furaffinity' ? furAffinityAccount(handle) : handle;
+}
+
 /** Whether the form still describes the person ReFurrer named: the name or one of
  * their links is as Sona filled it. Once none is, the artist is the owner's own
- * and the person's ID mustn't be saved with them. */
+ * and the person's ID mustn't be saved with them. A filled link that now goes to
+ * another account is somebody else whatever the name says: many artists share a
+ * name. An emptied one says nothing about who it is.
+ *
+ * `person.prefill` holds only the links Sona filled. One the owner typed is theirs
+ * and counts neither way. */
 export function stillThatPerson(
 	person: Pick<RefurrerPerson, 'name' | 'prefill'>,
 	form: { name: string } & RefurrerPerson['prefill']
 ): boolean {
-	if (form.name.trim() === person.name.trim()) return true;
-	return LINK_SITES.some(([key]) => !!person.prefill[key] && form[key]?.trim() === person.prefill[key]);
+	const held = LINK_SITES.flatMap(([key]) => {
+		const filled = person.prefill[key];
+		const value = form[key]?.trim();
+		return filled && value ? [linkAccount(key, value) === linkAccount(key, filled)] : [];
+	});
+	if (held.includes(false)) return false;
+	return form.name.trim() === person.name.trim() || held.length > 0;
 }

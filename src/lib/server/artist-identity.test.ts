@@ -87,7 +87,10 @@ describe('registryQueries', () => {
 
 	it('falls back to the DID of the credited account, never the one that posted', () => {
 		const { links } = registryQueries({ ...bskyPost, handles: [], creditedDids: [OTHER_DID] });
-		expect(links.map(decodeURIComponent)).toEqual([BSKY(OTHER_DID)]);
+		// With its colons as they are: that's how a registry link holds a DID.
+		expect(links).toEqual([BSKY(OTHER_DID)]);
+		// No DID is no link, not a link to nobody.
+		expect(registryQueries({ ...bskyPost, handles: [], siteId: '' }).links).toEqual([]);
 	});
 });
 

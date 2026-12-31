@@ -9,7 +9,7 @@
 
 import { sanitizeUrl, stripControlChars } from './validate';
 import { socialHandle } from '../social-label';
-import { SOCIAL_KEY_TO_PLATFORM, normalizeHandle } from '../handle-classify';
+import { SOCIAL_KEY_TO_PLATFORM, furAffinityAccount, normalizeHandle } from '../handle-classify';
 import {
 	RESERVED_SEGMENTS,
 	deviantArtUserSubdomain,
@@ -19,7 +19,7 @@ import {
 	type SocialPlatform
 } from '../social-platforms';
 
-export { SOCIAL_KEY_TO_PLATFORM, normalizeHandle, type Platform };
+export { SOCIAL_KEY_TO_PLATFORM, furAffinityAccount, normalizeHandle, type Platform };
 
 /** Letters, digits, and . _ - — what a bare handle may contain (Bluesky handles
  *  contain dots). */
@@ -62,18 +62,6 @@ export function handlesOverlap(a: Record<string, unknown>, b: Record<string, unk
  */
 export function blueskyHandleLink(handle: string): string {
 	return `https://bsky.app/profile/${handle.trim().replace(/^@+/, '')}`;
-}
-
-/**
- * A FurAffinity name as the account it stands for. FurAffinity shows Thistle_Wren
- * for the account at /user/thistlewren, so letter case and underscores don't tell
- * two accounts apart there. That's inferred from how a public FurAffinity library
- * builds its links. For FurAffinity only: on Twitter an underscore makes it
- * somebody else. Kept out of normalizeHandle, which has to agree with the registry.
- */
-export function furAffinityAccount(name: string): string {
-	const lower = name.toLowerCase();
-	return lower.replace(/_/g, '') || lower;
 }
 
 /**

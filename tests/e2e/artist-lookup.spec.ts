@@ -7654,6 +7654,26 @@ test.describe('with a key saved', () => {
 			await pick('Inkfox');
 			await expect(twitter).toHaveValue('https://twitter.com/mine');
 			await expect(page.locator('#new-artist-furaffinity')).toHaveValue(fa('inkfox'));
+			// Sona didn't fill that link, so it says nothing about who this is.
+			await expect(page.locator('input[name="refurrerPersonId"]')).toHaveValue('p1');
+		});
+
+		test('edit page: saves no ReFurrer ID once a filled link goes to another account', async ({ page }) => {
+			await stubLookup(page, strangerBody('inkfoxart'));
+			await stubIdentity(page, identityBody({ kind: 'new', person: INKFOX }));
+			await gotoEditHydrated(page);
+			await lookUp(page);
+			await act(page, 'Add Inkfox as a new artist');
+			const id = page.locator('input[name="refurrerPersonId"]');
+			const furaffinity = page.locator('#new-artist-furaffinity');
+			await expect(id).toHaveValue(INKFOX.id);
+			// The same account written another way is still them.
+			await furaffinity.fill('https://sfw.furaffinity.net/user/InkFox');
+			await expect(id).toHaveValue(INKFOX.id);
+			// Another artist with the same name.
+			await furaffinity.fill('https://www.furaffinity.net/user/inkfoxwren/');
+			await expect(page.locator('#artistName')).toHaveValue('Inkfox');
+			await expect(id).toHaveCount(0);
 		});
 
 		// 320px is a phone held upright, or a desktop window at 400% zoom.
@@ -7911,6 +7931,22 @@ test.describe('with a key saved', () => {
 				['Thistle', undefined, undefined],
 				['Inkfox Studio', 'registry-inkfoxstudio', undefined]
 			]);
+		});
+
+		test('saves no ReFurrer ID once a filled link goes to another artist of that name', async ({ page }) => {
+			await stubLookup(page, strangerBody('inkfoxart'));
+			await stubIdentity(page, identityBody({ kind: 'new', person: INKFOX }));
+			const saved = await stubSaveArtist(page);
+			await oneDoneTile(page);
+			await lookUp(page);
+			await act(page, 'Add Inkfox as a new artist');
+			await dialog(page).getByLabel('FurAffinity').fill('https://www.furaffinity.net/user/inkfoxwren/');
+			await expect(dialog(page).locator('#new-artist-name')).toHaveValue('Inkfox');
+			await dialog(page).getByRole('button', { name: 'Create Artist' }).click();
+			await expect(button(page, 'Using Inkfox')).toBeFocused();
+			expect(saved).toHaveLength(1);
+			expect(saved[0]).toMatchObject({ name: 'Inkfox', furaffinity: 'https://www.furaffinity.net/user/inkfoxwren/' });
+			expect(saved[0]).not.toHaveProperty('refurrerPersonId');
 		});
 
 		test('fills the name alone, and offers no share without the registry', async ({ page }, testInfo) => {
