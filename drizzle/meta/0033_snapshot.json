@@ -1,8 +1,8 @@
 {
+  "id": "601bccbb-8171-4dea-b6ee-9848101d7760",
+  "prevId": "02ab1597-4ede-4cd0-ad7f-a354d58bd38d",
   "version": "6",
   "dialect": "sqlite",
-  "id": "7bb72c95-5dc7-42b2-ad52-c0074e019a2c",
-  "prevId": "02ab1597-4ede-4cd0-ad7f-a354d58bd38d",
   "tables": {
     "artists": {
       "name": "artists",
@@ -120,13 +120,6 @@
           "autoincrement": false,
           "default": false
         },
-        "refurrer_person_id": {
-          "name": "refurrer_person_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "text",
@@ -209,28 +202,28 @@
         "avatar_credits_avatar_id_vr_avatars_id_fk": {
           "name": "avatar_credits_avatar_id_vr_avatars_id_fk",
           "tableFrom": "avatar_credits",
-          "tableTo": "vr_avatars",
           "columnsFrom": [
             "avatar_id"
           ],
+          "tableTo": "vr_avatars",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "avatar_credits_artist_id_artists_id_fk": {
           "name": "avatar_credits_artist_id_artists_id_fk",
           "tableFrom": "avatar_credits",
-          "tableTo": "artists",
           "columnsFrom": [
             "artist_id"
           ],
+          "tableTo": "artists",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -297,15 +290,15 @@
         "avatar_media_avatar_id_vr_avatars_id_fk": {
           "name": "avatar_media_avatar_id_vr_avatars_id_fk",
           "tableFrom": "avatar_media",
-          "tableTo": "vr_avatars",
           "columnsFrom": [
             "avatar_id"
           ],
+          "tableTo": "vr_avatars",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -351,15 +344,15 @@
         "avatar_platforms_avatar_id_vr_avatars_id_fk": {
           "name": "avatar_platforms_avatar_id_vr_avatars_id_fk",
           "tableFrom": "avatar_platforms",
-          "tableTo": "vr_avatars",
           "columnsFrom": [
             "avatar_id"
           ],
+          "tableTo": "vr_avatars",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -481,15 +474,15 @@
         "characters_reference_image_id_images_id_fk": {
           "name": "characters_reference_image_id_images_id_fk",
           "tableFrom": "characters",
-          "tableTo": "images",
           "columnsFrom": [
             "reference_image_id"
           ],
+          "tableTo": "images",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         }
       },
       "compositePrimaryKeys": {},
@@ -581,28 +574,28 @@
         "commission_characters_commission_id_commissions_id_fk": {
           "name": "commission_characters_commission_id_commissions_id_fk",
           "tableFrom": "commission_characters",
-          "tableTo": "commissions",
           "columnsFrom": [
             "commission_id"
           ],
+          "tableTo": "commissions",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "commission_characters_character_id_characters_id_fk": {
           "name": "commission_characters_character_id_characters_id_fk",
           "tableFrom": "commission_characters",
-          "tableTo": "characters",
           "columnsFrom": [
             "character_id"
           ],
+          "tableTo": "characters",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -754,28 +747,28 @@
         "commissions_artist_id_artists_id_fk": {
           "name": "commissions_artist_id_artists_id_fk",
           "tableFrom": "commissions",
-          "tableTo": "artists",
           "columnsFrom": [
             "artist_id"
           ],
+          "tableTo": "artists",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "commissions_image_id_images_id_fk": {
           "name": "commissions_image_id_images_id_fk",
           "tableFrom": "commissions",
-          "tableTo": "images",
           "columnsFrom": [
             "image_id"
           ],
+          "tableTo": "images",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         }
       },
       "compositePrimaryKeys": {},
@@ -1069,28 +1062,28 @@
         "image_characters_image_id_images_id_fk": {
           "name": "image_characters_image_id_images_id_fk",
           "tableFrom": "image_characters",
-          "tableTo": "images",
           "columnsFrom": [
             "image_id"
           ],
+          "tableTo": "images",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "image_characters_character_id_characters_id_fk": {
           "name": "image_characters_character_id_characters_id_fk",
           "tableFrom": "image_characters",
-          "tableTo": "characters",
           "columnsFrom": [
             "character_id"
           ],
+          "tableTo": "characters",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -1128,28 +1121,28 @@
         "image_tags_image_id_images_id_fk": {
           "name": "image_tags_image_id_images_id_fk",
           "tableFrom": "image_tags",
-          "tableTo": "images",
           "columnsFrom": [
             "image_id"
           ],
+          "tableTo": "images",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "image_tags_tag_id_tags_id_fk": {
           "name": "image_tags_tag_id_tags_id_fk",
           "tableFrom": "image_tags",
-          "tableTo": "tags",
           "columnsFrom": [
             "tag_id"
           ],
+          "tableTo": "tags",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -1323,41 +1316,41 @@
         "images_artist_id_artists_id_fk": {
           "name": "images_artist_id_artists_id_fk",
           "tableFrom": "images",
-          "tableTo": "artists",
           "columnsFrom": [
             "artist_id"
           ],
+          "tableTo": "artists",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "images_collection_id_collections_id_fk": {
           "name": "images_collection_id_collections_id_fk",
           "tableFrom": "images",
-          "tableTo": "collections",
           "columnsFrom": [
             "collection_id"
           ],
+          "tableTo": "collections",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "images_parent_image_id_images_id_fk": {
           "name": "images_parent_image_id_images_id_fk",
           "tableFrom": "images",
-          "tableTo": "images",
           "columnsFrom": [
             "parent_image_id"
           ],
+          "tableTo": "images",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -1529,15 +1522,15 @@
         "sticker_emojis_sticker_id_stickers_id_fk": {
           "name": "sticker_emojis_sticker_id_stickers_id_fk",
           "tableFrom": "sticker_emojis",
-          "tableTo": "stickers",
           "columnsFrom": [
             "sticker_id"
           ],
+          "tableTo": "stickers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -1646,28 +1639,28 @@
         "sticker_packs_character_id_characters_id_fk": {
           "name": "sticker_packs_character_id_characters_id_fk",
           "tableFrom": "sticker_packs",
-          "tableTo": "characters",
           "columnsFrom": [
             "character_id"
           ],
+          "tableTo": "characters",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "sticker_packs_manager_artist_id_artists_id_fk": {
           "name": "sticker_packs_manager_artist_id_artists_id_fk",
           "tableFrom": "sticker_packs",
-          "tableTo": "artists",
           "columnsFrom": [
             "manager_artist_id"
           ],
+          "tableTo": "artists",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1793,28 +1786,28 @@
         "stickers_pack_id_sticker_packs_id_fk": {
           "name": "stickers_pack_id_sticker_packs_id_fk",
           "tableFrom": "stickers",
-          "tableTo": "sticker_packs",
           "columnsFrom": [
             "pack_id"
           ],
+          "tableTo": "sticker_packs",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "stickers_artist_id_artists_id_fk": {
           "name": "stickers_artist_id_artists_id_fk",
           "tableFrom": "stickers",
-          "tableTo": "artists",
           "columnsFrom": [
             "artist_id"
           ],
+          "tableTo": "artists",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1992,28 +1985,28 @@
         "vr_avatars_character_id_characters_id_fk": {
           "name": "vr_avatars_character_id_characters_id_fk",
           "tableFrom": "vr_avatars",
-          "tableTo": "characters",
           "columnsFrom": [
             "character_id"
           ],
+          "tableTo": "characters",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "vr_avatars_poster_image_id_images_id_fk": {
           "name": "vr_avatars_poster_image_id_images_id_fk",
           "tableFrom": "vr_avatars",
-          "tableTo": "images",
           "columnsFrom": [
             "poster_image_id"
           ],
+          "tableTo": "images",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         }
       },
       "compositePrimaryKeys": {},
@@ -2024,9 +2017,9 @@
   "views": {},
   "enums": {},
   "_meta": {
+    "columns": {},
     "schemas": {},
-    "tables": {},
-    "columns": {}
+    "tables": {}
   },
   "internal": {
     "indexes": {}
