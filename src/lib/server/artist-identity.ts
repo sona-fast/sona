@@ -280,11 +280,18 @@ function listed(choices: IdentityChoice[]): IdentityChoice[] {
 export function decideIdentity(inputs: IdentityInputs): IdentityFinding {
 	const { post, match, candidates, people, personHits, rows } = inputs;
 	const local = (row: LocalArtistRow) => ({ kind: 'local' as const, artist: { id: row.id, name: row.name } });
-	/** Whom an import of this registry artist would overwrite: the same two rules, in
-	 * the same order, as POST /api/artists. */
-	const savedAs = (artist: RegResult) =>
-		rows.find((row) => row.globalId === artist.globalId) ??
-		rows.find((row) => !row.globalId && handlesOverlap(row, artist.socials));
+	/** Whom an import of this registry artist would overwrite: the first two rules are
+	 * POST /api/artists's, in its order. The third is for somebody it would miss, whose
+	 * FurAffinity link is saved in the other spelling: importing would add them again. */
+	const savedAs = (artist: RegResult) => {
+		const unlinked = rows.filter((row) => !row.globalId);
+		const onFurAffinity = socialHandle('furaffinity', artist.socials.furAffinityUrl) ?? '';
+		return (
+			rows.find((row) => row.globalId === artist.globalId) ??
+			unlinked.find((row) => handlesOverlap(row, artist.socials)) ??
+			findLocalArtistsByHandle(unlinked, 'furaffinity', [onFurAffinity])[0]
+		);
+	};
 	const fromRegistry = (artist: RegResult) => {
 		const row = savedAs(artist);
 		return row ? local(row) : { kind: 'registry' as const, artist: { ...artist, account: registryAccount(artist) } };

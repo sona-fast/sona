@@ -770,6 +770,61 @@ describe('POST /api/admin/artist-identity', () => {
 		expect(asked('https://refurrer.com')).toEqual([]);
 	});
 
+	// POST /api/artists tells the two spellings apart, so importing the registry's entry
+	// would save the artist a second time.
+	describe('an artist saved as /user/thistlewren whom the registry has at /user/Thistle_Wren', () => {
+		const onTwitter = { twitterUrl: 'https://twitter.com/wrenarts' };
+		const twitter = acct('twitter', 'wrenarts', { stable_id: '99' });
+		const local = { kind: 'local', artist: { id: 1, name: 'Wren' } };
+		const save = (over: Partial<typeof artists.$inferInsert> = {}) =>
+			ctx.db.insert(artists).values({ name: 'Wren', ...link.furaffinity('thistlewren'), createdAt: '2026-01-01', ...over });
+		const twitterPost: IdentityRequest = { site: 'Twitter', siteId: '5', handles: ['wrenarts'] };
+		const e621Post: IdentityRequest = { site: 'e621', siteId: '5', handles: ['wrenarts'] };
+		/** The registry's one artist, found by their Twitter link or by name. */
+		const has = (socials: Record<string, string>, name = 'Thistle Wren') => (url: URL) => {
+			const byTwitter = socials.twitterUrl && url.searchParams.get('handle') === socials.twitterUrl;
+			return byTwitter ? ok({ artists: [regArtist('g1', name, socials)] }) : holds(regArtist('g1', name, socials))(url);
+		};
+		beforeEach(async () => {
+			await saveKey();
+			registry = has({ ...link.furaffinity('Thistle_Wren'), ...onTwitter });
+			refurrer = ties([{ id: 'p1', name: 'Rowan', accounts: [twitter] }], twitter);
+		});
+
+		it.each<[string, IdentityRequest]>([
+			['a Twitter post by their Twitter account', twitterPost],
+			['an e621 post, when ReFurrer lists only their Twitter account', e621Post],
+			['a FurAffinity post by Thistle_Wren', { site: 'FurAffinity', siteId: '5', handles: ['Thistle_Wren'] }]
+		])('is the answer to %s', async (_, post) => {
+			await save();
+			expect((await answer(post, withRegistry)).finding).toEqual(local);
+		});
+
+		it('is listed in place of a registry entry found by name only', async () => {
+			await save();
+			registry = has({ ...link.furaffinity('Thistle_Wren'), ...link.instagram('wren') }, 'wrenarts');
+			const { finding } = (await shown(e621Post)).result;
+			expect(finding).toMatchObject({ kind: 'choose', choices: [local, { kind: 'person', person: { id: 'p1' } }] });
+			expect(finding.kind === 'choose' && finding.choices).toHaveLength(2);
+		});
+
+		it('is somebody else when linked to another registry artist', async () => {
+			await save({ globalId: 'g7' });
+			expect((await answer(twitterPost, withRegistry)).finding).toMatchObject({ kind: 'registry', artist: { globalId: 'g1' } });
+		});
+
+		it('comes after an artist who shares a link as it is written', async () => {
+			await save();
+			await save({ name: 'Rowan', furAffinityUrl: null, ...onTwitter });
+			expect((await answer(twitterPost, withRegistry)).finding).toEqual({ kind: 'local', artist: { id: 2, name: 'Rowan' } });
+		});
+
+		it('is not looked for by a Twitter name, where an underscore makes it somebody else', async () => {
+			await save({ furAffinityUrl: null, twitterUrl: 'https://twitter.com/wren_arts' });
+			expect((await answer(twitterPost, withRegistry)).finding).toMatchObject({ kind: 'registry', artist: { globalId: 'g1' } });
+		});
+	});
+
 	it('clears the refused marker once the key works', async () => {
 		await saveKey();
 		await setRawSetting(ctx.db, REFURRER_KEY_REFUSED_SETTING, '2026-12-01T00:00:00.000Z');
