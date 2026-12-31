@@ -17,7 +17,7 @@ import { contrastRatio, overlayColors } from './contrast';
 // 800px transform. Seed: tests/e2e/fixtures/seed.sql, which publishes three
 // top-level images (parent-piece, ref-sheet, mature-ref-sheet), newest first;
 // mature-ref-sheet is the one NSFW card, and only ref-sheet is tagged
-// 'reference'.
+// 'reference'. Under NSFW only, parent-piece shows through its NSFW variant.
 
 failOnPageErrors();
 
@@ -178,7 +178,8 @@ test.describe('gallery filter change', () => {
 
 // SONA-257: the Content select narrows the grid to SFW or NSFW pieces, in
 // place like the other filters. In the seed, mature-ref-sheet is the one NSFW
-// card, and parent-piece is SFW with an NSFW variant, so it stays under SFW only.
+// card, and parent-piece is SFW with an NSFW variant (variant-piece): it shows
+// under SFW only as itself, and under NSFW only through that variant.
 test.describe('gallery Content filter', () => {
 	test.use({ viewport: { width: 1280, height: 900 } });
 	test.beforeEach(() => test.slow());
@@ -206,11 +207,16 @@ test.describe('gallery Content filter', () => {
 
 		await contentSelect(page).selectOption('nsfw');
 		await expect(page).toHaveURL(/[?&]rating=nsfw(&|$)/);
-		await expect(cardLinks(page)).toHaveCount(1);
-		expect(await cardPaths(page)).toEqual(['/gallery/mature-ref-sheet']);
-		await expect(status).toHaveText(/^1 artwork, Content: NSFW only, Sort by: /);
-		// Choosing NSFW only reveals nothing: the card stays blurred.
-		await expect(cardLinks(page).locator('img')).toHaveClass(/\bblurred\b/);
+		await expect(cardLinks(page)).toHaveCount(2);
+		expect(await cardPaths(page)).toEqual(['/gallery/mature-ref-sheet', '/gallery/variant-piece']);
+		await expect(status).toHaveText(/^2 artworks, Content: NSFW only, Sort by: /);
+		// Choosing NSFW only reveals nothing: both cards stay blurred, the
+		// variant card included, and it shows the variant's own thumbnail.
+		for (const img of await cardLinks(page).locator('img').all()) await expect(img).toHaveClass(/\bblurred\b/);
+		await expect(page.locator('.grid a.card[href^="/gallery/variant-piece"] img')).toHaveAttribute(
+			'src',
+			/variantpiece/
+		);
 		await page.screenshot({ path: test.info().outputPath('gallery-content-nsfw-only.png') });
 
 		await contentSelect(page).selectOption('');
@@ -249,8 +255,9 @@ test.describe('gallery Content filter', () => {
 	});
 
 	// A shared link unfurls with og:image unblurred, so the preview must never
-	// be an NSFW piece. mature-ref-sheet is the newest card, and the only one
-	// under NSFW only; ref-sheet is the newest SFW card.
+	// be an NSFW piece. mature-ref-sheet is the newest card; under NSFW only
+	// the other card is parent-piece's NSFW variant. ref-sheet is the newest
+	// SFW card.
 	const ogImage = (page: Page) => page.locator('meta[property="og:image"]');
 
 	test('the link preview skips NSFW cards', async ({ page }) => {
@@ -259,7 +266,7 @@ test.describe('gallery Content filter', () => {
 		await expect(ogImage(page)).toHaveAttribute('content', /\/e2e\/refsheet\.png$/);
 
 		await page.goto('/gallery?rating=nsfw');
-		await expect(cardLinks(page)).toHaveCount(1);
+		await expect(cardLinks(page)).toHaveCount(2);
 		await expect(ogImage(page)).toHaveCount(0);
 	});
 });

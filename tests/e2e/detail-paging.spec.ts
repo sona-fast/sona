@@ -10,7 +10,8 @@ import { settledShot } from './settled-shot';
 // Runs on the SHARED read-only server: it only reads seeded rows
 // (fixtures/seed.sql). The grid there holds three published, non-variant
 // pieces, newest first: Mature Ref Sheet (07-05), Ref Sheet (07-03), Parent
-// Piece SFW (07-01). The variant (image 2) never gets a card.
+// Piece SFW (07-01). The variant (image 2) never gets a card of its own;
+// under NSFW only it stands in for its SFW parent's card (SONA-257).
 
 failOnPageErrors();
 
@@ -175,6 +176,51 @@ test.describe('art detail paging', () => {
 		await expect(page).toHaveURL(/\/gallery\/parent-piece\?rating=sfw$/);
 		await expect(prevLink(page)).toHaveAccessibleName('Previous: Ref Sheet');
 		await expect(nextLink(page)).toHaveCount(0);
+	});
+
+	// Under NSFW only, parent-piece's card is its NSFW variant, in the
+	// parent's place: after Mature Ref Sheet, newest first.
+	test('pages through the NSFW-only grid onto a variant card, which has no strip of one', async ({ page }) => {
+		await open(page, '/gallery?rating=nsfw');
+		// A blurred card's first click reveals it, so follow its link directly.
+		const card = page.locator('.grid a.card[href^="/gallery/variant-piece"]');
+		await expect(card).toHaveAttribute('href', '/gallery/variant-piece?rating=nsfw');
+		await open(page, '/gallery/variant-piece?rating=nsfw');
+		await expect(h1(page)).toHaveText('Variant Piece NSFW');
+		await expect(prevLink(page)).toHaveAccessibleName('Previous: Mature Ref Sheet');
+		await expect(nextLink(page)).toHaveCount(0);
+		// Its SFW parent is out of the NSFW-only strip, which leaves one version.
+		await expect(page.locator('a.variant-tile')).toHaveCount(0);
+
+		await page.keyboard.press('ArrowLeft');
+		await expect(page).toHaveURL(/\/gallery\/mature-ref-sheet\?rating=nsfw$/);
+		await expect(nextLink(page)).toHaveAccessibleName('Next: Variant Piece NSFW');
+		await expect(nextLink(page)).toHaveAttribute('href', '/gallery/variant-piece?rating=nsfw');
+	});
+
+	test("hides an SFW piece's NSFW variant from the strip under SFW only", async ({ page }) => {
+		await open(page, '/gallery/parent-piece?rating=sfw');
+		await expect(h1(page)).toHaveText('Parent Piece SFW');
+		await expect(page.locator('a.variant-tile')).toHaveCount(0);
+		await page.screenshot({ path: test.info().outputPath('detail-sfw-only-no-strip.png') });
+		// With no filter, the strip shows both versions.
+		await open(page, '/gallery/parent-piece');
+		await expect(page.locator('a.variant-tile')).toHaveCount(2);
+	});
+
+	test('a link whose piece is out of its Content filter shows it, and drops the filter from its links', async ({
+		page
+	}) => {
+		await open(page, '/gallery/mature-ref-sheet?rating=sfw');
+		await expect(h1(page)).toHaveText('Mature Ref Sheet');
+		// The unfiltered gallery, newest first: Mature Ref Sheet leads.
+		await expect(prevLink(page)).toHaveCount(0);
+		await expect(nextLink(page)).toHaveAccessibleName('Next: Ref Sheet');
+		await expect(nextLink(page)).toHaveAttribute('href', '/gallery/ref-sheet');
+		const hrefs = await page.locator('main a[href^="/gallery/"]').evaluateAll((as) =>
+			as.map((a) => a.getAttribute('href'))
+		);
+		for (const href of hrefs) expect(href).not.toMatch(/[?&]rating=/);
 	});
 
 	test('a filtered grid of one piece has nothing to page to', async ({ page }) => {

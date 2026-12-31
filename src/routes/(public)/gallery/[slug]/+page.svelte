@@ -47,12 +47,12 @@
 	}
 
 	// Strip tile caption: the group parent reads "Original"; unlabeled variants
-	// fall back to "Variant N", numbering variants only (the parent isn't one).
+	// fall back to "Variant N", numbered by the server across the whole group,
+	// so the Content filter hiding a version doesn't renumber the rest.
 	function stripLabel(variant: (typeof data.variants)[number]): string {
 		if (variant.parentImageId === null) return m.gallery_variant_original();
 		if (variant.variantLabel) return variant.variantLabel;
-		const n = data.variants.filter((v) => v.parentImageId !== null).indexOf(variant) + 1;
-		return m.gallery_variant_n({ n });
+		return m.gallery_variant_n({ n: variant.variantNumber ?? 0 });
 	}
 
 	// The collection the pager walks, with this piece's place in it; null in a

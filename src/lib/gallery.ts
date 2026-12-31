@@ -42,9 +42,11 @@ const CONTEXT_PARAMS = {
 	rating: 'rating'
 } as const;
 
-// The content filter (SONA-257): '' shows every piece, 'sfw' and 'nsfw' only
-// the pieces whose own NSFW flag matches. A variant's flag doesn't count: the
-// card is its parent's.
+// The content filter (SONA-257): '' shows every piece, 'sfw' only the pieces
+// whose own NSFW flag is SFW, and 'nsfw' the NSFW pieces plus the SFW pieces
+// that have a published NSFW variant, each shown through its first one. On a
+// detail page the variant strip keeps only the versions that match. See
+// galleryConditions and cardVariants ($lib/server/gallery-order).
 export const GALLERY_RATINGS = ['sfw', 'nsfw'] as const;
 export type GalleryRating = '' | (typeof GALLERY_RATINGS)[number];
 

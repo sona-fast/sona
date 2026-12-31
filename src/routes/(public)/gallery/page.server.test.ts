@@ -64,17 +64,31 @@ function addArtist(db: ReturnType<typeof makeDb>['db'], name: string, aliases?: 
 
 function addImage(
 	db: ReturnType<typeof makeDb>['db'],
-	opts: { artistId: number; published?: boolean; parentImageId?: number; nsfw?: boolean }
+	opts: {
+		artistId: number;
+		published?: boolean;
+		parentImageId?: number;
+		nsfw?: boolean;
+		title?: string;
+		imageUrl?: string;
+		thumbnailUrl?: string;
+		width?: number;
+		height?: number;
+		createdAt?: string;
+	}
 ) {
 	return db.insert(images).values({
-		title: 'art',
+		title: opts.title ?? 'art',
 		slug: `slug-${Math.random().toString(36).slice(2)}`,
-		imageUrl: 'https://example.com/a.png',
+		imageUrl: opts.imageUrl ?? 'https://example.com/a.png',
+		thumbnailUrl: opts.thumbnailUrl ?? null,
+		width: opts.width ?? null,
+		height: opts.height ?? null,
 		published: opts.published ?? true,
 		nsfw: opts.nsfw ?? false,
 		artistId: opts.artistId,
 		parentImageId: opts.parentImageId ?? null,
-		createdAt: NOW
+		createdAt: opts.createdAt ?? NOW
 	});
 }
 
@@ -185,12 +199,20 @@ describe('gallery load — Content filter (?rating=)', () => {
 		const sfwA = await slugOf({});
 		const sfwB = await slugOf({});
 		const nsfw = await slugOf({ nsfw: true });
-		// An SFW parent's NSFW variant: the card is the parent's, so it counts as SFW.
-		await slugOf({ nsfw: true, parentImageId: sfwA.id });
+		// An SFW parent's NSFW variant: the parent's card is SFW, and under
+		// NSFW only the group shows one card through this variant instead.
+		const nsfwAlt = await slugOf({ nsfw: true, parentImageId: sfwA.id });
 		// An unpublished NSFW piece never shows, filtered or not.
 		await slugOf({ nsfw: true, published: false });
 		const slugs = (data: GalleryData) => (data.images as { slug: string }[]).map((i) => i.slug).sort();
-		return { db, platform, sfw: [sfwA.slug, sfwB.slug].sort(), nsfw: [nsfw.slug], slugs };
+		return {
+			db,
+			platform,
+			sfw: [sfwA.slug, sfwB.slug].sort(),
+			nsfw: [nsfw.slug, nsfwAlt.slug].sort(),
+			all: [sfwA.slug, sfwB.slug, nsfw.slug].sort(),
+			slugs
+		};
 	}
 
 	it('lists only SFW pieces under ?rating=sfw, with a matching total', async () => {
@@ -201,11 +223,11 @@ describe('gallery load — Content filter (?rating=)', () => {
 		expect(data.filters.rating).toBe('sfw');
 	});
 
-	it('lists only NSFW pieces under ?rating=nsfw, with a matching total', async () => {
+	it('lists NSFW pieces, and SFW pieces through their NSFW variant, under ?rating=nsfw, with a matching total', async () => {
 		const { platform, nsfw, slugs } = await seedMixed();
 		const data = await loadData(platform, '?rating=nsfw');
 		expect(slugs(data)).toEqual(nsfw);
-		expect(data.total).toBe(1);
+		expect(data.total).toBe(2);
 		expect(data.filters.rating).toBe('nsfw');
 	});
 
@@ -218,9 +240,9 @@ describe('gallery load — Content filter (?rating=)', () => {
 
 	for (const bogus of ['bogus', 'SFW', '']) {
 		it(`shows the whole grid for ?rating=${bogus} and reports no filter`, async () => {
-			const { platform, sfw, nsfw, slugs } = await seedMixed();
+			const { platform, all, slugs } = await seedMixed();
 			const data = await loadData(platform, `?rating=${bogus}`);
-			expect(slugs(data)).toEqual([...sfw, ...nsfw].sort());
+			expect(slugs(data)).toEqual(all);
 			expect(data.total).toBe(3);
 			expect(data.filters.rating).toBe('');
 		});
@@ -232,6 +254,111 @@ describe('gallery load — Content filter (?rating=)', () => {
 		const data = await loadData(platform, '?rating=nsfw&tag=x');
 		expect(data.degraded).toBe(true);
 		expect(data.filters).toMatchObject({ rating: 'nsfw', tag: 'x' });
+	});
+});
+
+// SONA-257, variants: under NSFW only an SFW piece shows through its first
+// published NSFW variant, one card per group, in the parent's place. SFW only
+// still goes by the parent's own flag.
+describe('gallery load — Content filter and variants', () => {
+	type Card = {
+		id: number;
+		slug: string;
+		title: string;
+		imageUrl: string;
+		thumbnailUrl: string | null;
+		width: number | null;
+		height: number | null;
+		nsfw: boolean;
+		artistName: string | null;
+	};
+
+	async function seedGroups() {
+		const { db, platform } = makeDb();
+		const [{ id: artistId }] = await addArtist(db, 'Kestrel');
+		const add = async (opts: Partial<Parameters<typeof addImage>[1]>) =>
+			(await addImage(db, { artistId, ...opts }).returning({ slug: images.slug, id: images.id }))[0];
+		// Upload dates, newest first: nsfwParent (03), sfwParent (02), plainSfw (01).
+		const plainSfw = await add({ title: 'Plain', createdAt: '2026-01-01T00:00:00.000Z' });
+		const sfwParent = await add({
+			title: 'Parent',
+			imageUrl: '/img/parent.png',
+			thumbnailUrl: '/img/parent-thumb.png',
+			width: 100,
+			height: 100,
+			createdAt: '2026-01-02T00:00:00.000Z'
+		});
+		// The parent's variants, in id order: an unpublished NSFW one, an SFW
+		// one, then two published NSFW ones. Only the first published NSFW one
+		// is the card. Each has a far later upload date than any parent, so a
+		// card sorted by its own date would jump to the front.
+		const late = '2027-06-01T00:00:00.000Z';
+		await add({ title: 'Draft alt', nsfw: true, published: false, parentImageId: sfwParent.id, createdAt: late });
+		await add({ title: 'SFW alt', parentImageId: sfwParent.id, createdAt: late });
+		const firstNsfw = await add({
+			title: 'NSFW alt',
+			nsfw: true,
+			imageUrl: '/img/alt.png',
+			thumbnailUrl: '/img/alt-thumb.png',
+			width: 300,
+			height: 200,
+			parentImageId: sfwParent.id,
+			createdAt: late
+		});
+		await add({ title: 'NSFW alt 2', nsfw: true, parentImageId: sfwParent.id, createdAt: late });
+		// An NSFW parent with an NSFW variant: one card, the parent's own.
+		const nsfwParent = await add({ title: 'Mature', nsfw: true, createdAt: '2026-01-03T00:00:00.000Z' });
+		await add({ title: 'Mature alt', nsfw: true, parentImageId: nsfwParent.id, createdAt: late });
+		// An NSFW parent with an SFW variant: not in SFW only.
+		const nsfwWithSfwAlt = await add({ title: 'Mature 2', nsfw: true, createdAt: '2025-12-01T00:00:00.000Z' });
+		await add({ title: 'Clean edit', parentImageId: nsfwWithSfwAlt.id, createdAt: late });
+		// An SFW parent whose only NSFW variant is unpublished: not in NSFW only.
+		const draftOnly = await add({ title: 'Draft-only', createdAt: '2025-11-01T00:00:00.000Z' });
+		await add({ title: 'Draft-only alt', nsfw: true, published: false, parentImageId: draftOnly.id, createdAt: late });
+		return { db, platform, plainSfw, sfwParent, firstNsfw, nsfwParent, nsfwWithSfwAlt, draftOnly };
+	}
+
+	const cards = (data: GalleryData) => data.images as Card[];
+
+	it("gives an SFW parent one card under NSFW only, through its first published NSFW variant, in the parent's place", async () => {
+		const s = await seedGroups();
+		const data = await loadData(s.platform, '?rating=nsfw');
+		expect(cards(data).map((c) => c.title)).toEqual(['Mature', 'NSFW alt', 'Mature 2']);
+		expect(data.total).toBe(3);
+		const card = cards(data)[1];
+		expect(card).toMatchObject({
+			slug: s.firstNsfw.slug,
+			title: 'NSFW alt',
+			imageUrl: '/img/alt.png',
+			thumbnailUrl: '/img/alt-thumb.png',
+			width: 300,
+			height: 200,
+			nsfw: true,
+			artistName: 'Kestrel'
+		});
+		// The card stays the group's: its id (and so its tag) is the parent's.
+		expect(card.id).toBe(s.sfwParent.id);
+	});
+
+	it("keeps the parent's place under the oldest-first sort too", async () => {
+		const s = await seedGroups();
+		const data = await loadData(s.platform, '?rating=nsfw&sort=oldest');
+		expect(cards(data).map((c) => c.title)).toEqual(['Mature 2', 'NSFW alt', 'Mature']);
+	});
+
+	it("leaves SFW only to the parent's own flag", async () => {
+		const s = await seedGroups();
+		const data = await loadData(s.platform, '?rating=sfw');
+		expect(cards(data).map((c) => c.title)).toEqual(['Parent', 'Plain', 'Draft-only']);
+		expect(data.total).toBe(3);
+		expect(cards(data).every((c) => !c.nsfw)).toBe(true);
+	});
+
+	it("leaves All Content unchanged: one card per parent, the parent's own", async () => {
+		const s = await seedGroups();
+		const data = await loadData(s.platform, '');
+		expect(cards(data).map((c) => c.title)).toEqual(['Mature', 'Parent', 'Plain', 'Mature 2', 'Draft-only']);
+		expect(data.total).toBe(5);
 	});
 });
 

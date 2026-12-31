@@ -4,7 +4,7 @@ import { vrTabEnabled } from '$lib/server/vr-gate';
 import { stickerTabEnabled } from '$lib/server/stickers';
 import { PROBE_TIMEOUT_MS } from '$lib/server/nav-gating';
 import { eq, desc, sql, and, inArray, not } from 'drizzle-orm';
-import { galleryConditions, galleryOrderBy } from '$lib/server/gallery-order';
+import { cardVariants, galleryConditions, galleryOrderBy } from '$lib/server/gallery-order';
 import { artistIsLedgerOnly } from '$lib/server/artist-visibility';
 import { listPublicCharacterNames } from '$lib/server/characters';
 import { fursuitPhotoFromRow, fursuitPhotosExist } from '$lib/server/fursuit-import';
@@ -174,8 +174,13 @@ export const load: PageServerLoad = async ({ platform, url }) => {
 			}
 		}
 
+		// Under NSFW only, an SFW piece's card shows its first NSFW variant
+		// (SONA-257): one read for the page. The card keeps the parent's id,
+		// place, artist, and tag.
+		const variants = await cardVariants(db, rating, allImages);
 		const imagesWithTags = allImages.map((img) => ({
 			...img,
+			...variants.get(img.id),
 			tag: firstTagByImage[img.id] || undefined
 		}));
 
