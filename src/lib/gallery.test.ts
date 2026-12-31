@@ -92,8 +92,6 @@ describe('gallery context query', () => {
 			const back = galleryContextFromParams(new URLSearchParams({ rating: bogus, tag: 'ych' }));
 			expect(back.filters.rating).toBe('');
 			expect(back.query).toBe('?tag=ych');
-			// A value that skips the parser (a cast, a stale caller) is still dropped.
-			expect(galleryContextQuery({ tag: 'ych', rating: bogus as never }, null)).toBe('?tag=ych');
 		});
 	}
 
@@ -227,29 +225,40 @@ describe('galleryPageHref', () => {
 describe('showAllContentHref', () => {
 	it('drops rating and page and keeps the other filters', () => {
 		const params = new URLSearchParams('q=fox&tag=reference&rating=nsfw&sort=oldest&page=3');
-		expect(showAllContentHref('/gallery', params, false)).toBe('/gallery?q=fox&tag=reference&sort=oldest');
+		expect(showAllContentHref('/gallery', params, false, 0)).toBe('/gallery?q=fox&tag=reference&sort=oldest');
 	});
 
 	it('returns the bare path when the rating was the only filter', () => {
-		expect(showAllContentHref('/gallery', new URLSearchParams('rating=sfw&page=2'), false)).toBe('/gallery');
+		expect(showAllContentHref('/gallery', new URLSearchParams('rating=sfw&page=2'), false, 0)).toBe('/gallery');
 	});
 
 	it('returns null on a degraded load', () => {
-		expect(showAllContentHref('/gallery', new URLSearchParams('tag=reference&rating=nsfw'), true)).toBeNull();
+		expect(showAllContentHref('/gallery', new URLSearchParams('tag=reference&rating=nsfw'), true, 0)).toBeNull();
 	});
 
 	it('returns null with no rating set', () => {
-		expect(showAllContentHref('/gallery', new URLSearchParams('tag=reference'), false)).toBeNull();
+		expect(showAllContentHref('/gallery', new URLSearchParams('tag=reference'), false, 0)).toBeNull();
 	});
 
 	it('returns null for a rating the filter ignores', () => {
-		expect(showAllContentHref('/gallery', new URLSearchParams('rating=SFW'), false)).toBeNull();
-		expect(showAllContentHref('/gallery', new URLSearchParams('rating='), false)).toBeNull();
+		expect(showAllContentHref('/gallery', new URLSearchParams('rating=SFW'), false, 0)).toBeNull();
+		expect(showAllContentHref('/gallery', new URLSearchParams('rating='), false, 0)).toBeNull();
+	});
+
+	// Past the last page the grid is empty too, but the filter still matches
+	// pieces, so the link would drop a filter that wasn't the cause.
+	it('returns null when the filter matches pieces, even on an empty page', () => {
+		expect(showAllContentHref('/gallery', new URLSearchParams('rating=sfw&page=50'), false, 12)).toBeNull();
+		expect(showAllContentHref('/gallery', new URLSearchParams('tag=reference&rating=nsfw'), false, 1)).toBeNull();
+	});
+
+	it('returns the link when the filter matches nothing', () => {
+		expect(showAllContentHref('/gallery', new URLSearchParams('rating=sfw&page=50'), false, 0)).toBe('/gallery');
 	});
 
 	it('does not change the params it was given', () => {
 		const params = new URLSearchParams('rating=nsfw&page=2');
-		showAllContentHref('/gallery', params, false);
+		showAllContentHref('/gallery', params, false, 0);
 		expect(params.toString()).toBe('rating=nsfw&page=2');
 	});
 });

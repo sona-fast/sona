@@ -133,9 +133,7 @@ export function galleryContextQuery(
 ): string {
 	const params = new URLSearchParams();
 	for (const [key, param] of Object.entries(CONTEXT_PARAMS)) {
-		const raw = filters[key as keyof typeof CONTEXT_PARAMS];
-		// The type allows only a valid rating, but the value can come from a URL.
-		const value = key === 'rating' ? parseGalleryRating(raw) : raw;
+		const value = filters[key as keyof typeof CONTEXT_PARAMS];
 		if (value) params.set(param, value);
 	}
 	if (sort && isValidGallerySort(sort)) params.set('sort', sort);
@@ -183,11 +181,18 @@ export function galleryPageHref(pathname: string, params: URLSearchParams, page:
 /**
  * The empty grid's way back when the Content filter emptied it (SONA-257): the
  * same URL without `rating`, back on page 1, so the other filters stay. Null
- * when no valid rating is set, or on a degraded load, where dropping the
- * filter wouldn't bring any pieces back.
+ * when no valid rating is set, on a degraded load, where dropping the filter
+ * wouldn't bring any pieces back, or when the filtered `total` is above 0: the
+ * grid is empty only because the page is past the end, and the filter isn't
+ * the cause.
  */
-export function showAllContentHref(pathname: string, params: URLSearchParams, degraded: boolean): string | null {
-	if (degraded || !parseGalleryRating(params.get(CONTEXT_PARAMS.rating))) return null;
+export function showAllContentHref(
+	pathname: string,
+	params: URLSearchParams,
+	degraded: boolean,
+	total: number
+): string | null {
+	if (degraded || total > 0 || !parseGalleryRating(params.get(CONTEXT_PARAMS.rating))) return null;
 	const next = new URLSearchParams(params);
 	next.delete(CONTEXT_PARAMS.rating);
 	return galleryPageHref(pathname, next, 1);

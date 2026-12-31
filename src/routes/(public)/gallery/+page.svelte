@@ -51,7 +51,7 @@
 	const pageHref = (p: number) => galleryPageHref(pageState.url.pathname, pageState.url.searchParams, p);
 
 	// The empty grid's way back when the Content filter emptied it.
-	const showAllHref = $derived(showAllContentHref(pageState.url.pathname, pageState.url.searchParams, data.degraded));
+	const showAllHref = $derived(showAllContentHref(pageState.url.pathname, pageState.url.searchParams, data.degraded, data.total));
 
 	const siteName = data.settings?.siteName ?? APP_NAME;
 	const metaTitle = m.gallery_meta_title({ siteName });
@@ -261,7 +261,7 @@
 			<Search size={16} class="search-icon" aria-hidden="true" />
 			<input
 				type="search"
-				class="input search"
+				class="input search input-no-zoom-mobile"
 				placeholder={m.gallery_search_placeholder()}
 				aria-label={m.gallery_filter_search()}
 				value={data.filters.search}

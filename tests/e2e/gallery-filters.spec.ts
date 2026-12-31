@@ -276,9 +276,11 @@ test.describe('gallery Content filter on a phone', () => {
 		const content = page.getByRole('combobox', { name: 'Content', exact: true });
 		await expect(content).toBeVisible();
 		// iOS Safari zooms the page when a field under 16px takes focus.
-		const fontSize = await content.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
-		expect(fontSize).toBeGreaterThanOrEqual(16);
 		const search = page.locator('.filters input[type="search"]');
+		for (const field of [content, search]) {
+			const fontSize = await field.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+			expect(fontSize).toBeGreaterThanOrEqual(16);
+		}
 		const [searchBox, contentBox] = [await search.boundingBox(), await content.boundingBox()];
 		// Its own full-width row, directly under the search box.
 		expect(contentBox!.y).toBeGreaterThan(searchBox!.y + searchBox!.height - 1);
