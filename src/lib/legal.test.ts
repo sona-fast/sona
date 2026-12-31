@@ -246,6 +246,25 @@ describe('metaDescription', () => {
 	it('adds no ellipsis when nothing was removed', () => {
 		expect(metaDescription('a'.repeat(200))).not.toContain('\u2026');
 	});
+
+	it('never leaves half an emoji when text without spaces is cut inside one', () => {
+		// Japanese prose has no spaces, so there is no word boundary to fall back
+		// to and the cut can land between an emoji's two UTF-16 code units.
+		expect(metaDescription(`${'あ'.repeat(199)}🦊です`)).toBe(`${'あ'.repeat(199)}\u2026`);
+		// An emoji that fits whole stays.
+		expect(metaDescription(`${'あ'.repeat(198)}🦊です`)).toBe(`${'あ'.repeat(198)}🦊\u2026`);
+	});
+
+	it('keeps the text after an early space when the rest has no spaces', () => {
+		expect(metaDescription(`Sona ${'あ'.repeat(300)}`)).toBe(`Sona ${'あ'.repeat(195)}\u2026`);
+		// The emoji guard still applies when the cut ignores that space.
+		expect(metaDescription(`Sona ${'あ'.repeat(194)}🦊です`)).toBe(`Sona ${'あ'.repeat(194)}\u2026`);
+	});
+
+	it('still ends on a whole word when the last one is long', () => {
+		const start = `${'word '.repeat(33)}word`; // 169 characters
+		expect(metaDescription(`${start} ${'x'.repeat(60)}`)).toBe(`${start}\u2026`);
+	});
 });
 
 describe('splitParagraphs', () => {

@@ -291,7 +291,7 @@ export const actions = {
 			const parentTile = tiles[parentIndex];
 			const parentValues = {
 				title,
-				slug: await freeSlug(db, slugify(title), usedSlugs),
+				slug: await freeSlug(db, slugify(title, 'artwork'), usedSlugs),
 				imageUrl: parentTile.imageUrl,
 				width: parentTile.width,
 				height: parentTile.height,
@@ -314,7 +314,7 @@ export const actions = {
 					// Another upload took the slug after freeSlug looked. The batch rolled
 					// back whole, so nothing was written: one more try with a fresh slug.
 					// A 409 would tell the owner the entry was added when it wasn't.
-					parentValues.slug = await freeSlug(db, slugify(title), usedSlugs);
+					parentValues.slug = await freeSlug(db, slugify(title, 'artwork'), usedSlugs);
 					linkedId = await insertLinkedPiece(db, entry.id, parentValues, deliveredOn);
 				}
 				if (linkedId === null) {
@@ -341,7 +341,7 @@ export const actions = {
 				.insert(images)
 				.values({
 					title: variantTitle,
-					slug: await freeSlug(db, slugify(variantTitle), usedSlugs),
+					slug: await freeSlug(db, slugify(variantTitle, 'artwork'), usedSlugs),
 					imageUrl: tile.imageUrl,
 					width: tile.width,
 					height: tile.height,

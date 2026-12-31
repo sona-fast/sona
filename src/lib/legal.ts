@@ -58,16 +58,19 @@ export function splitParagraphs(text: string): string[] {
 }
 
 /**
- * Meta description for a legal-style page: cut at a word boundary and add an
- * ellipsis only when something was actually removed, so a share card never
- * ends mid-word. Shared by /privacy, /terms and /ai.
+ * Meta description for a legal-style page: cut at a word boundary when there is
+ * one near the limit, and add an ellipsis only when something was actually
+ * removed. Shared by /privacy, /terms and /ai.
  */
 export function metaDescription(text: string, limit = 200): string {
 	const trimmed = text.trim();
 	if (trimmed.length <= limit) return trimmed;
-	const cut = trimmed.slice(0, limit);
+	// slice() counts UTF-16 units, so drop the half emoji a cut can leave behind.
+	const cut = trimmed.slice(0, limit).replace(/[\uD800-\uDBFF]$/, '');
 	const lastSpace = cut.lastIndexOf(' ');
-	return `${lastSpace > 0 ? cut.slice(0, lastSpace) : cut}\u2026`;
+	// Japanese has few spaces, so the last one can sit near the start. Falling
+	// back that far would drop most of the text, so only use one near the end.
+	return `${lastSpace >= limit * 0.8 ? cut.slice(0, lastSpace) : cut}\u2026`;
 }
 
 export interface LegalOptions {

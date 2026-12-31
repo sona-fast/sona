@@ -38,6 +38,8 @@ function post(platform: App.Platform, body: Record<string, unknown>) {
 const GID = 'g-furfoggy';
 
 describe('POST /api/artists — explicit registry import overrides the local copy', () => {
+	afterEach(() => vi.unstubAllGlobals());
+
 	it('reused: refreshes a linked local artist with the registry fields', async () => {
 		const { db, platform } = makeDb();
 		await db.insert(artists).values({
@@ -145,6 +147,9 @@ describe('POST /api/artists — explicit registry import overrides the local cop
 	});
 
 	it('created: no local match still creates a fresh artist', async () => {
+		// The X link starts an avatar lookup; keep it off the network (SONA-254).
+		const fetchSpy = vi.fn((_input: RequestInfo | URL) => Promise.reject(new Error('offline')));
+		vi.stubGlobal('fetch', fetchSpy);
 		const { db, platform } = makeDb();
 		const res = await post(platform, {
 			name: 'Brand New',
@@ -155,6 +160,11 @@ describe('POST /api/artists — explicit registry import overrides the local cop
 		expect(((await res.json()) as { status: string }).status).toBe('created');
 		const row = await db.select().from(artists).where(eq(artists.globalId, GID)).get();
 		expect(row!.name).toBe('Brand New');
+		// The stub took the X lookup, so nothing reached api.x.com.
+		const hosts = fetchSpy.mock.calls.map(([input]) =>
+			new URL(input instanceof Request ? input.url : String(input)).hostname
+		);
+		expect(hosts).toContain('api.x.com');
 	});
 
 	it('created: stores a Patreon /cw/ link as the flat patreon.com/<name> form', async () => {
