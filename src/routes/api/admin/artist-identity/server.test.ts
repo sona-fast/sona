@@ -526,6 +526,34 @@ describe('POST /api/admin/artist-identity', () => {
 			}
 		});
 
+		describe('and has only a Twitter account of their own, which nothing can be compared with', () => {
+			const onTwitter = { ...maincat, accounts: [acct('twitter', 'maincat', { stable_id: '9' }), maincat.accounts[1]] };
+			const sameAsAlone = async (other: Person, why: string) => {
+				refurrer = ties([other], null);
+				const alone = await shown(post);
+				expect(alone.result.finding).toMatchObject({ kind: 'choose', why });
+				for (const people of [
+					[onTwitter, other],
+					[other, onTwitter]
+				]) {
+					refurrer = ties(people, null);
+					expect(await shown(post)).toEqual(alone);
+				}
+			};
+
+			it('gives the reason that holds for the other one, whose name a saved artist has', async () => {
+				// A name no tag has, or the post would tie the saved artist to either of them.
+				await ctx.db.insert(artists).values({ name: 'Wren Arts', createdAt: '2026-01-01' });
+				registry = holds();
+				await sameAsAlone({ ...thistle, name: 'Wren Arts' }, 'same_name');
+			});
+
+			it('compares a registry artist found by name with the other one alone', async () => {
+				registry = holds(regArtist('g9', 'NightOwl', link.furaffinity('someoneelse')));
+				await sameAsAlone(thistle, 'mismatch');
+			});
+		});
+
 		it('answers as if it credited nobody when neither can be offered', async () => {
 			registry = holds(byName);
 			refurrer = ties([], null);
@@ -604,6 +632,46 @@ describe('POST /api/admin/artist-identity', () => {
 		const found = await run('alt');
 		expect(found.result).toMatchObject({ finding: { kind: 'registry', via: 'refurrer' }, registry: 'checked' });
 		expect(await run('main')).toEqual(found);
+	});
+
+	it('compares registry artists found by name with the new person alone, whichever account tied the known one', async () => {
+		await saveKey();
+		await ctx.db.insert(artists).values({ name: 'Moss', ...link.bluesky('nightowl.example'), createdAt: '2026-01-01' });
+		const byName = [regArtist('g8', 'NightOwl', link.instagram('x')), regArtist('g9', 'Night Owl', link.bluesky('other.example'))];
+		registry = (url) => ok({ artists: url.searchParams.has('q') ? byName : [] });
+		const thistle = { id: 'p2', name: 'Thistle', accounts: [acct('bluesky', 'thistle.example', { stable_id: OTHER_DID })] };
+		const run = (relation: string) => {
+			const accounts = [acct('twitter', 'maincat', { stable_id: '9' }), acct('bluesky', 'nightowl.example', { stable_id: DID, relation })];
+			refurrer = ties([{ id: 'p1', name: 'Maincat', accounts }, thistle], null);
+			return shown({ site: 'e621', siteId: '5', handles: ['nightowl', 'thistle'] });
+		};
+		const main = await run('main');
+		expect(main.result.finding).toMatchObject({ kind: 'choose', why: 'several' });
+		expect(await run('alt')).toEqual(main);
+	});
+
+	it('names an artist saved with their ReFurrer ID, whichever of their accounts posted', async () => {
+		await saveKey();
+		await ctx.db.insert(artists).values({ name: 'Ink', refurrerPersonId: 'p1', createdAt: '2026-01-01' });
+		const run = (relation: string) => {
+			const posted = acct('furaffinity', 'nightowl', { relation });
+			refurrer = ties([{ id: 'p1', name: 'Maincat', accounts: [acct('twitter', 'maincat', { stable_id: '9' }), posted] }], posted);
+			return shown({ site: 'FurAffinity', siteId: '5', handles: ['nightowl'] });
+		};
+		const main = await run('main');
+		expect(main.result.finding).toEqual({ kind: 'local', artist: { id: 1, name: 'Ink' } });
+		expect(await run('alt')).toEqual(main);
+	});
+
+	it.each([
+		['link', 'handle'],
+		['name', 'q']
+	])('says the registry failed when only the search by %s did', async (_, param) => {
+		await saveKey();
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		registry = (url) => (url.searchParams.has(param) ? new Response('down', { status: 503 }) : ok({ artists: [] }));
+		refurrer = ties([], inkfoxAccount);
+		expect((await answer(faPost, withRegistry)).registry).toBe('failed');
 	});
 
 	it('says no more of a failed search for one who is known among several people', async () => {
