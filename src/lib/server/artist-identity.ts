@@ -315,11 +315,12 @@ export function decideIdentity(inputs: IdentityInputs): IdentityFinding {
 	// they're never offered as a new artist.
 	const mayBeNew = (person: UsablePerson) => post.site !== 'Bluesky' && !person.knownOnly;
 	const asNew = (person: UsablePerson) => ({ kind: 'person' as const, person: shownPerson(person, post) });
-	/** Saved artists with the name of somebody who would be new. A name alone never
-	 * settles it, so they go beside the person. */
+	/** Saved artists with the name of somebody who would be new, or the one the post
+	 * goes by: the owner can know them by either. A name alone never settles it, so they
+	 * go beside the person. */
 	const namesakes = (person: UsablePerson) => {
-		const name = fold(person.name);
-		return name ? rows.filter((row) => fold(row.name) === name).map(local) : [];
+		const names = postNames(post).add(fold(person.name));
+		return rows.filter((row) => fold(row.name) && names.has(fold(row.name))).map(local);
 	};
 
 	// Somebody who can't be offered goes before anything is counted or compared, so the

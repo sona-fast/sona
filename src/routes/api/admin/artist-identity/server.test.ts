@@ -499,13 +499,15 @@ describe('POST /api/admin/artist-identity', () => {
 		const byName = regArtist('g9', 'NightOwl', link.instagram('nightowl'));
 
 		it.each([
-			['saved', 'local', [], true],
-			['saved, beside a registry artist found by name', 'local', [byName], true],
-			['in the registry', 'registry', [regArtist('g1', 'Wren', link.furaffinity('thistle'))], false],
-			['new', 'new', [], false],
-			['new, beside a registry artist found by name', 'choose', [byName], false]
-		])('answers as if it credited the other alone, who is %s', async (_, kind, entries, save) => {
-			if (save) await ctx.db.insert(artists).values({ name: 'Moss', ...link.furaffinity('thistle'), createdAt: '2026-01-01' });
+			['saved', 'local', [], { name: 'Moss', ...link.furaffinity('thistle') }],
+			['saved, beside a registry artist found by name', 'local', [byName], { name: 'Moss', ...link.furaffinity('thistle') }],
+			['in the registry', 'registry', [regArtist('g1', 'Wren', link.furaffinity('thistle'))], null],
+			['new', 'new', [], null],
+			['new, beside a registry artist found by name', 'choose', [byName], null],
+			// The tag is on the post, whoever ReFurrer ties to it.
+			["new, beside an artist saved under the first one's tag", 'choose', [], { name: 'nightowl' }]
+		])('answers as if it credited the other alone, who is %s', async (_, kind, entries, saved) => {
+			if (saved) await ctx.db.insert(artists).values({ ...saved, createdAt: '2026-01-01' });
 			registry = holds(...entries);
 			refurrer = ties([thistle], null);
 			const alone = await shown(post);
@@ -532,6 +534,46 @@ describe('POST /api/admin/artist-identity', () => {
 			const other = { ...maincat, id: 'p3', name: 'Inkfox' };
 			refurrer = ties([maincat, other], null);
 			expect(await shown(post)).toEqual(nobody);
+		});
+	});
+
+	// The owner can have saved the artist under the handle, with no link, while ReFurrer
+	// knows them by another name.
+	describe('an artist saved under the name of the account behind the post', () => {
+		beforeEach(async () => {
+			await saveKey();
+			registry = holds();
+			await ctx.db.insert(artists).values({ name: 'Ink Fox', createdAt: '2026-01-01' });
+		});
+		const saved = { kind: 'local', artist: { id: 1, name: 'Ink Fox' } };
+		const maincat = acct('bluesky', 'maincat.example', { stable_id: OTHER_DID });
+
+		it.each<[string, IdentityRequest, Account]>([
+			['FurAffinity', { site: 'FurAffinity', siteId: '5', handles: ['ink_fox'] }, acct('furaffinity', 'ink_fox', { stable_id: 'inkfox' })],
+			['Twitter', { site: 'Twitter', siteId: '5', handles: ['inkfox'] }, acct('twitter', 'inkfox', { stable_id: '77' })],
+			['e621', { site: 'e621', siteId: '5', handles: ['ink_fox_(artist)'] }, acct('furaffinity', 'inkfox')]
+		])('is listed beside the person ReFurrer names, on %s', async (_, post, poster) => {
+			refurrer = ties([{ id: 'p1', name: 'Rowan', accounts: [maincat, poster] }], poster);
+			const { result, text } = await shown(post);
+			expect(result.finding).toMatchObject({ kind: 'choose', why: 'same_name', choices: [saved, { kind: 'person', person: { name: 'Rowan' } }] });
+			expect(text).toBe('You already have an artist named Ink Fox. Check the post before you pick one.');
+
+			// An alt of theirs still answers as if ReFurrer named nobody.
+			const alt = { ...poster, relation: 'alt', link: 'declared' };
+			refurrer = ties([{ id: 'p1', name: 'Rowan', accounts: [maincat, alt] }], alt);
+			const withheld = await shown(post);
+			expect(withheld.result.finding).toEqual({ kind: 'none', similar: null });
+			refurrer = ties([], poster);
+			expect(withheld).toEqual(await shown(post));
+		});
+
+		it('is listed once when a post credits several new people', async () => {
+			const rowan = { id: 'p1', name: 'Rowan', accounts: [acct('furaffinity', 'inkfox')] };
+			const thistle = { id: 'p2', name: 'Thistle', accounts: [acct('furaffinity', 'thistle')] };
+			refurrer = ties([rowan, thistle], null);
+			const { finding } = (await shown({ site: 'e621', siteId: '5', handles: ['inkfox', 'thistle'] })).result;
+			expect(finding).toMatchObject({ kind: 'choose', why: 'several', choices: [saved, { kind: 'person' }, { kind: 'person' }] });
+			expect(finding.kind === 'choose' && finding.choices).toHaveLength(3);
 		});
 	});
 

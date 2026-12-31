@@ -65,8 +65,8 @@ export type IdentityFinding =
 	| { kind: 'local'; artist: LocalArtist }
 	| { kind: 'new'; person: RefurrerPerson }
 	/** The owner has to pick. `why`: no link in common with a registry artist, no
-	 * link to compare, a saved artist with the new person's name, or several people
-	 * for one post. */
+	 * link to compare, a saved artist with the name of the new person or of the
+	 * post's account, or several people for one post. */
 	| { kind: 'choose'; choices: IdentityChoice[]; why: 'mismatch' | 'incomparable' | 'same_name' | 'several' }
 	/** Nobody to offer. `similar` is a registry artist found by name only, whom
 	 * nothing ties to the post. */
