@@ -18,6 +18,7 @@ export function galleryConditions(f: GalleryFilters): SQL[] {
 	const conditions: SQL[] = [eq(images.published, true), isNull(images.parentImageId)];
 	if (f.search) conditions.push(like(images.title, `%${f.search}%`));
 	if (f.artist) conditions.push(eq(artists.name, f.artist));
+	if (f.rating) conditions.push(eq(images.nsfw, f.rating === 'nsfw'));
 	if (f.tag) {
 		conditions.push(
 			sql`${images.id} IN (SELECT image_id FROM image_tags INNER JOIN tags ON tags.id = image_tags.tag_id WHERE tags.name = ${f.tag})`

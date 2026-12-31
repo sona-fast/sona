@@ -176,6 +176,79 @@ test.describe('gallery filter change', () => {
 	});
 });
 
+// SONA-257: the Content select narrows the grid to SFW or NSFW pieces, in
+// place like the other filters. In the seed, mature-ref-sheet is the one NSFW
+// card, and parent-piece is SFW with an NSFW variant, so it stays under SFW only.
+test.describe('gallery Content filter', () => {
+	test.use({ viewport: { width: 1280, height: 900 } });
+	test.beforeEach(() => test.slow());
+
+	const contentSelect = (page: Page) => page.getByRole('combobox', { name: 'Content', exact: true });
+	const cardPaths = (page: Page) =>
+		cardLinks(page).evaluateAll((as) => as.map((a) => new URL((a as HTMLAnchorElement).href).pathname).sort());
+
+	test('SFW only and NSFW only narrow the grid in place, and the status names the filter', async ({ page }) => {
+		await gotoHydrated(page);
+		const status = page.locator('[role="status"].sr-only');
+		await expect(contentSelect(page)).toHaveValue('');
+
+		await contentSelect(page).focus();
+		await contentSelect(page).selectOption('sfw');
+		await expect(page).toHaveURL(/[?&]rating=sfw(&|$)/);
+		await expect(cardLinks(page)).toHaveCount(2);
+		expect(await cardPaths(page)).toEqual(['/gallery/parent-piece', '/gallery/ref-sheet']);
+		await expect(contentSelect(page)).toBeFocused();
+		await expect(status).toHaveText(/^2 artworks, Content: SFW only, Sort by: /);
+		await expect(page.locator('p.count')).toHaveText('2 artworks');
+		// Card links carry the filter, so the detail page pages the same set.
+		await expect(cardLinks(page).first()).toHaveAttribute('href', /\?rating=sfw$/);
+		await page.screenshot({ path: test.info().outputPath('gallery-content-sfw-only.png') });
+
+		await contentSelect(page).selectOption('nsfw');
+		await expect(page).toHaveURL(/[?&]rating=nsfw(&|$)/);
+		await expect(cardLinks(page)).toHaveCount(1);
+		expect(await cardPaths(page)).toEqual(['/gallery/mature-ref-sheet']);
+		await expect(status).toHaveText(/^1 artwork, Content: NSFW only, Sort by: /);
+		// Choosing NSFW only reveals nothing: the card stays blurred.
+		await expect(cardLinks(page).locator('img')).toHaveClass(/\bblurred\b/);
+		await page.screenshot({ path: test.info().outputPath('gallery-content-nsfw-only.png') });
+
+		await contentSelect(page).selectOption('');
+		await expect(page).not.toHaveURL(/[?&]rating=/);
+		await expect(cardLinks(page)).toHaveCount(3);
+		await expect(status).not.toHaveText(/Content/);
+	});
+
+	test('an empty filtered grid links back to all content, keeping the other filters', async ({ page }) => {
+		// ref-sheet is the only 'reference' piece, and it is SFW.
+		await page.goto('/gallery?tag=reference&rating=nsfw&page=1');
+		await waitForHydration(page);
+		await expect(cardLinks(page)).toHaveCount(0);
+		const empty = page.locator('p.empty');
+		await expect(empty).toContainText('No artwork found.');
+		const showAll = empty.getByRole('link', { name: 'Show all content' });
+		await expect(showAll).toHaveAttribute('href', '/gallery?tag=reference');
+		await page.screenshot({ path: test.info().outputPath('gallery-content-empty.png') });
+
+		await showAll.click();
+		await expect(page).toHaveURL(/\/gallery\?tag=reference$/);
+		await expect(cardLinks(page)).toHaveCount(1);
+		await expect(contentSelect(page)).toHaveValue('');
+	});
+
+	test('an empty grid with no Content filter keeps its plain empty line', async ({ page }) => {
+		await page.goto('/gallery?q=no-such-artwork-e2e');
+		await expect(page.locator('p.empty')).toHaveText('No artwork found.');
+		await expect(page.locator('p.empty').getByRole('link')).toHaveCount(0);
+	});
+
+	test('ignores an unknown rating and shows the whole grid', async ({ page }) => {
+		await page.goto('/gallery?rating=SFW');
+		await expect(cardLinks(page)).toHaveCount(3);
+		await expect(contentSelect(page)).toHaveValue('');
+	});
+});
+
 // The worst case for the NSFW card's overlay is white art under the 60% scrim:
 // both lines have to read at 4.5:1 there, so neither may be faded.
 test('the NSFW card overlay text reads at 4.5:1 over white art', async ({ page }) => {

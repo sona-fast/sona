@@ -9,7 +9,8 @@ import {
 	MAX_FILTER_LENGTH,
 	galleryPageHref,
 	collectionContextQuery,
-	isValidCollectionSlug
+	isValidCollectionSlug,
+	parseGalleryRating
 } from './gallery';
 
 // resolveGallerySort is the fallback chain the gallery load relies on: an
@@ -54,7 +55,7 @@ describe('isValidGallerySort', () => {
 // the visitor through a different grid than the one they saw.
 describe('gallery context query', () => {
 	it('round-trips every filter and an explicit sort through the link', () => {
-		const filters = { search: 'fox & hound', tag: 'ych', artist: 'Kés Forge', character: 'Ember' };
+		const filters = { search: 'fox & hound', tag: 'ych', artist: 'Kés Forge', character: 'Ember', rating: 'nsfw' } as const;
 		const query = galleryContextQuery(filters, 'commissioned-oldest');
 		const back = galleryContextFromParams(new URL(`https://x.test/gallery/a${query}`).searchParams);
 		expect(back.filters).toEqual(filters);
@@ -64,9 +65,9 @@ describe('gallery context query', () => {
 	});
 
 	it('is empty for an unfiltered grid on the default sort, so plain links stay plain', () => {
-		expect(galleryContextQuery({ search: '', tag: '', artist: '', character: '' }, null)).toBe('');
+		expect(galleryContextQuery({ search: '', tag: '', artist: '', character: '', rating: '' }, null)).toBe('');
 		const back = galleryContextFromParams(new URLSearchParams());
-		expect(back).toEqual({ filters: { search: '', tag: '', artist: '', character: '' }, sort: null, collection: null, query: '' });
+		expect(back).toEqual({ filters: { search: '', tag: '', artist: '', character: '', rating: '' }, sort: null, collection: null, query: '' });
 	});
 
 	it('drops an unknown sort instead of carrying it forward', () => {
@@ -74,6 +75,26 @@ describe('gallery context query', () => {
 		expect(galleryContextFromParams(new URLSearchParams('sort=random&tag=x')).sort).toBeNull();
 		expect(galleryContextFromParams(new URLSearchParams('sort=random&tag=x')).query).toBe('?tag=x');
 	});
+
+	// SONA-257: the Content filter rides the link so the detail page pages
+	// through the same SFW-only or NSFW-only grid.
+	it('carries the Content filter between the filters and the sort', () => {
+		const query = galleryContextQuery({ tag: 'ych', rating: 'sfw' }, 'oldest');
+		expect(query).toBe('?tag=ych&rating=sfw&sort=oldest');
+		const back = galleryContextFromParams(new URLSearchParams(query.slice(1)));
+		expect(back.filters.rating).toBe('sfw');
+		expect(back.query).toBe(query);
+	});
+
+	for (const bogus of ['bogus', 'SFW', 'Nsfw', ' sfw', '']) {
+		it(`drops the Content value ${JSON.stringify(bogus)}: it filters nothing and leaves the links`, () => {
+			const back = galleryContextFromParams(new URLSearchParams({ rating: bogus, tag: 'ych' }));
+			expect(back.filters.rating).toBe('');
+			expect(back.query).toBe('?tag=ych');
+			// A value that skips the parser (a cast, a stale caller) is still dropped.
+			expect(galleryContextQuery({ tag: 'ych', rating: bogus as never }, null)).toBe('?tag=ych');
+		});
+	}
 
 	it('ignores params that are not grid context (page, view, utm tags)', () => {
 		const back = galleryContextFromParams(new URLSearchParams('page=3&view=fursuit&utm_source=x&artist=A'));
@@ -87,7 +108,7 @@ describe('gallery context query', () => {
 		const params = new URLSearchParams({ q: huge, tag: huge, artist: huge, character: huge });
 		const back = galleryContextFromParams(params);
 		const capped = 'x'.repeat(MAX_FILTER_LENGTH);
-		expect(back.filters).toEqual({ search: capped, tag: capped, artist: capped, character: capped });
+		expect(back.filters).toEqual({ search: capped, tag: capped, artist: capped, character: capped, rating: '' });
 		expect(back.query).toBe(galleryContextQuery(back.filters, null));
 	});
 });
@@ -101,7 +122,7 @@ describe('collection context', () => {
 		expect(query).toBe('?collection=con-badges-2026');
 		const back = galleryContextFromParams(new URL(`https://x.test/gallery/a${query}`).searchParams);
 		expect(back).toEqual({
-			filters: { search: '', tag: '', artist: '', character: '' },
+			filters: { search: '', tag: '', artist: '', character: '', rating: '' },
 			sort: null,
 			collection: 'con-badges-2026',
 			query
@@ -109,9 +130,9 @@ describe('collection context', () => {
 	});
 
 	it('wins over gallery filters and a sort beside it, and drops them from the links', () => {
-		const back = galleryContextFromParams(new URLSearchParams('tag=ych&sort=oldest&collection=badges&q=fox'));
+		const back = galleryContextFromParams(new URLSearchParams('tag=ych&sort=oldest&collection=badges&q=fox&rating=nsfw'));
 		expect(back.collection).toBe('badges');
-		expect(back.filters).toEqual({ search: '', tag: '', artist: '', character: '' });
+		expect(back.filters).toEqual({ search: '', tag: '', artist: '', character: '', rating: '' });
 		expect(back.sort).toBeNull();
 		expect(back.query).toBe('?collection=badges');
 	});
@@ -150,6 +171,16 @@ describe('collection context', () => {
 		const slug = 'a'.repeat(MAX_FILTER_LENGTH);
 		expect(isValidCollectionSlug(slug)).toBe(true);
 		expect(galleryContextFromParams(new URLSearchParams({ collection: slug })).collection).toBe(slug);
+	});
+});
+
+describe('parseGalleryRating', () => {
+	it('accepts sfw and nsfw, and reads anything else as no filter', () => {
+		expect(parseGalleryRating('sfw')).toBe('sfw');
+		expect(parseGalleryRating('nsfw')).toBe('nsfw');
+		for (const value of [null, undefined, '', 'all', 'SFW', 'NSFW', 'sfw,nsfw', 'nsfw ']) {
+			expect(parseGalleryRating(value)).toBe('');
+		}
 	});
 });
 

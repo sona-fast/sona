@@ -38,8 +38,23 @@ const CONTEXT_PARAMS = {
 	search: 'q',
 	tag: 'tag',
 	artist: 'artist',
-	character: 'character'
+	character: 'character',
+	rating: 'rating'
 } as const;
+
+// The content filter (SONA-257): '' shows every piece, 'sfw' and 'nsfw' only
+// the pieces whose own NSFW flag matches. A variant's flag doesn't count: the
+// card is its parent's.
+export const GALLERY_RATINGS = ['sfw', 'nsfw'] as const;
+export type GalleryRating = '' | (typeof GALLERY_RATINGS)[number];
+
+/** The rating a URL value names, or '' for none. Anything else, a different
+ *  case included, is ignored rather than handed on to the query or the links. */
+export function parseGalleryRating(value: string | null | undefined): GalleryRating {
+	return (GALLERY_RATINGS as readonly (string | null | undefined)[]).includes(value)
+		? (value as GalleryRating)
+		: '';
+}
 
 // Each /gallery view's own filter params: the Artwork grid reads the context
 // params above plus `sort`, and the Fursuit Photos view reads `photographer`
@@ -70,6 +85,7 @@ export interface GalleryFilters {
 	tag: string;
 	artist: string;
 	character: string;
+	rating: GalleryRating;
 }
 
 export interface GalleryContext {
@@ -117,7 +133,9 @@ export function galleryContextQuery(
 ): string {
 	const params = new URLSearchParams();
 	for (const [key, param] of Object.entries(CONTEXT_PARAMS)) {
-		const value = filters[key as keyof typeof CONTEXT_PARAMS];
+		const raw = filters[key as keyof typeof CONTEXT_PARAMS];
+		// The type allows only a valid rating, but the value can come from a URL.
+		const value = key === 'rating' ? parseGalleryRating(raw) : raw;
 		if (value) params.set(param, value);
 	}
 	if (sort && isValidGallerySort(sort)) params.set('sort', sort);
@@ -132,7 +150,7 @@ export function galleryContextFromParams(params: URLSearchParams): GalleryContex
 	const collection = params.get(COLLECTION_PARAM);
 	if (collection && isValidCollectionSlug(collection)) {
 		return {
-			filters: { search: '', tag: '', artist: '', character: '' },
+			filters: { search: '', tag: '', artist: '', character: '', rating: '' },
 			sort: null,
 			collection,
 			query: collectionContextQuery(collection)
@@ -142,7 +160,8 @@ export function galleryContextFromParams(params: URLSearchParams): GalleryContex
 		search: galleryFilterParam(params, CONTEXT_PARAMS.search),
 		tag: galleryFilterParam(params, CONTEXT_PARAMS.tag),
 		artist: galleryFilterParam(params, CONTEXT_PARAMS.artist),
-		character: galleryFilterParam(params, CONTEXT_PARAMS.character)
+		character: galleryFilterParam(params, CONTEXT_PARAMS.character),
+		rating: parseGalleryRating(params.get(CONTEXT_PARAMS.rating))
 	};
 	const sortParam = params.get('sort');
 	const sort = sortParam && isValidGallerySort(sortParam) ? sortParam : null;

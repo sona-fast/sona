@@ -78,7 +78,7 @@ function makeDb() {
 }
 
 /**
- * 27 grid pieces (more than one 20-card grid page) by two artists. Upload
+ * 27 grid pieces (more than one 20-card grid page) by two artists, six of them NSFW. Upload
  * dates repeat in threes so every sort has ties for the id to settle; every
  * third piece has no commission date, so the commissioned sorts fall back to
  * the upload date for it. Plus one variant and one draft that must never be a
@@ -105,6 +105,11 @@ function seed(sqlite: { exec: (sql: string) => void }) {
 			VALUES (101, 'Draft', 'draft', '/img/draft.png', 1, 0, '2026-02-12T00:00:00.000Z');
 		INSERT INTO image_tags (image_id, tag_id) SELECT id, 1 FROM images WHERE id % 2 = 1;
 		INSERT INTO image_characters (image_id, character_id) SELECT id, 1 FROM images WHERE id % 5 <> 0;
+		-- SONA-257: six NSFW grid pieces (2, 7, 12, 17, 22, 27), three of them
+		-- tagged, leaving 21 SFW pieces across the page break. p5 stays SFW and
+		-- its variant is NSFW: the card, and the walk, go by the parent's flag.
+		UPDATE images SET nsfw = 1 WHERE id % 5 = 2 AND id <= 27;
+		UPDATE images SET nsfw = 1 WHERE id = 100;
 	`);
 }
 
@@ -158,7 +163,10 @@ describe('detail previous/next follows the grid it came from', () => {
 		'?artist=Wren&sort=oldest',
 		'?character=Ember&sort=commissioned-newest',
 		'?q=Fox',
-		'?tag=ych&character=Ember&sort=commissioned-oldest'
+		'?tag=ych&character=Ember&sort=commissioned-oldest',
+		'?rating=sfw',
+		'?rating=nsfw&sort=oldest',
+		'?tag=ych&rating=sfw'
 	];
 
 	for (const query of contexts) {
@@ -172,6 +180,37 @@ describe('detail previous/next follows the grid it came from', () => {
 			expect(await walk(db.platform, order[order.length - 1], query, 'prev')).toEqual([...order].reverse());
 		});
 	}
+
+	// The walk-equals-grid check above passes even if both sides ignored the
+	// filter, so pin what the filtered grids hold.
+	it('narrows the grid by the Content filter, by each card\'s own flag', async () => {
+		const nsfwSlugs = ['p2', 'p7', 'p12', 'p17', 'p22', 'p27'];
+		const sfw = await grid(db.platform, '?rating=sfw');
+		expect(sfw).toHaveLength(21);
+		expect(sfw).toContain('p5');
+		for (const slug of nsfwSlugs) expect(sfw).not.toContain(slug);
+		expect((await grid(db.platform, '?rating=nsfw')).sort()).toEqual([...nsfwSlugs].sort());
+		const taggedSfw = await grid(db.platform, '?tag=ych&rating=sfw');
+		expect(taggedSfw.length).toBe((await grid(db.platform, '?tag=ych')).length - 3);
+		// An SFW piece's neighbors under SFW only skip the NSFW piece between them.
+		const d = await detail(db.platform, 'p5', '?rating=sfw');
+		expect(nsfwSlugs).not.toContain(d.neighbors.prev?.slug);
+		expect(nsfwSlugs).not.toContain(d.neighbors.next?.slug);
+	});
+
+	it('carries the Content filter on to the next links, and drops an invalid one', async () => {
+		expect((await detail(db.platform, 'p1', '?tag=ych&rating=sfw&sort=oldest')).contextQuery).toBe(
+			'?tag=ych&rating=sfw&sort=oldest'
+		);
+		expect((await detail(db.platform, 'p1', '?rating=bogus&tag=ych')).contextQuery).toBe('?tag=ych');
+	});
+
+	it("pages a variant from its SFW parent's place under SFW only, even though the variant is NSFW", async () => {
+		const parent = await detail(db.platform, 'p5', '?rating=sfw');
+		const variant = await detail(db.platform, 'p5-alt', '?rating=sfw');
+		expect(variant.neighbors).toEqual(parent.neighbors);
+		expect(variant.neighbors.next).not.toBeNull();
+	});
 
 	it('crosses the grid page break (card 20 -> card 21)', async () => {
 		const order = await grid(db.platform, '');

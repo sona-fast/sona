@@ -64,13 +64,14 @@ function addArtist(db: ReturnType<typeof makeDb>['db'], name: string, aliases?: 
 
 function addImage(
 	db: ReturnType<typeof makeDb>['db'],
-	opts: { artistId: number; published?: boolean; parentImageId?: number }
+	opts: { artistId: number; published?: boolean; parentImageId?: number; nsfw?: boolean }
 ) {
 	return db.insert(images).values({
 		title: 'art',
 		slug: `slug-${Math.random().toString(36).slice(2)}`,
 		imageUrl: 'https://example.com/a.png',
 		published: opts.published ?? true,
+		nsfw: opts.nsfw ?? false,
 		artistId: opts.artistId,
 		parentImageId: opts.parentImageId ?? null,
 		createdAt: NOW
@@ -86,8 +87,9 @@ function loadEvent(platform: App.Platform, query = '') {
 type GalleryData = {
 	artists: { name: string; formerly?: string[] }[];
 	formerName: { searched: string; current: string } | null;
-	filters: { search: string; tag: string; artist: string; character: string };
+	filters: { search: string; tag: string; artist: string; character: string; rating: string };
 	images: unknown[];
+	total: number;
 	view: 'artwork' | 'fursuit';
 	degraded: boolean;
 	fursuitEnabled: boolean;
@@ -170,6 +172,66 @@ describe('gallery load — filter params are length-capped', () => {
 		expect(data.filters.artist).toBe(longName);
 		expect(data.formerName).toBeNull();
 		expect(data.images).toHaveLength(1);
+	});
+});
+
+// SONA-257: the Content filter narrows the grid by each card's own NSFW flag.
+describe('gallery load — Content filter (?rating=)', () => {
+	async function seedMixed() {
+		const { db, platform } = makeDb();
+		const [{ id }] = await addArtist(db, 'Kestrel');
+		const slugOf = async (opts: Partial<Parameters<typeof addImage>[1]>) =>
+			(await addImage(db, { artistId: id, ...opts }).returning({ slug: images.slug, id: images.id }))[0];
+		const sfwA = await slugOf({});
+		const sfwB = await slugOf({});
+		const nsfw = await slugOf({ nsfw: true });
+		// An SFW parent's NSFW variant: the card is the parent's, so it counts as SFW.
+		await slugOf({ nsfw: true, parentImageId: sfwA.id });
+		// An unpublished NSFW piece never shows, filtered or not.
+		await slugOf({ nsfw: true, published: false });
+		const slugs = (data: GalleryData) => (data.images as { slug: string }[]).map((i) => i.slug).sort();
+		return { db, platform, sfw: [sfwA.slug, sfwB.slug].sort(), nsfw: [nsfw.slug], slugs };
+	}
+
+	it('lists only SFW pieces under ?rating=sfw, with a matching total', async () => {
+		const { platform, sfw, slugs } = await seedMixed();
+		const data = await loadData(platform, '?rating=sfw');
+		expect(slugs(data)).toEqual(sfw);
+		expect(data.total).toBe(2);
+		expect(data.filters.rating).toBe('sfw');
+	});
+
+	it('lists only NSFW pieces under ?rating=nsfw, with a matching total', async () => {
+		const { platform, nsfw, slugs } = await seedMixed();
+		const data = await loadData(platform, '?rating=nsfw');
+		expect(slugs(data)).toEqual(nsfw);
+		expect(data.total).toBe(1);
+		expect(data.filters.rating).toBe('nsfw');
+	});
+
+	it('combines with the other filters', async () => {
+		const { platform, slugs } = await seedMixed();
+		const data = await loadData(platform, '?rating=nsfw&artist=Nobody');
+		expect(slugs(data)).toEqual([]);
+		expect(data.total).toBe(0);
+	});
+
+	for (const bogus of ['bogus', 'SFW', '']) {
+		it(`shows the whole grid for ?rating=${bogus} and reports no filter`, async () => {
+			const { platform, sfw, nsfw, slugs } = await seedMixed();
+			const data = await loadData(platform, `?rating=${bogus}`);
+			expect(slugs(data)).toEqual([...sfw, ...nsfw].sort());
+			expect(data.total).toBe(3);
+			expect(data.filters.rating).toBe('');
+		});
+	}
+
+	it('keeps the Content filter on a degraded load, so the select still shows it', async () => {
+		const { db, platform } = await seedMixed();
+		await db.run(sqlq`DROP TABLE artists`);
+		const data = await loadData(platform, '?rating=nsfw&tag=x');
+		expect(data.degraded).toBe(true);
+		expect(data.filters).toMatchObject({ rating: 'nsfw', tag: 'x' });
 	});
 });
 

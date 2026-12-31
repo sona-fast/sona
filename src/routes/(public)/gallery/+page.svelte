@@ -50,6 +50,16 @@
 	// Pagination links keep the active search, filters, and sort.
 	const pageHref = (p: number) => galleryPageHref(pageState.url.pathname, pageState.url.searchParams, p);
 
+	// The empty grid's way back when the Content filter emptied it: the same
+	// URL without `rating` (and back on page 1), so the other filters stay.
+	const showAllContentHref = $derived.by(() => {
+		const params = new URLSearchParams(pageState.url.searchParams);
+		params.delete('rating');
+		params.delete('page');
+		const query = params.toString();
+		return query ? `${pageState.url.pathname}?${query}` : pageState.url.pathname;
+	});
+
 	const siteName = data.settings?.siteName ?? APP_NAME;
 	const metaTitle = m.gallery_meta_title({ siteName });
 	const metaDescription = m.gallery_meta_description({ count: data.total, siteName });
@@ -407,6 +417,18 @@
 		<div class="select-wrapper">
 			<select
 				class="input filter-select"
+				aria-label={m.gallery_filter_rating()}
+				value={data.filters.rating}
+				onchange={(e) => updateFilter('rating', e.currentTarget.value)}
+			>
+				<option value="">{m.gallery_rating_all()}</option>
+				<option value="sfw">{m.gallery_rating_sfw()}</option>
+				<option value="nsfw">{m.gallery_rating_nsfw()}</option>
+			</select>
+		</div>
+		<div class="select-wrapper">
+			<select
+				class="input filter-select"
 				aria-label={m.gallery_filter_sort()}
 				value={data.filters.sort}
 				onchange={(e) => updateFilter('sort', e.currentTarget.value)}
@@ -460,7 +482,13 @@
 				</a>
 			{/if}
 		{:else}
-			<p class="empty">{m.gallery_empty_artwork()}</p>
+			<p class="empty">
+				{m.gallery_empty_artwork()}
+				<!-- A timed-out load is empty too, but dropping the filter wouldn't help there. -->
+				{#if data.filters.rating && !data.degraded}
+					<a href={showAllContentHref}>{m.gallery_empty_show_all()}</a>
+				{/if}
+			</p>
 		{/each}
 	</div>
 
@@ -843,6 +871,13 @@
 		color: var(--muted-foreground);
 		font-size: 14px;
 		grid-column: 1 / -1;
+	}
+
+	.empty a {
+		color: var(--link);
+		text-decoration: underline;
+		text-underline-offset: 2px;
+		margin-left: 4px;
 	}
 
 	.pagination {

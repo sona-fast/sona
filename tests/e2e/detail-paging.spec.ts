@@ -160,6 +160,23 @@ test.describe('art detail paging', () => {
 		await expect(prevLink(page)).toHaveCount(0);
 	});
 
+	// SONA-257: under SFW only, Mature Ref Sheet is out of the grid, so Ref
+	// Sheet, the newest SFW piece, has no previous and pages on to Parent Piece.
+	test('pages through the SFW-only grid and keeps ?rating=sfw', async ({ page }) => {
+		await open(page, '/gallery?rating=sfw');
+		await page.getByRole('link', { name: /Ref Sheet/ }).filter({ hasNotText: 'Mature' }).first().click();
+		await expect(h1(page)).toHaveText('Ref Sheet');
+		await expect(page).toHaveURL(/\/gallery\/ref-sheet\?rating=sfw$/);
+		await expect(prevLink(page)).toHaveCount(0);
+		await expect(nextLink(page)).toHaveAccessibleName('Next: Parent Piece SFW');
+
+		await page.keyboard.press('ArrowRight');
+		await expect(h1(page)).toHaveText('Parent Piece SFW');
+		await expect(page).toHaveURL(/\/gallery\/parent-piece\?rating=sfw$/);
+		await expect(prevLink(page)).toHaveAccessibleName('Previous: Ref Sheet');
+		await expect(nextLink(page)).toHaveCount(0);
+	});
+
 	test('a filtered grid of one piece has nothing to page to', async ({ page }) => {
 		await open(page, '/gallery?tag=reference');
 		await page.getByRole('link', { name: /Ref Sheet/ }).first().click();

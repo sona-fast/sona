@@ -11,7 +11,7 @@ import { fursuitPhotoFromRow, fursuitPhotosExist } from '$lib/server/fursuit-imp
 import { getMode } from '$lib/server/furtrack';
 import { parseAliases } from '$lib/server/registry';
 import { getSettings } from '$lib/server/settings';
-import { resolveGallerySort, galleryFilterParam } from '$lib/gallery';
+import { resolveGallerySort, galleryFilterParam, parseGalleryRating } from '$lib/gallery';
 import { withTimeout } from '$lib/server/timeout';
 import type { FursuitPhoto } from '$lib/furtrack/types';
 import type { PageServerLoad } from './$types';
@@ -33,6 +33,8 @@ export const load: PageServerLoad = async ({ platform, url }) => {
 	const tagFilter = galleryFilterParam(url.searchParams, 'tag');
 	const artistFilter = galleryFilterParam(url.searchParams, 'artist');
 	const characterFilter = galleryFilterParam(url.searchParams, 'character');
+	// SFW only or NSFW only; any other value shows everything.
+	const rating = parseGalleryRating(url.searchParams.get('rating'));
 	// An explicit ?sort= wins (keeps shared links stable); otherwise fall back to
 	// the site's configured default gallery sort.
 	const settings = await getSettings(db);
@@ -42,7 +44,7 @@ export const load: PageServerLoad = async ({ platform, url }) => {
 	const photographerFilter = url.searchParams.get('photographer') || '';
 	const eventFilter = url.searchParams.get('event') || '';
 
-	const filters = { search, tag: tagFilter, artist: artistFilter, character: characterFilter, sort };
+	const filters = { search, tag: tagFilter, artist: artistFilter, character: characterFilter, rating, sort };
 	const fursuitFilters = { photographer: photographerFilter, event: eventFilter };
 
 	// The VR/Stickers/Fursuit pill probes run OUTSIDE the gallery cap (started
@@ -121,7 +123,8 @@ export const load: PageServerLoad = async ({ platform, url }) => {
 				search,
 				tag: tagFilter,
 				artist: effectiveArtist,
-				character: characterFilter
+				character: characterFilter,
+				rating
 			})
 		);
 
