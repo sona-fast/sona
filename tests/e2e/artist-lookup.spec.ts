@@ -7654,8 +7654,74 @@ test.describe('with a key saved', () => {
 			await pick('Inkfox');
 			await expect(twitter).toHaveValue('https://twitter.com/mine');
 			await expect(page.locator('#new-artist-furaffinity')).toHaveValue(fa('inkfox'));
-			// Sona didn't fill that link, so it says nothing about who this is.
+			// The owner's link goes to another account on a site where Inkfox has one.
+			await expect(page.locator('input[name="refurrerPersonId"]')).toHaveCount(0);
+			// Inkfox's own account, typed by the owner, ties the form to them.
+			await twitter.fill('https://x.com/InkFox');
 			await expect(page.locator('input[name="refurrerPersonId"]')).toHaveValue('p1');
+		});
+
+		test('edit page: a link left from someone else keeps the next person\'s ID out', async ({ page }) => {
+			await stubLookup(page, strangerBody('inkfoxart'));
+			const fa = (handle: string) => `https://www.furaffinity.net/user/${handle}/`;
+			const person = (id: string, handle: string) => ({
+				kind: 'person',
+				person: { ...INKFOX, id, url: `https://refurrer.com/people/${id}`, prefill: { furaffinity: fa(handle) } }
+			});
+			await stubIdentity(
+				page,
+				identityBody({ kind: 'choose', why: 'several', choices: [person('p1', 'inkfox'), person('p2', 'inkfoxwren')] })
+			);
+			await gotoEditHydrated(page);
+			await lookUp(page);
+			const pick = async (nth: number) => {
+				await panel(page).getByRole('radio').nth(nth).check();
+				await act(page, 'Use selected artist');
+			};
+			const id = page.locator('input[name="refurrerPersonId"]');
+			const furaffinity = page.locator('#new-artist-furaffinity');
+			await pick(0);
+			await expect(id).toHaveValue('p1');
+			// Touched, so the link is the owner's now and stays.
+			await furaffinity.fill(fa('inkfox'));
+			await expect(id).toHaveValue('p1');
+			// Another Inkfox, whose FurAffinity is another account.
+			await pick(1);
+			await expect(page.locator('#artistName')).toHaveValue('Inkfox');
+			await expect(furaffinity).toHaveValue(fa('inkfox'));
+			await expect(id).toHaveCount(0);
+		});
+
+		test('edit page: adding the same person again keeps a link changed to another account', async ({ page }) => {
+			await stubLookup(page, strangerBody('inkfoxart'));
+			await stubIdentity(page, identityBody({ kind: 'new', person: INKFOX }));
+			await gotoEditHydrated(page);
+			await lookUp(page);
+			await act(page, 'Add Inkfox as a new artist');
+			const id = page.locator('input[name="refurrerPersonId"]');
+			const furaffinity = page.locator('#new-artist-furaffinity');
+			await expect(id).toHaveValue(INKFOX.id);
+			await furaffinity.fill('https://www.furaffinity.net/user/maincat/');
+			await expect(id).toHaveCount(0);
+			await act(page, 'Add Inkfox as a new artist');
+			await expect(page.locator('#artistName')).toHaveValue('Inkfox');
+			await expect(furaffinity).toHaveValue('https://www.furaffinity.net/user/maincat/');
+			await expect(id).toHaveCount(0);
+		});
+
+		test("edit page: saves the ID when the owner typed the person's own link under another name", async ({ page }) => {
+			await stubLookup(page, strangerBody('inkfoxart'));
+			await stubIdentity(page, identityBody({ kind: 'new', person: INKFOX }));
+			await gotoEditHydrated(page);
+			await lookUp(page);
+			await act(page, 'Add Inkfox as a new artist');
+			// Typed over, so every field is the owner's: none is Sona's any more.
+			await page.locator('#artistName').fill('Ink');
+			await page.locator('#new-artist-furaffinity').fill(INKFOX.prefill.furaffinity);
+			await page.locator('#new-artist-bluesky').fill(INKFOX.prefill.bluesky);
+			await act(page, 'Add Inkfox as a new artist');
+			await expect(page.locator('#artistName')).toHaveValue('Ink');
+			await expect(page.locator('input[name="refurrerPersonId"]')).toHaveValue(INKFOX.id);
 		});
 
 		test('edit page: saves no ReFurrer ID once a filled link goes to another account', async ({ page }) => {

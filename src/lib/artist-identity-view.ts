@@ -295,13 +295,14 @@ function linkAccount(site: keyof RefurrerPerson['prefill'], value: string): stri
 }
 
 /** Whether the form still describes the person ReFurrer named: the name or one of
- * their links is as Sona filled it. Once none is, the artist is the owner's own
- * and the person's ID mustn't be saved with them. A filled link that now goes to
- * another account is somebody else whatever the name says: many artists share a
- * name. An emptied one says nothing about who it is.
+ * their links is as ReFurrer has it. Once none is, the artist is the owner's own
+ * and the person's ID mustn't be saved with them. A link that goes to another
+ * account on a site where they have one is somebody else whatever the name says:
+ * many artists share a name. That holds whoever typed it, the owner or Sona, and
+ * so does a link to their own account tying the form to them. An empty field, or
+ * a site they have no link for, says nothing about who it is.
  *
- * `person.prefill` holds only the links Sona filled. One the owner typed is theirs
- * and counts neither way. */
+ * `person.prefill` is every link ReFurrer has for them, not only those Sona filled. */
 export function stillThatPerson(
 	person: Pick<RefurrerPerson, 'name' | 'prefill'>,
 	form: { name: string } & RefurrerPerson['prefill']

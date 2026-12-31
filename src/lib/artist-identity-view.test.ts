@@ -363,6 +363,14 @@ describe('what Sona filled from ReFurrer', () => {
 			expect(stillThatPerson(PERSON, { name: 'Ink', furaffinity: '', bluesky: 'inkfox.example' })).toBe(true);
 		});
 
+		it('drops them when the name has changed and every link is emptied', () => {
+			// An emptied link ties the form to nobody, so nothing is left of them.
+			expect(stillThatPerson(PERSON, { name: 'Ink', furaffinity: '', bluesky: '' })).toBe(false);
+			expect(stillThatPerson(PERSON, { name: 'Ink', furaffinity: ' ', bluesky: '\t' })).toBe(false);
+			expect(stillThatPerson(THISTLE, { name: 'Thorn', furaffinity: '  ' })).toBe(false);
+			expect(stillThatPerson(THISTLE, { name: 'Thorn' })).toBe(false);
+		});
+
 		it('reads the same account written another way as the same', () => {
 			const wren = { name: 'Rowan', prefill: { furaffinity: fa('thistle_wren'), bluesky: 'wren.example', twitter: 'https://twitter.com/Wren_Art' } };
 			for (const furaffinity of [
@@ -395,11 +403,14 @@ describe('what Sona filled from ReFurrer', () => {
 			expect(stillThatPerson(THISTLE, { name: 'Thistle', furaffinity: 'https://example.com/user/thistle' })).toBe(false);
 		});
 
-		it("ignores a link Sona didn't fill", () => {
-			// The edit page passes only what it filled: the owner had typed FurAffinity.
-			const filledNameOnly = { name: 'Inkfox', prefill: { bluesky: PERSON.prefill.bluesky } };
-			expect(stillThatPerson(filledNameOnly, { name: 'Inkfox', furaffinity: fa('maincat'), bluesky: 'inkfox.example' })).toBe(true);
-			expect(stillThatPerson({ name: 'Inkfox', prefill: {} }, { name: 'Inkfox', furaffinity: fa('maincat') })).toBe(true);
+		it('counts a link whoever typed it', () => {
+			// The owner typed Maincat's FurAffinity, then added Inkfox, whose FurAffinity is inkfox.
+			expect(stillThatPerson(PERSON, { name: 'Inkfox', furaffinity: fa('maincat'), bluesky: 'inkfox.example' })).toBe(false);
+			// The owner typed Inkfox's own FurAffinity and another name.
+			expect(stillThatPerson(PERSON, { name: 'Ink', furaffinity: fa('inkfox') })).toBe(true);
+			// A site ReFurrer has no link for counts neither way.
+			expect(stillThatPerson(PERSON, { name: 'Inkfox', twitter: 'https://twitter.com/mine' })).toBe(true);
+			expect(stillThatPerson(PERSON, { name: 'Ink', twitter: 'https://twitter.com/inkfox' })).toBe(false);
 		});
 	});
 });
