@@ -433,3 +433,28 @@ describe('becomesSomebodyElse: a legacy DeviantArt link (SONA-244)', () => {
 		expect(becomesSomebodyElse(stored, { deviantArtUrl: 'https://thistle.deviantart.com/' })).toBe(true);
 	});
 });
+
+describe('becomesSomebodyElse: a new link that is no profile (SONA-244)', () => {
+	it('drops the person when a Bluesky profile is replaced by a page on their handle domain', () => {
+		const stored = { name: 'Inkfox', blueskyUrl: 'https://bsky.app/profile/inkfox.example' };
+		expect(becomesSomebodyElse(stored, { blueskyUrl: 'https://inkfox.example/another-person' })).toBe(true);
+	});
+
+	it('drops the person when a Twitter profile is replaced by a page on a host named like the handle', () => {
+		const stored = { name: 'Thistle', twitterUrl: 'https://twitter.com/thistle' };
+		expect(becomesSomebodyElse(stored, { twitterUrl: 'https://thistle/another-person' })).toBe(true);
+	});
+
+	it('keeps the person for the same Bluesky profile written another way', () => {
+		const stored = { name: 'Inkfox', blueskyUrl: 'https://bsky.app/profile/inkfox.example' };
+		for (const next of ['https://www.bsky.app/profile/InkFox.example/', 'inkfox.example', '@inkfox.example']) {
+			expect(becomesSomebodyElse(stored, { blueskyUrl: next }), next).toBe(false);
+		}
+		expect(becomesSomebodyElse({ blueskyUrl: 'inkfox.example' }, { blueskyUrl: 'https://bsky.app/profile/inkfox.example' })).toBe(false);
+	});
+
+	it('keeps the person when a deviantart.com link moves to the same legacy user subdomain', () => {
+		const stored = { name: 'Inkfox', deviantArtUrl: 'https://www.deviantart.com/inkfox' };
+		expect(becomesSomebodyElse(stored, { deviantArtUrl: 'https://inkfox.deviantart.com/' })).toBe(false);
+	});
+});

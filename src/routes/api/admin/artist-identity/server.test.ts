@@ -249,6 +249,19 @@ describe('POST /api/admin/artist-identity', () => {
 		expect(await answer(faPost, withRegistry)).toMatchObject({ finding: { kind: 'none' }, registry: 'failed' });
 	});
 
+	it.each([
+		['no name', { ...regArtist('g1', 'Inkfox', {}), displayName: null }],
+		['socials that are not an object', { ...regArtist('g1', 'Inkfox', {}), socials: 'none' }],
+		['no socials', { ...regArtist('g1', 'Inkfox', {}), socials: null }]
+	])('still asks ReFurrer when the registry names an active artist with %s, and says it failed', async (_, bad) => {
+		await saveKey();
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		registry = (url) => ok({ artists: url.searchParams.has('q') ? [bad] : [] });
+		const got = await answer({ site: 'e621', siteId: '5', handles: ['inkfox'] }, withRegistry);
+		expect(got).toMatchObject({ registry: 'failed', refurrer: 'answered' });
+		expect(asked('https://refurrer.com')).not.toEqual([]);
+	});
+
 	it('stops waiting for a registry that stalls on the last search', async () => {
 		await saveKey();
 		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });

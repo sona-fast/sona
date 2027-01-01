@@ -151,7 +151,14 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		if (!registryOn) return [];
 		try {
 			const found = await Promise.all(params.map((p) => registrySearch(renv, p, { onFail })));
-			return found.flatMap((results) => toRegResults(results));
+			const hits = found.flatMap((results) => toRegResults(results));
+			// An active artist with no name or no socials can't be sorted or compared.
+			// Dropping it means a search went unanswered, so ReFurrer is still asked.
+			const usable = hits.filter(
+				(hit) => typeof hit.name === 'string' && typeof hit.socials === 'object' && hit.socials !== null
+			);
+			if (usable.length < hits.length) onFail();
+			return usable;
 		} catch {
 			// A 200 that isn't the shape the registry answers with.
 			onFail();

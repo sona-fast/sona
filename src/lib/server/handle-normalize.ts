@@ -111,7 +111,12 @@ function sameSocialAccount(key: string, stored: string | null, next: string | nu
 	const platform = SOCIAL_KEY_TO_PLATFORM[key];
 	const holds = (link: string | null, other: string | null) =>
 		findLocalArtistsByHandle([{ [key]: link }], platform, [socialHandle(platform, other) ?? '']).length > 0;
-	return holds(stored, next) || holds(next, stored);
+	// The other way round only for a new link that reads as a profile, or the
+	// legacy DeviantArt subdomain: a new link read as a stored one would have its
+	// host taken as the handle, so a page on inkfox.example would be @inkfox.example.
+	const nextIsProfile =
+		socialHandle(platform, next) !== null || (key === 'deviantArtUrl' && legacyDeviantArtHandle(next) !== null);
+	return holds(stored, next) || (nextIsProfile && holds(next, stored));
 }
 
 type IdentityFields = Partial<Record<(typeof IDENTITY_SOCIAL_KEYS)[number] | 'name', string | null>>;

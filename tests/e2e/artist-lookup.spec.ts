@@ -8288,19 +8288,21 @@ test.describe('with a key saved', () => {
 				});
 			}
 
-			test(`${where} page: an import that changes a saved artist says so and renames them`, async ({
-				page
-			}, testInfo) => {
-				await stubLookup(page, byAfterdark);
-				await stubIdentity(page, importStates[0].body);
-				await open(page);
-				const options = artistSelect(page).locator('option');
-				await expect(options.filter({ hasText: /^\s*Test Artist\s*$/ })).toHaveCount(1);
-				const before = await options.count();
-				for (const [status, toast] of [
-					['linked', 'Linked to your existing artist "Maincat"'],
-					['reused', 'Using your existing registry-linked artist "Maincat"']
-				]) {
+			// One test each, so the second starts from "Test Artist" and not from the
+			// first one's rename.
+			for (const [status, toast] of [
+				['linked', 'Linked to your existing artist "Maincat"'],
+				['reused', 'Using your existing registry-linked artist "Maincat"']
+			]) {
+				test(`${where} page: an import that changes a saved artist (${status}) says so and renames them`, async ({
+					page
+				}, testInfo) => {
+					await stubLookup(page, byAfterdark);
+					await stubIdentity(page, importStates[0].body);
+					await open(page);
+					const options = artistSelect(page).locator('option');
+					await expect(options.filter({ hasText: /^\s*Test Artist\s*$/ })).toHaveCount(1);
+					const before = await options.count();
 					await stubSaveArtist(page, 1, status);
 					await lookUp(page);
 					await save(page);
@@ -8312,8 +8314,8 @@ test.describe('with a key saved', () => {
 					await expect(options).toHaveCount(before);
 					await shot(page, testInfo, `import-${status}-${where}`);
 					await button(page, 'Close').click();
-				}
-			});
+				});
+			}
 
 			test(`${where} page: an artist picked while an import saves is kept`, async ({ page }) => {
 				await stubLookup(page, byAfterdark);
