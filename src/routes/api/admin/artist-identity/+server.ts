@@ -1,8 +1,15 @@
 import { json } from '@sveltejs/kit';
 import { getDb, type Database } from '$lib/server/db';
 import { artists } from '$lib/server/db/schema';
-import { getRawSetting, setRawSetting } from '$lib/server/settings';
-import { DID_PATTERN } from '$lib/server/skyseek';
+import { getRawSetting, getRawSettings, setRawSetting } from '$lib/server/settings';
+import {
+	BLUESKY_OTHER_ACCOUNTS_SETTING,
+	DID_PATTERN,
+	isOwnBlueskyPost,
+	mayBeOwnBlueskyPost
+} from '$lib/server/skyseek';
+import { findLocalArtists } from '$lib/server/fuzzysearch';
+import { SOCIAL_KEY_TO_PLATFORM, blueskyHandleLink, normalizeHandle } from '$lib/server/handle-normalize';
 import { withTimeout } from '$lib/server/timeout';
 import { isRegistryEnabled, registrySearch, resolveRegistryEnv, toRegResults } from '$lib/server/registry';
 import {
@@ -69,6 +76,38 @@ function parseRequest(raw: unknown): { post: IdentityRequest; postId: string } |
 	return { post, postId };
 }
 
+/** The operator's own accounts, as Settings holds them, for the sites a post can
+ * come from. */
+const OWN_ACCOUNT_SETTINGS = ['twitterUrl', 'furAffinityUrl', 'blueskyUrl', BLUESKY_OTHER_ACCOUNTS_SETTING];
+
+/**
+ * Whether the post may be by one of the operator's own accounts in Settings, read
+ * the way the lookup reads a saved artist's links: on Twitter in any letter case
+ * and with an underscore making somebody else, on FurAffinity in either spelling
+ * of the name. `saved` is null when Settings couldn't be read, and a post with no
+ * handle to compare with a saved account may be theirs too.
+ */
+function mayBeOperatorPost(post: IdentityRequest, saved: Record<string, string | null> | null): boolean {
+	if (!saved) return true;
+	const key = ({ Twitter: 'twitterUrl', FurAffinity: 'furAffinityUrl', Bluesky: 'blueskyUrl' } as const)[
+		post.site as 'Twitter' | 'FurAffinity' | 'Bluesky'
+	];
+	if (!key) return false;
+	const platform = SOCIAL_KEY_TO_PLATFORM[key];
+	/** A handle that reads as no account, as "@" does, could be anybody's. */
+	const unreadable = post.handles.some(
+		(h) => normalizeHandle(platform, platform === 'bluesky' && !h.includes('/') ? blueskyHandleLink(h) : h) === ''
+	);
+	if (post.site === 'Bluesky') {
+		const own = [saved.blueskyUrl, ...(saved[BLUESKY_OTHER_ACCOUNTS_SETTING] ?? '').split('\n')];
+		if (unreadable && own.some((account) => account?.trim())) return true;
+		return isOwnBlueskyPost(post, own) || mayBeOwnBlueskyPost(post, own);
+	}
+	const link = saved[key]?.trim();
+	if (!link) return false;
+	return post.handles.length === 0 || unreadable || findLocalArtists([{ [key]: link }], post).length > 0;
+}
+
 /** Best effort: the answer is worth more than the note Settings shows. */
 async function noteKeyState(db: Database, result: RefurrerResult): Promise<void> {
 	try {
@@ -93,10 +132,11 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	const { post, postId } = parsed;
 
 	const db = getDb(platform!.env.DB);
-	const [renv, key, rows] = await Promise.all([
+	const [renv, key, rows, ownAccounts] = await Promise.all([
 		resolveRegistryEnv(db, platform!.env),
 		resolveRefurrerKey(db),
-		db.select().from(artists)
+		db.select().from(artists),
+		getRawSettings(db, OWN_ACCOUNT_SETTINGS).catch(() => null)
 	]);
 
 	const registryOn = isRegistryEnabled(renv);
@@ -133,10 +173,10 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	]);
 	const { match, candidates } = sortRegistryHits(post, byLink, byName);
 
-	// The owner's own post is never sent: ReFurrer would name the owner, and the
-	// account the post credits is already known.
+	// The owner's own post is never sent: ReFurrer would name the owner. On a post
+	// that credits an account, that account is already known.
 	let result: RefurrerResult | null = null;
-	if (key && !match && !post.creditedDids) {
+	if (key && !match && !post.creditedDids && !mayBeOperatorPost(post, ownAccounts)) {
 		// The global fetch, not the request's: SvelteKit's adds this site's origin to a
 		// cross-origin request, and ReFurrer is told only the post.
 		result = await askRefurrer(postId, key);

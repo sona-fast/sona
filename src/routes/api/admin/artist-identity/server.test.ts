@@ -859,6 +859,92 @@ describe('POST /api/admin/artist-identity', () => {
 		});
 	});
 
+	// ReFurrer would name the operator. Only the ReFurrer call is held back: the
+	// registry answering about the operator's account tells nobody anything.
+	describe("a post by one of the operator's own accounts in the settings", () => {
+		const tweet = (handles: string[]) => ({ site: 'Twitter', siteId: '7', handles });
+		const saveOwn = (key: string, value: string) => setRawSetting(ctx.db, key, value);
+		const sent = async (body: unknown) => {
+			calls = [];
+			const result = await answer(body, withRegistry);
+			return { refurrer: result.refurrer, asked: asked('https://refurrer.com').length > 0 };
+		};
+
+		it.each([
+			['as it is saved', 'https://twitter.com/Maincat', ['Maincat']],
+			['in another letter case', 'https://twitter.com/Maincat', ['MAINCAT']],
+			['with an at sign', 'https://twitter.com/Maincat', ['@maincat']],
+			['saved as an x.com link with a slash', 'https://x.com/maincat/', ['Maincat']],
+			['as a link on the post', 'https://twitter.com/Maincat', ['https://x.com/maincat']]
+		])('is not sent to ReFurrer from Twitter, %s', async (_, saved, handles) => {
+			await saveKey();
+			await saveOwn('twitterUrl', saved);
+			expect(await sent(tweet(handles))).toEqual({ refurrer: 'not_asked', asked: false });
+			// The registry is still asked.
+			expect(asked(REGISTRY).length).toBeGreaterThan(0);
+		});
+
+		it('still sends a post by another Twitter account, or one whose underscore makes it somebody else', async () => {
+			await saveKey();
+			await saveOwn('twitterUrl', 'https://twitter.com/Maincat');
+			expect(await sent(tweet(['Rowan']))).toEqual({ refurrer: 'answered', asked: true });
+			expect(await sent(tweet(['Main_cat']))).toEqual({ refurrer: 'answered', asked: true });
+		});
+
+		it('is not sent from Twitter when the post names no account, since it could be theirs', async () => {
+			await saveKey();
+			expect(await sent(tweet([]))).toEqual({ refurrer: 'answered', asked: true });
+			await saveOwn('twitterUrl', 'https://twitter.com/Maincat');
+			expect(await sent(tweet([]))).toEqual({ refurrer: 'not_asked', asked: false });
+			// Nor does a handle that reads as no account, beside another one or alone.
+			expect(await sent(tweet(['@']))).toEqual({ refurrer: 'not_asked', asked: false });
+			expect(await sent(tweet(['https://twitter.com/']))).toEqual({ refurrer: 'not_asked', asked: false });
+			expect(await sent(tweet(['Rowan', '@']))).toEqual({ refurrer: 'not_asked', asked: false });
+		});
+
+		it('is not sent from FurAffinity, in either spelling of the name', async () => {
+			await saveKey();
+			await saveOwn('furAffinityUrl', 'https://www.furaffinity.net/user/mainc_at/');
+			const fa = (handles: string[]) => ({ site: 'FurAffinity', siteId: '3', handles });
+			expect(await sent(fa(['Mainc_at']))).toEqual({ refurrer: 'not_asked', asked: false });
+			expect(await sent(fa(['maincat']))).toEqual({ refurrer: 'not_asked', asked: false });
+			expect(await sent(fa(['Thorn']))).toEqual({ refurrer: 'answered', asked: true });
+			expect(await sent(fa(['@']))).toEqual({ refurrer: 'not_asked', asked: false });
+		});
+
+		it('is not sent from Bluesky, by the saved link or another account listed, or with no handle to compare', async () => {
+			await saveKey();
+			await saveOwn('blueskyUrl', `https://bsky.app/profile/${DID}`);
+			await saveOwn('blueskyOtherAccounts', 'wren.example');
+			const skeet = (did: string, handles: string[]) => ({ site: 'Bluesky', siteId: `${did}/3k`, handles });
+			expect(await sent(skeet(DID, ['inkfox.example']))).toEqual({ refurrer: 'not_asked', asked: false });
+			expect(await sent(skeet(OTHER_DID, ['Wren.example']))).toEqual({ refurrer: 'not_asked', asked: false });
+			expect(await sent(skeet(OTHER_DID, []))).toEqual({ refurrer: 'not_asked', asked: false });
+			expect(await sent(skeet(OTHER_DID, ['@']))).toEqual({ refurrer: 'not_asked', asked: false });
+			expect(await sent(skeet(OTHER_DID, ['thistle.example']))).toEqual({ refurrer: 'answered', asked: true });
+		});
+
+		it('is not sent when the saved accounts cannot be read', async () => {
+			await saveKey();
+			const d1 = ctx.d1;
+			// Only the read of the operator's accounts fails; the key still reads.
+			ctx.d1 = {
+				...d1,
+				prepare: (sql: string) => {
+					const stmt = d1.prepare(sql);
+					return {
+						...stmt,
+						bind: (...params: unknown[]) => {
+							if (params.includes('twitterUrl')) throw new Error('D1_ERROR: unavailable');
+							return stmt.bind(...params);
+						}
+					};
+				}
+			} as typeof d1;
+			expect(await sent(tweet(['Rowan']))).toEqual({ refurrer: 'not_asked', asked: false });
+		});
+	});
+
 	it('clears the refused marker once the key works', async () => {
 		await saveKey();
 		await setRawSetting(ctx.db, REFURRER_KEY_REFUSED_SETTING, '2026-12-01T00:00:00.000Z');

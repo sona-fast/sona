@@ -77,7 +77,8 @@ export type IdentityFinding =
  * search about a person who isn't offered. */
 export type RegistryStatus = 'off' | 'checked' | 'failed';
 
-/** `off`: no key saved. `not_asked`: the registry settled it. */
+/** `off`: no key saved. `not_asked`: the registry settled it, or the post may be
+ * the operator's own. */
 export type RefurrerStatus =
 	| 'off'
 	| 'not_asked'
