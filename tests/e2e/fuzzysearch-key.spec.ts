@@ -295,6 +295,7 @@ test.describe('admin settings artist lookup key', () => {
 		await openConfirmAndReflexClick(page);
 
 		// Keep restores the connected state and hands focus back.
+		const keptAt = page.url();
 		await confirmPanel(page).getByRole('button', { name: 'Keep', exact: true }).click();
 		await expect(confirmPanel(page)).toHaveCount(0);
 		await expect(keyRecord(page)).toContainText('8901');
@@ -310,6 +311,8 @@ test.describe('admin settings artist lookup key', () => {
 		await confirmPanel(page).getByRole('button', { name: 'Keep', exact: true }).click();
 		await expect(confirmPanel(page)).toHaveCount(0);
 		if (desktop) await page.setViewportSize(desktop);
+		// Keep is a GET form; a submitted one would have moved the address by now.
+		expect(page.url()).toBe(keptAt);
 
 		// The guard is pointer-only, and the keyboard is the one modality that
 		// cannot suffer the hazard: Shift+Tab from Keep onto confirm Remove and
@@ -472,6 +475,9 @@ test.describe('admin settings artist lookup key', () => {
 		await expect(page).not.toHaveURL(/confirm=/);
 		await confirmPanel(page).getByRole('button', { name: 'Keep', exact: true }).click();
 		await expect(confirmPanel(page)).toHaveCount(0);
+		// A tab click rewrites the address too, and must not bring the param back.
+		await page.getByRole('tab', { name: 'Site', exact: true }).click();
+		await expect(page).not.toHaveURL(/confirm=/);
 		await page.reload();
 		await openConnectionsTab(page, section(page));
 		await expect(confirmPanel(page)).toHaveCount(0);
@@ -527,7 +533,18 @@ test.describe('admin settings artist lookup key', () => {
 		await remove.click();
 		await expect(refurrer.getByRole('button', { name: 'Keep', exact: true })).toBeFocused();
 		await shoot('refurrer-key-remove');
+		// Keep closes the question in place: its GET form must not submit.
+		const keptAt = page.url();
+		await refurrer.getByRole('button', { name: 'Keep', exact: true }).click();
+		await expect(refurrer.locator('.remove-confirm')).toHaveCount(0);
+		await expect(page).not.toHaveURL(/confirm=/);
+		await expect(remove).toBeFocused();
+		await expect(refurrer.locator('.key-record')).toContainText('rfr_••••••••7m2x');
+		await remove.click();
+		await expect(refurrer.getByRole('button', { name: 'Keep', exact: true })).toBeFocused();
 		await page.waitForTimeout(REFLEX_GUARD_MS);
+		// A submitted Keep would have landed on ?tab=connections by now.
+		expect(page.url()).toBe(keptAt);
 		await refurrer.getByRole('button', { name: 'Remove', exact: true }).click();
 		await expect(field).toBeFocused();
 		await expect(field).toHaveValue('');

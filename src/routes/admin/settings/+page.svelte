@@ -318,9 +318,10 @@
 		confirmingFuzzysearchRemove = asked.fuzzysearch;
 		confirmingRefurrerRemove = asked.refurrer;
 		// The first afterNavigate runs before the router counts as started, and
-		// replaceState refuses until then.
+		// replaceState refuses until then. replaceState leaves $page.url as it
+		// was, so every shallow URL here starts from the real address.
 		await tick();
-		const url = new URL($page.url);
+		const url = new URL(location.href);
 		url.searchParams.delete('confirm');
 		replaceState(url, {});
 	});
@@ -366,8 +367,10 @@
 	});
 	function selectTab(tab: TabId) {
 		manualTab = tab;
-		if ($page.url.searchParams.has('tab')) {
-			const url = new URL($page.url);
+		// From the real address, not $page.url: that still holds a ?confirm= the
+		// afterNavigate above dropped, and would write it back.
+		const url = new URL(location.href);
+		if (url.searchParams.has('tab')) {
 			url.searchParams.delete('tab');
 			replaceState(url, {});
 		}
