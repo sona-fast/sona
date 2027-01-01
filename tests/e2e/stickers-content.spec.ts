@@ -633,4 +633,64 @@ test.describe('sticker filters', () => {
 		await expect(page.locator('.filter-controls input[type="search"]')).toBeFocused();
 		expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('BODY');
 	});
+
+	// The gallery's set-filter marker (SONA-257): a set Artist select shows its
+	// value semibold with the accent caret, so the tabs read the same way.
+	test('a set artist select shows the gallery set marker', async ({ page }) => {
+		const artist = page.locator('.filter-controls select.filter-select');
+		const style = () =>
+			artist.evaluate((e) => {
+				const chevron = e.parentElement?.querySelector('.select-chevron');
+				return {
+					weight: getComputedStyle(e).fontWeight,
+					caret: getComputedStyle(e).backgroundImage,
+					chevron: chevron ? getComputedStyle(chevron).color : ''
+				};
+			});
+		await page.goto('/stickers');
+		const plain = await style();
+		expect(plain.weight).not.toBe('600');
+
+		await page.goto('/stickers?artist=1');
+		await expect(artist).toHaveValue('1');
+		const set = await style();
+		expect(set.weight).toBe('600');
+		expect(set.caret).not.toBe(plain.caret);
+		// The overlaid chevron sits on the caret, so it takes the accent too.
+		const accent = await page.evaluate(() => {
+			const probe = document.createElement('span');
+			probe.style.color = 'var(--primary-text)';
+			document.body.append(probe);
+			const color = getComputedStyle(probe).color;
+			probe.remove();
+			return color;
+		});
+		expect(set.chevron).not.toBe(plain.chevron);
+		expect(set.chevron).toBe(accent);
+		await page.screenshot({ path: test.info().outputPath('stickers-artist-set.png') });
+	});
+
+	// Both pages' "Clear filters" end at the same distance inside the content
+	// edge; the gallery's negative margin once pushed its button 4px further out.
+	test('Clear filters ends at the same right edge on /stickers and /gallery', async ({ page }) => {
+		const rightEdge = (locator: Locator) => locator.evaluate((e) => e.getBoundingClientRect().right);
+		await page.goto('/stickers?artist=1');
+		const stickers = await rightEdge(page.getByRole('button', { name: 'Clear filters' }));
+		await page.goto('/gallery?tag=reference');
+		const gallery = await rightEdge(page.getByRole('link', { name: 'Clear filters' }));
+		expect(gallery).toBe(stickers);
+
+		// The row stays one line tall with the button, so what follows it
+		// doesn't move when a filter is set.
+		// After the web fonts load, so a late font swap can't shift the page.
+		const row = () =>
+			page.locator('.count-row').evaluate(async (e) => {
+				await document.fonts.ready;
+				return { height: e.getBoundingClientRect().height, next: e.nextElementSibling!.getBoundingClientRect().top };
+			});
+		const withClear = await row();
+		await page.goto('/gallery');
+		await expect(page.getByRole('link', { name: 'Clear filters' })).toHaveCount(0);
+		expect(await row()).toEqual(withClear);
+	});
 });

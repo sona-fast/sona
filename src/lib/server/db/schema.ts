@@ -94,7 +94,14 @@ export const images = sqliteTable('images', {
 	// (rows with a parent), never top-level pieces or drafts.
 	index('images_nsfw_variant_parent_idx')
 		.on(table.parentImageId)
-		.where(sql`${table.published} = 1 AND ${table.nsfw} = 1 AND ${table.parentImageId} IS NOT NULL`)
+		.where(sql`${table.published} = 1 AND ${table.nsfw} = 1 AND ${table.parentImageId} IS NOT NULL`),
+	// /art's Featured section and the probe that decides whether /art exists
+	// read only featured, published SFW rows. Partial, so both read the few
+	// featured rows instead of scanning every image. Keyed on featured_order,
+	// the column the section sorts by first.
+	index('images_featured_sfw_idx')
+		.on(table.featuredOrder)
+		.where(sql`${table.featured} = 1 AND ${table.published} = 1 AND ${table.nsfw} = 0`)
 ]);
 
 export const siteSettings = sqliteTable('site_settings', {

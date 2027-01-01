@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "77dd0ed3-8976-43e0-a850-6af38ce2ca0f",
+  "id": "ef177d95-9b2a-4a34-b423-9fa9d40abd62",
   "prevId": "601bccbb-8171-4dea-b6ee-9848101d7760",
   "tables": {
     "artists": {
@@ -1325,6 +1325,14 @@
           ],
           "isUnique": false,
           "where": "\"images\".\"published\" = 1 AND \"images\".\"nsfw\" = 1 AND \"images\".\"parent_image_id\" IS NOT NULL"
+        },
+        "images_featured_sfw_idx": {
+          "name": "images_featured_sfw_idx",
+          "columns": [
+            "featured_order"
+          ],
+          "isUnique": false,
+          "where": "\"images\".\"featured\" = 1 AND \"images\".\"published\" = 1 AND \"images\".\"nsfw\" = 0"
         }
       },
       "foreignKeys": {

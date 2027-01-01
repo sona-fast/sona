@@ -206,10 +206,12 @@ export async function probeArtContent(db: Database): Promise<boolean> {
 
 	// Featured SFW art, variants included as the /art load includes them: an
 	// unfeatured variant is neither recent nor featured there.
+	// Literal terms, not bound parameters, so the query text itself implies
+	// the partial index images_featured_sfw_idx's WHERE.
 	const featuredArt = await db
 		.select({ id: images.id })
 		.from(images)
-		.where(and(eq(images.published, true), eq(images.nsfw, false), eq(images.featured, true)))
+		.where(sql`${images.featured} = 1 AND ${images.published} = 1 AND ${images.nsfw} = 0`)
 		.limit(1)
 		.get();
 	return featuredArt !== undefined;

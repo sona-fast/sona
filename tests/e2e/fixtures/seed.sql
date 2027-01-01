@@ -204,9 +204,10 @@ UPDATE characters SET reference_image_id = 5 WHERE id = 2;
 -- older than every other grid piece so they sort last newest first: the
 -- unfiltered grid has 5 cards, SFW only 3 (12 is SFW), and NSFW only 4 (11,
 -- and 12 through its NSFW variant 15). passport.sql keeps 12 out of the
--- picture pool. The /art recent strip (the three newest published SFW images)
--- lists variants too, so 13 is its third card; every other new SFW row is
--- older than 13, which keeps it that way.
+-- picture pool. The /art recent strip (the three newest published SFW pieces)
+-- leaves variants out, so 12 is its third card although its SFW variant 16 and
+-- 11's SFW variant 13 are newer; every other new SFW piece is older than 12,
+-- which keeps it that way.
 INSERT OR REPLACE INTO images
   (id, title, slug, image_url, thumbnail_url, width, height, nsfw, published, artist_id, parent_image_id, variant_label, created_at)
 VALUES

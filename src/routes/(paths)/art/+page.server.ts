@@ -31,7 +31,9 @@ export const load: PageServerLoad = async ({ platform }) => {
 		.select({ slug: images.slug, imageUrl: images.imageUrl, thumbnailUrl: images.thumbnailUrl, title: images.title, artistName: artists.name })
 		.from(images)
 		.leftJoin(artists, eq(artists.id, images.artistId))
-		.where(and(eq(images.published, true), eq(images.nsfw, false), eq(images.featured, true)))
+		// Literal terms, not bound parameters, so the query text itself implies
+		// the partial index images_featured_sfw_idx's WHERE.
+		.where(sql`${images.featured} = 1 AND ${images.published} = 1 AND ${images.nsfw} = 0`)
 		// id DESC is the final tiebreaker so order is deterministic when featuredOrder
 		// AND createdAt collide.
 		.orderBy(sql`${images.featuredOrder} asc nulls last`, desc(images.createdAt), desc(images.id))

@@ -45,6 +45,9 @@
 	// Derive active emoji label for display in summary.
 	const activeEmoji = $derived(data.filters.emoji || data.filters.q);
 
+	// A set Artist filter gets the gallery's set marker (SONA-257).
+	const artistSet = $derived(data.filters.artist !== '');
+
 	// What the status region reads out; see $lib/result-status.
 	const resultStatus = $derived(
 		data.mode === 'filtered'
@@ -124,9 +127,10 @@
 
 			<!-- Artist filter -->
 			{#if data.artists.length > 0}
-				<div class="select-wrapper">
+				<div class="select-wrapper" class:is-active={artistSet}>
 					<select
 						class="input filter-select"
+						class:input-active={artistSet}
 						value={data.filters.artist}
 						onchange={(e) => updateFilter('artist', e.currentTarget.value)}
 					>
@@ -356,6 +360,12 @@
 		transform: translateY(-50%);
 		color: var(--muted-foreground);
 		pointer-events: none;
+	}
+
+	/* A set artist filter: the overlaid chevron covers the select's caret, so
+	   it takes the accent the --select-caret-active caret draws with. */
+	.select-wrapper.is-active :global(.select-chevron) {
+		color: var(--primary-text);
 	}
 
 	.filter-select {
