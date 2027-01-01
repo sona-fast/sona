@@ -1,0 +1,92 @@
+import { describe, it, expect } from 'vitest';
+import { readdirSync, readFileSync } from 'node:fs';
+// better-sqlite3 ships no bundled types and is a dev-only test dependency here.
+// @ts-expect-error - no declaration file for 'better-sqlite3'
+import Database from 'better-sqlite3';
+import { drizzle } from 'drizzle-orm/d1';
+import { and } from 'drizzle-orm';
+import * as schema from '$lib/server/db/schema';
+import { images } from '$lib/server/db/schema';
+import { makeD1 } from '$lib/server/test/d1';
+import { cardVariants, galleryConditions } from './gallery-order';
+
+// The NSFW only Content filter (SONA-257) looks up SFW pieces' published NSFW
+// variants twice: once in the grid's WHERE, once in cardVariants. Without
+// images_nsfw_variant_parent_idx (migration 0034) both read every row of
+// images, on every NSFW only page. This runs the real queries against every
+// shipped migration and asks SQLite how it would read them.
+const dir = new URL('../../../drizzle/', import.meta.url);
+const INDEX = 'images_nsfw_variant_parent_idx';
+
+function migrated() {
+	const sqlite = new Database(':memory:');
+	for (const name of readdirSync(dir).filter((f) => f.endsWith('.sql')).sort()) {
+		sqlite.exec(readFileSync(new URL(name, dir), 'utf8'));
+	}
+	sqlite.exec(`
+		INSERT INTO artists (id, name, created_at) VALUES (1, 'Artist', '2026-01-01');
+		INSERT INTO images (id, slug, title, image_url, artist_id, nsfw, published, parent_image_id, created_at) VALUES
+			(1, 'sfw-piece', 'SFW piece', '/1.png', 1, 0, 1, NULL, '2026-01-01'),
+			(2, 'nsfw-alt', 'NSFW alt', '/2.png', 1, 1, 1, 1, '2026-01-02'),
+			(3, 'sfw-alone', 'SFW alone', '/3.png', 1, 0, 1, NULL, '2026-01-03'),
+			(4, 'nsfw-draft-alt', 'NSFW draft alt', '/4.png', 1, 1, 0, 3, '2026-01-04');
+	`);
+	return sqlite;
+}
+
+/** A drizzle db over `sqlite` that records every statement it runs. */
+function recording(sqlite: Database.Database) {
+	const d1 = makeD1(sqlite);
+	const statements: { sql: string; params: unknown[] }[] = [];
+	const spy = {
+		...d1,
+		prepare: (sql: string) => {
+			const stmt = d1.prepare(sql);
+			return {
+				...stmt,
+				bind: (...params: unknown[]) => {
+					statements.push({ sql, params });
+					return stmt.bind(...params);
+				}
+			};
+		}
+	} as typeof d1;
+	return { db: drizzle(spy, { schema }), statements };
+}
+
+function plan(sqlite: Database.Database, sql: string, params: unknown[]): string[] {
+	return (sqlite.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params) as { detail: string }[]).map((r) => r.detail);
+}
+
+const NSFW_ONLY = { search: '', tag: '', artist: '', character: '', rating: 'nsfw' as const };
+
+describe('NSFW only reads the partial variant index', () => {
+	it('lists an SFW piece by its NSFW variant without scanning images for variants', async () => {
+		const sqlite = migrated();
+		const { db, statements } = recording(sqlite);
+		const rows = await db
+			.select({ id: images.id })
+			.from(images)
+			.where(and(...galleryConditions(NSFW_ONLY)));
+		expect(rows.map((r) => r.id)).toEqual([1]);
+
+		const steps = plan(sqlite, statements[0].sql, statements[0].params);
+		// The subquery's own read: through the index, never a scan of v.
+		expect(steps.some((s) => s.includes(INDEX))).toBe(true);
+		expect(steps).not.toContain('SCAN v');
+	});
+
+	it('finds the card variant through the index', async () => {
+		const sqlite = migrated();
+		const { db, statements } = recording(sqlite);
+		const variants = await cardVariants(db, 'nsfw', [
+			{ id: 1, nsfw: false },
+			{ id: 3, nsfw: false }
+		]);
+		expect([...variants.keys()]).toEqual([1]);
+		expect(variants.get(1)?.slug).toBe('nsfw-alt');
+
+		const steps = plan(sqlite, statements[0].sql, statements[0].params);
+		expect(steps.some((s) => s.startsWith('SEARCH images USING') && s.includes(INDEX))).toBe(true);
+	});
+});

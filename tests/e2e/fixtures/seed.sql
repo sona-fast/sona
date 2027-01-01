@@ -188,6 +188,25 @@ VALUES
    '/e2e/matureref.png', '/img/e2e/matureref-thumb.png',
    1200, 900, 1, 1, 1, NULL, NULL, '2026-07-05T00:00:00.000Z');
 UPDATE characters SET reference_image_id = 5 WHERE id = 2;
+
+-- Two unlabelled variants of the Mature Ref Sheet, in id order an SFW one,
+-- then an NSFW one, for the "Variant N" caption spec in
+-- gallery-variants.spec.ts (SONA-257). The strip reads "Original, Variant 1,
+-- Variant 2"; under NSFW only it hides the SFW one, and the NSFW one must still
+-- read "Variant 2". Ids 7 and 8 sit clear of passport.sql's image 6. Variants
+-- get no grid card, and the parent is NSFW, so no grid changes. The /art recent
+-- strip (the three newest published SFW images) lists variants too, so the SFW
+-- one is its third card here; its date, older than every grid piece's, keeps
+-- it last there.
+INSERT OR REPLACE INTO images
+  (id, title, slug, image_url, thumbnail_url, width, height, nsfw, published, artist_id, parent_image_id, variant_label, created_at)
+VALUES
+  (7, 'Sheet Clean Edit', 'sheet-clean-edit',
+   '/e2e/sheetclean.png', '/img/e2e/sheetclean-thumb.png',
+   1200, 900, 0, 1, 1, 5, NULL, '2026-06-10T00:00:00.000Z'),
+  (8, 'Sheet Extra Alt', 'sheet-extra-alt',
+   '/e2e/sheetextra.png', '/img/e2e/sheetextra-thumb.png',
+   1200, 900, 1, 1, 1, 5, NULL, '2026-06-11T00:00:00.000Z');
 INSERT OR REPLACE INTO vr_avatars
   (id, slug, name, character_id, model_url, model_format, model_size_bytes, poster_image_id,
    external_url, license, permission_source, downloadable, nsfw, published, description, created_at)

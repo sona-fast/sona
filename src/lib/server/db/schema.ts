@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import { sqliteTable, text, integer, index, uniqueIndex, primaryKey, type AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
 
 export const artists = sqliteTable('artists', {
@@ -82,7 +83,12 @@ export const images = sqliteTable('images', {
 }, (table) => [
 	// Public gallery filters and admin views join/filter on artist_id constantly;
 	// without this every lookup scans the whole images table.
-	index('images_artist_id_idx').on(table.artistId)
+	index('images_artist_id_idx').on(table.artistId),
+	// The NSFW only Content filter (SONA-257) looks up each SFW piece's
+	// published NSFW variants. Partial, so it holds only those rows.
+	index('images_nsfw_variant_parent_idx')
+		.on(table.parentImageId)
+		.where(sql`${table.published} = 1 AND ${table.nsfw} = 1`)
 ]);
 
 export const siteSettings = sqliteTable('site_settings', {

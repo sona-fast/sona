@@ -26,9 +26,9 @@ export function galleryConditions(f: GalleryFilters): SQL[] {
 	if (f.artist) conditions.push(eq(artists.name, f.artist));
 	if (f.rating === 'sfw') conditions.push(eq(images.nsfw, false));
 	if (f.rating === 'nsfw') {
-		// Uncorrelated on purpose: parent_image_id has no index, so a
-		// correlated EXISTS would scan the table once per row. This list is
-		// built once per query.
+		// Uncorrelated, so the list is built once per query, from the partial
+		// index images_nsfw_variant_parent_idx. Its WHERE must keep implying
+		// the index's (published = 1 AND nsfw = 1) for SQLite to use it.
 		conditions.push(
 			sql`(${images.nsfw} = 1 OR ${images.id} IN (SELECT v.parent_image_id FROM images AS v WHERE v.parent_image_id IS NOT NULL AND v.published = 1 AND v.nsfw = 1))`
 		);

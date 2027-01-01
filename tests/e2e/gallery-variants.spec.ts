@@ -135,3 +135,22 @@ test.describe('gallery variant strip', () => {
 		await expect(overlay(page)).toHaveCount(1);
 	});
 });
+
+// Unlabelled variants read "Variant N", numbered across the whole group by the
+// server (SONA-257), so the Content filter hiding a version doesn't renumber
+// the rest. Seed: Mature Ref Sheet (NSFW) has an SFW variant, then an NSFW
+// one, both without a label. Under NSFW only the SFW one is hidden, and the
+// NSFW one keeps "Variant 2": it must not slide to "Variant 1", or read
+// "Variant 0" when the number goes missing.
+test.describe('variant strip captions', () => {
+	const captions = (page: Page) => page.locator('.variant-strip .variant-label');
+
+	test('number unlabelled variants across the group, whatever the filter hides', async ({ page }) => {
+		await page.goto('/gallery/mature-ref-sheet');
+		await expect(captions(page)).toHaveText(['Original', 'Variant 1', 'Variant 2']);
+
+		await page.goto('/gallery/mature-ref-sheet?rating=nsfw');
+		await expect(captions(page)).toHaveText(['Original', 'Variant 2']);
+		await page.locator('.variant-strip').screenshot({ path: test.info().outputPath('variant-captions-nsfw-only.png') });
+	});
+});
