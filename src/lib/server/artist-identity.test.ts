@@ -89,6 +89,8 @@ describe('registryQueries', () => {
 		const { links } = registryQueries({ ...bskyPost, handles: [], creditedDids: [OTHER_DID] });
 		// With its colons as they are: that's how a registry link holds a DID.
 		expect(links).toEqual([BSKY(OTHER_DID)]);
+		// Without a credited account, the one in the post's ID, colons kept too.
+		expect(registryQueries({ ...bskyPost, handles: [] }).links).toEqual([BSKY(DID)]);
 		// No DID is no link, not a link to nobody.
 		expect(registryQueries({ ...bskyPost, handles: [], siteId: '' }).links).toEqual([]);
 	});

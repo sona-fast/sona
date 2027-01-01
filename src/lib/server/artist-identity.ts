@@ -87,10 +87,11 @@ export function registryQueries(post: IdentityRequest): { links: string[]; names
 	const dids = post.creditedDids ?? (post.site === 'Bluesky' ? [post.siteId.split('/')[0]] : []);
 	// A DID only where no handle resolved, because registry links hold handles.
 	const spelled = post.site === 'FurAffinity' ? handles.flatMap((h) => [h, furAffinityAccount(h)]) : handles;
-	// A DID keeps its colons, which profileUrlFor would encode.
-	const links = eachLinkOnce(
-		spelled.length ? spelled.flatMap((h) => profileUrlFor(post.site, h) ?? []) : dids.flatMap((did) => (did.trim() ? [blueskyHandleLink(did)] : []))
-	);
+	const fromHandles = spelled.flatMap((h) => profileUrlFor(post.site, h) ?? []);
+	// A DID keeps its colons, which profileUrlFor would encode. The endpoint never
+	// sends an empty one; the guard is for direct callers.
+	const fromDids = dids.flatMap((did) => (did.trim() ? [blueskyHandleLink(did)] : []));
+	const links = eachLinkOnce(spelled.length ? fromHandles : fromDids);
 	const names = handles.map((h) => nameFrom(post.site, h)).filter((name) => name.length >= 2);
 	return { links, names: [...new Set(names)] };
 }

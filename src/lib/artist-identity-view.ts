@@ -285,12 +285,18 @@ export function refurrerGuessLine(filled: { name: boolean } & RefurrerPerson['pr
 		: m.admin_new_artist_refurrer_guess({ fields: list(fields) });
 }
 
+/** A FurAffinity gallery, scraps, or favorites link, rewritten as the profile link
+ * of the account it belongs to. */
+const FA_SECTION = /^((?:https?:)?(?:\/\/)?(?:[\w-]+\.)*furaffinity\.net)\/(?:gallery|scraps|favorites)\//i;
+
 /** The account a link or handle goes to, however it's written: a full or bare
- * profile link, a subdomain, an @, letter case, and on FurAffinity underscores.
- * A value that names no account on the site is compared as typed. */
+ * profile link, a subdomain, an @, letter case, and on FurAffinity underscores and
+ * a gallery, scraps, or favorites link. A value that names no account on the site
+ * is compared as typed. */
 function linkAccount(site: keyof RefurrerPerson['prefill'], value: string): string {
 	const trimmed = value.trim();
-	const handle = (socialHandle(site, trimmed) ?? trimmed).toLowerCase();
+	const profile = site === 'furaffinity' ? trimmed.replace(FA_SECTION, '$1/user/') : trimmed;
+	const handle = (socialHandle(site, profile) ?? trimmed).toLowerCase();
 	return site === 'furaffinity' ? furAffinityAccount(handle) : handle;
 }
 
@@ -302,7 +308,9 @@ function linkAccount(site: keyof RefurrerPerson['prefill'], value: string): stri
  * so does a link to their own account tying the form to them. An empty field, or
  * a site they have no link for, says nothing about who it is.
  *
- * `person.prefill` is every link ReFurrer has for them, not only those Sona filled. */
+ * `person.prefill` holds ReFurrer's first open account on each site, not only the
+ * links Sona filled. Alts are left out, so a link to one of their alts drops the ID:
+ * that errs toward saving no ID rather than the wrong one. */
 export function stillThatPerson(
 	person: Pick<RefurrerPerson, 'name' | 'prefill'>,
 	form: { name: string } & RefurrerPerson['prefill']

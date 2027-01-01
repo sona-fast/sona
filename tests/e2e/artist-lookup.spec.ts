@@ -8015,6 +8015,22 @@ test.describe('with a key saved', () => {
 			expect(saved[0]).not.toHaveProperty('refurrerPersonId');
 		});
 
+		test('saves the ReFurrer ID when the link is their account written another way, under another name', async ({ page }) => {
+			await stubLookup(page, strangerBody('inkfoxart'));
+			await stubIdentity(page, identityBody({ kind: 'new', person: INKFOX }));
+			const saved = await stubSaveArtist(page);
+			await oneDoneTile(page);
+			await lookUp(page);
+			await act(page, 'Add Inkfox as a new artist');
+			await dialog(page).getByLabel('FurAffinity').fill('https://sfw.furaffinity.net/user/InkFox');
+			await dialog(page).locator('#new-artist-name').fill('Ink');
+			await dialog(page).getByRole('button', { name: 'Create Artist' }).click();
+			await expect(button(page, 'Using Ink')).toBeFocused();
+			expect(saved).toHaveLength(1);
+			expect(saved[0]).toMatchObject({ name: 'Ink', furaffinity: 'https://sfw.furaffinity.net/user/InkFox' });
+			expect(saved[0].refurrerPersonId).toBe('p1nkf0x');
+		});
+
 		test('fills the name alone, and offers no share without the registry', async ({ page }, testInfo) => {
 			await stubLookup(page, strangerBody('inkfoxart'));
 			await stubIdentity(

@@ -344,7 +344,7 @@ describe('what Sona filled from ReFurrer', () => {
 		expect(stillThatPerson({ name: 'Inkfox', prefill: {} }, { name: 'Ink', twitter: '' })).toBe(false);
 	});
 
-	describe('a filled link that now goes to someone else', () => {
+	describe('a link that goes to someone else', () => {
 		const fa = (handle: string) => `https://www.furaffinity.net/user/${handle}/`;
 		const THISTLE = { name: 'Thistle', prefill: { furaffinity: fa('thistle') } };
 
@@ -391,6 +391,16 @@ describe('what Sona filled from ReFurrer', () => {
 			for (const twitter of ['wren_art', '@Wren_Art', 'https://x.com/wren_art']) {
 				expect(stillThatPerson(wren, { name: 'Wren', twitter })).toBe(true);
 			}
+		});
+
+		it("reads a FurAffinity gallery, scraps, or favorites link as that account's", () => {
+			for (const section of ['gallery', 'scraps', 'favorites']) {
+				expect(stillThatPerson(THISTLE, { name: 'Thorn', furaffinity: `https://www.furaffinity.net/${section}/thistle/` })).toBe(true);
+				expect(stillThatPerson(THISTLE, { name: 'Thorn', furaffinity: `sfw.furaffinity.net/${section}/Thistle` })).toBe(true);
+				expect(stillThatPerson(THISTLE, { name: 'Thistle', furaffinity: `https://www.furaffinity.net/${section}/thistlewren/` })).toBe(false);
+			}
+			// Only on FurAffinity's own host.
+			expect(stillThatPerson(THISTLE, { name: 'Thistle', furaffinity: 'https://example.com/gallery/thistle/' })).toBe(false);
 		});
 
 		it('reads an underscore on Twitter as another person', () => {

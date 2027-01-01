@@ -128,8 +128,9 @@
 	let registryResults = $state<RegResult[]>([]);
 	let registrySearching = $state(false);
 	let pulled = $state<{ globalId: string; version: number; avatarUrl: string | null } | null>(null);
-	// A registry pick is an artist of the registry's own, and a form the operator
-	// rewrote is somebody else.
+	// A registry pick is an artist of the registry's own. Otherwise the ID stays
+	// while the name is theirs or a link goes to their account, and a link to
+	// another account on a site they have one on drops it, whoever typed it.
 	const refurrerPersonId = $derived(
 		refurrerPerson && !pulled && stillThatPerson(refurrerPerson, { name, twitter, bluesky, furaffinity })
 			? refurrerPerson.id
