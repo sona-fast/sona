@@ -91,7 +91,7 @@ export const images = sqliteTable('images', {
 	index('images_artist_id_idx').on(table.artistId),
 	// Every variant lookup by parent: the ON DELETE CASCADE child lookup on
 	// each image delete, and the detail page's variant strip. Declared before
-	// the partial index below, so 0034 creates it first: SQLite then still
+	// the partial index below, so 0035 creates it first: SQLite then still
 	// picks the partial one for the NSFW only lookups.
 	index('images_parent_image_id_idx').on(table.parentImageId),
 	// The NSFW only Content filter (SONA-257) looks up each SFW piece's

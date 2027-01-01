@@ -15,7 +15,7 @@ import { probeArtContent } from './presence';
 
 // The NSFW only Content filter (SONA-257) looks up SFW pieces' published NSFW
 // variants twice: once in the grid's WHERE, once in cardVariants. Without
-// images_nsfw_variant_parent_idx (migration 0034) both read every row of
+// images_nsfw_variant_parent_idx (migration 0035) both read every row of
 // images, on every NSFW only page. This runs the real queries against every
 // shipped migration and asks SQLite how it would read them.
 const dir = new URL('../../../drizzle/', import.meta.url);
@@ -69,12 +69,12 @@ function plan(sqlite: Database.Database, sql: string, params: unknown[]): string
 
 const NSFW_ONLY = { search: '', tag: '', artist: '', character: '', rating: 'nsfw' as const };
 
-describe('migration 0034 image indexes', () => {
+describe('migration 0035 image indexes', () => {
 	// The deploy applies a migration and records it in separate calls, so a
 	// failed record re-applies the file next time. That must not fail the deploy.
 	it('applies again over a database that already has the indexes', () => {
 		const sqlite = migrated();
-		const migration = readFileSync(new URL('0034_images_nsfw_variant_parent_idx.sql', dir), 'utf8');
+		const migration = readFileSync(new URL('0035_images_nsfw_variant_parent_idx.sql', dir), 'utf8');
 		expect(() => sqlite.exec(migration)).not.toThrow();
 		const indexes = sqlite.prepare("PRAGMA index_list('images')").all() as { name: string }[];
 		expect(indexes.map((i) => i.name)).toEqual(expect.arrayContaining([INDEX, PARENT_INDEX, FEATURED_INDEX]));
@@ -132,7 +132,7 @@ describe('NSFW only reads the partial variant index', () => {
 	});
 
 	// SQLite picks between this index and the plain parent index by creation
-	// order, so this fails if 0034 creates the plain one second.
+	// order, so this fails if 0035 creates the plain one second.
 	it('finds the card variant through the index', async () => {
 		const sqlite = migrated();
 		const { db, statements } = recording(sqlite);
