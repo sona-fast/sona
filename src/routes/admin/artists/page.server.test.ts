@@ -887,6 +887,12 @@ describe('update action — the ReFurrer person of an artist who becomes somebod
 		expect(await edit(links, { ...typed, [field]: '' })).toEqual(cleared);
 	});
 
+	it('forgets it when a link is one the save throws away', async () => {
+		for (const twitter of ['javascript://twitter.com/inkfox', 'ftp://twitter.com/inkfox']) {
+			expect(await edit(links, { ...typed, twitter })).toEqual(cleared);
+		}
+	});
+
 	const sfw = (user: string) => `https://sfw.furaffinity.net/user/${user}/`;
 	it.each([
 		['one sfw. link to another', sfw('inkfox'), sfw('thistle')],

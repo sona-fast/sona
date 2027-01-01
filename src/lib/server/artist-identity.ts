@@ -156,13 +156,18 @@ export interface UsablePerson extends RefurrerPersonRecord {
 
 /** Whether an e621 post could be about an account of the artist's that isn't open.
  * ReFurrer names the artist there, and the post's own tag says which account it is.
- * A tag that matches neither an open account nor the name can still be an alt whose
- * handle is spelled another way or no longer resolves. */
+ * A tag that matches one that isn't open counts even when it matches an open one
+ * too: folded, ink_fox is both inkfox and ink_fox, two people on Twitter. It doesn't
+ * when the two go by the same name, as maincat and maincat.example do, because the
+ * name ties them already. A tag that matches neither an open account nor the name
+ * can still be an alt whose handle is spelled another way or no longer resolves. */
 function tagMayBeAlt(person: RefurrerPersonRecord, names: Set<string>): boolean {
 	const tagged = (accounts: RefurrerAccount[]) => accounts.some((a) => names.has(fold(nameFrom(a.site, a.handle))));
+	const spelled = (a: RefurrerAccount) => nameFrom(a.site, a.handle).toLowerCase();
+	const open = person.accounts.filter((a) => isOpen(a, person));
 	const hidden = person.accounts.filter((a) => !isOpen(a, person));
-	if (tagged(person.accounts.filter((a) => isOpen(a, person)))) return false;
-	if (tagged(hidden)) return true;
+	if (tagged(hidden.filter((a) => !open.some((o) => spelled(o) === spelled(a))))) return true;
+	if (tagged(open)) return false;
 	return !names.has(fold(person.name)) && (hidden.length > 0 || person.unread === true);
 }
 

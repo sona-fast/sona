@@ -20,6 +20,7 @@ import {
 import { onlyChoice } from './artist-identity-client';
 import { furAffinityAccount } from './handle-classify';
 import { socialHandle } from './social-label';
+import { normalizeSocialUrl } from './social-url';
 import type {
 	IdentityAnswer,
 	IdentityChoice,
@@ -291,12 +292,13 @@ const FA_SECTION = /^((?:https?:)?(?:\/\/)?(?:[\w-]+\.)*furaffinity\.net)\/(?:ga
 
 /** The account a link or handle goes to, however it's written: a full or bare
  * profile link, a subdomain, an @, letter case, and on FurAffinity underscores and
- * a gallery, scraps, or favorites link. A value that names no account on the site
- * is compared as typed. */
+ * a gallery, scraps, or favorites link. It's read from the link as the save stores
+ * it, so one the save drops, as javascript://twitter.com/inkfox, goes to nobody. A
+ * value that names no account on the site is compared as typed. */
 function linkAccount(site: keyof RefurrerPerson['prefill'], value: string): string {
 	const trimmed = value.trim();
 	const profile = site === 'furaffinity' ? trimmed.replace(FA_SECTION, '$1/user/') : trimmed;
-	const handle = (socialHandle(site, profile) ?? trimmed).toLowerCase();
+	const handle = (socialHandle(site, normalizeSocialUrl(site, profile)) ?? trimmed).toLowerCase();
 	return site === 'furaffinity' ? furAffinityAccount(handle) : handle;
 }
 

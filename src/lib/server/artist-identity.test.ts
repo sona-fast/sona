@@ -193,7 +193,8 @@ describe('usablePeople', () => {
 
 		it.each([
 			['is an open account', ['maincat_(artist)'], [hidden], false],
-			['is an open account, beside one that is an alt', ['nightaltart', 'maincat'], [hidden], false],
+			['is an open account, beside one that is an alt', ['nightaltart', 'maincat'], [hidden], true],
+			['is an open account that reads as an alt without its underscore', ['main_cat'], [{ ...hidden, handle: 'main_cat' }], true],
 			['is an alt', ['NightAltArt'], [hidden], true],
 			['is an alt that also has the name', ['main_cat_studio'], [{ ...hidden, handle: 'MainCatStudio' }], true],
 			['is only close to an alt', ['nightalt_(artist)'], [hidden], true],
@@ -205,6 +206,19 @@ describe('usablePeople', () => {
 			['is missing, and every account is open', [], [], false]
 		])('when the tag %s', (_, handles, accounts, knownOnly) => {
 			expect(known(accounts, handles)).toBe(knownOnly);
+		});
+
+		it('never offers the main account for a tag that could be the alt', () => {
+			// On Twitter, inkfox and ink_fox are two accounts, and the tag ink_fox reads as either.
+			const person = human([
+				acct({ site: 'twitter', handle: 'inkfox', stableId: '1' }),
+				acct({ site: 'twitter', handle: 'ink_fox', stableId: '2', relation: 'alt' })
+			]);
+			const post = { ...e621Post, handles: ['ink_fox'] };
+			expect(decide({ post, people: usablePeople([{ person, postedBy: null }], post) })).toEqual({
+				kind: 'none',
+				similar: null
+			});
 		});
 
 		it('counts an account Sona could not read as one that is not open', () => {
@@ -790,8 +804,8 @@ describe('what the panel says about an alt', () => {
 		expect(text).not.toMatch(/maincat/i);
 		expect(people).toEqual([]);
 		expect(shown(tagged('Maincat'), [credited(maincat)]).people).toEqual(['Maincat']);
-		// Both tagged: the post names the person itself.
-		expect(shown(tagged('afterdark', 'maincat'), [credited(maincat)]).people).toEqual(['Maincat']);
+		// Both tagged: the post may still be the alt's, so the main isn't offered for it.
+		expect(shown(tagged('afterdark', 'maincat'), [credited(maincat)]).people).toEqual([]);
 		// Neither, so the tag could be an alt under a spelling Sona doesn't have.
 		for (const post of [tagged('conditional_dnp'), tagged()]) {
 			expect(shown(post, [credited(maincat)])).toEqual({

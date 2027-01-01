@@ -413,6 +413,19 @@ describe('what Sona filled from ReFurrer', () => {
 			expect(stillThatPerson(THISTLE, { name: 'Thistle', furaffinity: 'https://example.com/user/thistle' })).toBe(false);
 		});
 
+		it('reads a link the save would throw away as no account of theirs', () => {
+			const inkfox = { name: 'Inkfox', prefill: { twitter: 'https://twitter.com/inkfox' } };
+			// POST /api/artists stores none of these, so the artist would keep the ID with
+			// neither the name nor the account.
+			for (const twitter of ['javascript://twitter.com/inkfox', 'JavaScript://x.com/inkfox', 'ftp://twitter.com/inkfox']) {
+				expect(stillThatPerson(inkfox, { name: 'Other', twitter })).toBe(false);
+			}
+			const thistle = { name: 'Thistle', prefill: { furaffinity: 'https://www.furaffinity.net/user/thistle/' } };
+			expect(stillThatPerson(thistle, { name: 'Thorn', furaffinity: 'javascript://www.furaffinity.net/user/thistle/' })).toBe(false);
+			// The same link written as a page it stores still counts.
+			expect(stillThatPerson(inkfox, { name: 'Other', twitter: 'http://twitter.com/inkfox' })).toBe(true);
+		});
+
 		it('counts a link whoever typed it', () => {
 			// The owner typed Maincat's FurAffinity, then added Inkfox, whose FurAffinity is inkfox.
 			expect(stillThatPerson(PERSON, { name: 'Inkfox', furaffinity: fa('maincat'), bluesky: 'inkfox.example' })).toBe(false);

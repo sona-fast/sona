@@ -7,27 +7,13 @@
 // and the public pages need them too); re-exported here so existing server
 // importers keep their `handle-normalize` import path.
 
-import { sanitizeUrl, stripControlChars } from './validate';
 import { socialHandle } from '../social-label';
 import { SOCIAL_KEY_TO_PLATFORM, furAffinityAccount, normalizeHandle } from '../handle-classify';
-import {
-	RESERVED_SEGMENTS,
-	deviantArtUserSubdomain,
-	extractHandle,
-	platformDomains,
-	type Platform,
-	type SocialPlatform
-} from '../social-platforms';
+import { deviantArtUserSubdomain, type Platform } from '../social-platforms';
 
 export { SOCIAL_KEY_TO_PLATFORM, furAffinityAccount, normalizeHandle, type Platform };
-
-/** Letters, digits, and . _ - — what a bare handle may contain (Bluesky handles
- *  contain dots). */
-const HANDLE_CHARS = /^[A-Za-z0-9._-]+$/;
-
-/** sanitizeUrl's length cap (validate.ts), mirrored for the flattened Patreon URL,
- *  which is returned without passing through sanitizeUrl. Keep the two equal. */
-const MAX_URL_LENGTH = 2048;
+// In $lib/social-url so the browser can read a typed link the way it will be stored.
+export { flattenPatreonUrl, normalizeSocialUrl } from '../social-url';
 
 export interface NormalizedHandle {
 	platform: Platform;
@@ -133,95 +119,4 @@ function legacyDeviantArtHandle(stored: unknown): string | null {
 	} catch {
 		return null;
 	}
-}
-
-/** Canonical profile-URL prefix, used to build a URL from a bare handle. */
-const PROFILE_URL_PREFIX: Record<SocialPlatform, string> = {
-	twitter: 'https://twitter.com/',
-	bluesky: 'https://bsky.app/profile/',
-	telegram: 'https://t.me/',
-	furaffinity: 'https://www.furaffinity.net/user/',
-	furtrack: 'https://www.furtrack.com/user/',
-	deviantart: 'https://www.deviantart.com/',
-	patreon: 'https://www.patreon.com/',
-	instagram: 'https://www.instagram.com/'
-};
-
-/**
- * Normalize a social field into a storable URL, so a bare handle no longer becomes a
- * broken `https://<handle>` link (what sanitizeUrl does on its own).
- *
- * - Empty/blank → '' (unchanged).
- * - Already looks like a URL — an `http(s)://` scheme, a path `/`, or the platform's own
- *   domain — → run through sanitizeUrl, preserving behavior for pasted profile links.
- * - Otherwise treat it as a bare handle: strip a leading `@` and build the canonical
- *   profile URL. A handle that isn't a plausible username (whitespace, a `javascript:`
- *   style scheme, other junk) yields '' rather than a bogus URL.
- *
- * A bare Bluesky handle such as `name.bsky.social` has dots but no scheme/slash/known
- * domain, so it is deliberately treated as a handle → https://bsky.app/profile/name.bsky.social.
- *
- * Patreon creator links come in several spellings (patreon.com/<name>, /c/<name>,
- * /cw/<name>, /join/<name>, /checkout/<name>); a patreon.com URL that names a creator is stored as the one form
- * https://www.patreon.com/<name>, casing kept. One with no creator in it
- * (user?u=<id>, bePatron?u=<id>, posts/<slug>, bare /cw) keeps the sanitizeUrl result.
- */
-export function normalizeSocialUrl(
-	platform: SocialPlatform,
-	input: string | null | undefined
-): string {
-	if (!input) return '';
-	// Same C0+DEL strip, in the same place, as sanitizeUrl — this function repeats
-	// that protocol denylist locally, so it has to run on the same string or the
-	// two drift: a leading control character is not whitespace, survives trim(),
-	// and walks '<NUL>javascript:…' past the check below.
-	const trimmed = stripControlChars(input).trim();
-	if (!trimmed) return '';
-
-	const lower = trimmed.toLowerCase();
-	if (
-		lower.startsWith('javascript:') ||
-		lower.startsWith('data:') ||
-		lower.startsWith('vbscript:')
-	) {
-		return '';
-	}
-
-	const domains = platformDomains(platform);
-	const looksLikeUrl =
-		lower.startsWith('http://') ||
-		lower.startsWith('https://') ||
-		trimmed.includes('/') ||
-		domains.some((d) => lower.includes(d));
-	if (looksLikeUrl) {
-		if (platform === 'patreon') {
-			const flat = flattenPatreonUrl(trimmed);
-			if (flat) return flat;
-		}
-		return sanitizeUrl(trimmed) ?? '';
-	}
-
-	// Bare handle: keep letters, digits, and . _ - (Bluesky handles contain dots).
-	const handle = trimmed.replace(/^@+/, '');
-	if (!handle || !HANDLE_CHARS.test(handle)) return '';
-	return PROFILE_URL_PREFIX[platform] + handle;
-}
-
-/** https://www.patreon.com/<name> for a patreon.com URL naming a creator, else ''.
- *  Requires the patreon.com host itself — extractHandle alone would read the first
- *  label of any other host (evil.com/x → "evil.com") as a handle. */
-export function flattenPatreonUrl(url: string): string {
-	const host = url
-		.toLowerCase()
-		.replace(/^https?:\/\//, '')
-		.replace(/^\/\//, '')
-		.replace(/^www\./, '');
-	if (!host.startsWith('patreon.com/')) return '';
-	const handle = extractHandle('patreon', url);
-	if (!HANDLE_CHARS.test(handle)) return '';
-	// '.' and '..' are path navigation, not a creator.
-	if (/^\.+$/.test(handle)) return '';
-	if (RESERVED_SEGMENTS.patreon?.includes(handle.toLowerCase())) return '';
-	const flat = PROFILE_URL_PREFIX.patreon + handle;
-	return flat.length > MAX_URL_LENGTH ? '' : flat;
 }

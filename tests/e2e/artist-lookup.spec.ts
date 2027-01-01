@@ -7610,9 +7610,9 @@ test.describe('with a key saved', () => {
 				await expect.poll(() => release.length).toBe(1);
 				await act(page, 'Use selected artist');
 				await expect.poll(() => release.length).toBe(2);
-				const landed = page.waitForResponse('**/api/admin/artist-identity');
 				release[0]();
-				await (await landed).finished();
+				// Try again stands while it asks too: its answer is in once it can be pressed.
+				await expect(button(page, 'Try again')).toHaveAttribute('aria-disabled', 'false');
 				release[1]();
 				await expect(panel(page).getByText("Sona couldn't import this artist. Try again.")).toBeVisible();
 			});
@@ -7635,9 +7635,11 @@ test.describe('with a key saved', () => {
 			await act(page, 'Add Inkfox as a new artist');
 			await dialog(page).getByRole('button', { name: 'Create Artist' }).click();
 			await expect(button(page, 'Using Inkfox')).toBeVisible();
-			const landed = page.waitForResponse('**/api/admin/artist-identity');
+			// Once the answer is in, Try again puts focus that dropped back on the artist.
+			// Nothing else on screen changes, and the network says only that it arrived.
+			await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 			answer();
-			await (await landed).finished();
+			await expect(button(page, 'Using Inkfox')).toBeFocused();
 			await expect(footerButtons(page)).toHaveText(['Using Inkfox', 'Close']);
 			await expect(artistSelect(page)).toHaveValue('9001');
 		});
@@ -8252,11 +8254,12 @@ test.describe('with a key saved', () => {
 			}
 		];
 		const save = async (page: Page) => {
+			// The action is there once the answer is, so the radio is checked for too.
+			const action = panel(page).getByRole('button', { name: /^(Import Maincat|Use selected artist)$/ });
+			await expect(action).toBeVisible();
 			const row = panel(page).getByRole('radio', { name: /^Maincat/ });
 			if (await row.count()) await row.check();
-			await panel(page)
-				.getByRole('button', { name: /^(Import Maincat|Use selected artist)$/ })
-				.press('Enter');
+			await action.press('Enter');
 		};
 
 		for (const [where, open] of [
@@ -8539,11 +8542,12 @@ test.describe('with a key saved', () => {
 			await tileLookup(page).nth(1).click();
 			const neither = 'Neither the shared registry nor ReFurrer has an artist Sona can suggest for this post.';
 			await expect(outcomeLine(page)).toHaveText(neither);
-			const landed = page.waitForResponse('**/api/admin/artist-identity');
 			held[0]();
-			await (await landed).finished();
+			// It landed on the tile that asked, and not on the one on screen when it came.
+			await page.locator('input[name="parentPick"]').nth(0).check();
+			await expect(button(page, 'Add Inkfox as a new artist')).toBeVisible();
+			await page.locator('input[name="parentPick"]').nth(1).check();
 			await expect(outcomeLine(page)).toHaveText(neither);
-			// It landed on the tile that asked.
 			await page.locator('input[name="parentPick"]').nth(0).check();
 			await expect(button(page, 'Add Inkfox as a new artist')).toBeVisible();
 
