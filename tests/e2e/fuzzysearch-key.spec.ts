@@ -1,4 +1,4 @@
-import { test, expect, type Page, type Request } from '@playwright/test';
+import { test, expect, type Page, type Request, type Route } from '@playwright/test';
 import { adminLogin, openConnectionsTab } from './admin-login';
 import { waitForNavHeight } from './site-chrome-helpers';
 
@@ -28,7 +28,8 @@ const section = (page: Page) => page.locator('section.lookup-section');
 const keyInput = (page: Page) => page.locator('input[name="fuzzysearchApiKey"]');
 const saveButton = (page: Page) =>
 	page.locator('form[action="?/saveFuzzysearchKey"] button[type="submit"]');
-const removeButton = (page: Page) => section(page).locator('button.btn-remove');
+const removeButton = (page: Page) =>
+	section(page).getByRole('button', { name: 'Remove key for FuzzySearch' });
 const confirmPanel = (page: Page) => section(page).locator('.remove-confirm');
 const keyRecord = (page: Page) => section(page).locator('.key-record');
 const replaceLine = (page: Page) => section(page).locator('.replace-line');
@@ -129,7 +130,21 @@ async function removeSavedKey(page: Page): Promise<boolean> {
 	return true;
 }
 
-// Serial: the three tests below share one settings row, and each one's starting
+// The ReFurrer key is a second row this file writes. Left behind, it would put a
+// second Remove key button in the section, which artist-lookup.spec.ts reads as one.
+async function removeSavedRefurrerKey(page: Page): Promise<boolean> {
+	const refurrer = section(page).locator('.refurrer-key');
+	const remove = refurrer.getByRole('button', { name: 'Remove key for ReFurrer' });
+	if ((await remove.count()) === 0) return false;
+	await remove.click();
+	await page.waitForTimeout(REFLEX_GUARD_MS);
+	await refurrer.getByRole('button', { name: 'Remove', exact: true }).click();
+	await expect(remove).toHaveCount(0);
+	await expect(refurrer.locator('.key-record')).toHaveCount(0);
+	return true;
+}
+
+// Serial: the tests below share one settings row, and each one's starting
 // point is the state the seed leaves behind.
 test.describe.configure({ mode: 'serial' });
 
@@ -145,6 +160,9 @@ test.describe('admin settings artist lookup key', () => {
 		await adminLogin(page, PASSWORD);
 		await page.goto('/admin/settings');
 		await openConnectionsTab(page, section(page));
+		if (await removeSavedRefurrerKey(page)) {
+			console.warn('fuzzysearch-key: a ReFurrer key was saved before this test; removed it');
+		}
 		if (await removeSavedKey(page)) {
 			console.warn('fuzzysearch-key: a key was saved before this test; removed it');
 			await openConnectionsTab(page, section(page));
@@ -276,6 +294,203 @@ test.describe('admin settings artist lookup key', () => {
 		// that replaced them rather than on <body>.
 		await expect(keyInput(page)).toBeFocused();
 	});
+
+	// Without script the save posts and the page reloads. It has to come back on
+	// Connections, where the ReFurrer key's error and its saved state are shown.
+	// Login needs script, so the session is reused in a context with it off.
+	test('without JavaScript, saving a ReFurrer key comes back to Connections', async ({
+		page,
+		browser
+	}, testInfo) => {
+		// The ReFurrer field shows only with a FuzzySearch key saved.
+		await keyInput(page).fill(FAKE_KEY);
+		await saveButton(page).click();
+		await expect(removeButton(page)).toBeVisible();
+		const context = await browser.newContext({
+			baseURL: testInfo.project.use.baseURL,
+			storageState: await page.context().storageState(),
+			javaScriptEnabled: false
+		});
+		try {
+			const noScript = await context.newPage();
+			await noScript.goto('/admin/settings?tab=connections');
+			const refurrer = section(noScript).locator('.refurrer-key');
+			const field = refurrer.locator('#refurrer-key');
+			await field.fill('nope');
+			await refurrer.getByRole('button', { name: 'Save key' }).click();
+			await expect(noScript).toHaveURL(/[?&]tab=connections/);
+			await expect(refurrer.getByRole('alert')).toContainText('It starts with rfr_.');
+			await field.fill('rfr_e2e0000invented7m2x');
+			await refurrer.getByRole('button', { name: 'Save key' }).click();
+			await expect(noScript).toHaveURL(/[?&]tab=connections/);
+			await expect(refurrer.locator('.key-record')).toContainText('rfr_••••••••7m2x');
+		} finally {
+			await context.close();
+		}
+	});
+
+	// The ReFurrer key sits in the same section and is saved, refused, and removed
+	// on its own (SONA-244). Nothing here calls ReFurrer: saving a key doesn't.
+	test('a ReFurrer key saves and goes without touching the FuzzySearch one', async ({ page }, testInfo) => {
+		const refurrer = section(page).locator('.refurrer-key');
+		const field = page.getByLabel('ReFurrer API key');
+		const save = refurrer.getByRole('button', { name: 'Save key' });
+		const remove = refurrer.getByRole('button', { name: 'Remove key for ReFurrer' });
+		const shoot = async (name: string) =>
+			testInfo.attach(name, { body: await section(page).screenshot(), contentType: 'image/png' });
+
+		// Only the lookup uses the key, so there's no field while the lookup is off.
+		await expect(refurrer).toHaveCount(0);
+		await expect(async () => {
+			await page.goto('/admin/settings');
+			await openConnectionsTab(page, section(page));
+			if ((await removeButton(page).count()) === 0) {
+				await keyInput(page).fill(FAKE_KEY);
+				await saveButton(page).click();
+			}
+			await expect(removeButton(page)).toBeVisible({ timeout: 1500 });
+		}).toPass();
+
+		await field.fill(FAKE_KEY);
+		await save.click();
+		await expect(refurrer.getByRole('alert')).toContainText('It starts with rfr_.');
+		await expect(field).toHaveAttribute('aria-invalid', 'true');
+		await expect(field).toBeFocused();
+		await shoot('refurrer-key-invalid');
+
+		// An edit on another tab that isn't saved yet outlasts saving and removing the key.
+		const siteName = page.locator('input[name="siteName"]');
+		await page.getByRole('tab', { name: 'Site', exact: true }).click();
+		await siteName.fill('Thistle draft');
+		await openConnectionsTab(page, section(page));
+
+		await field.fill('rfr_e2e0000invented7m2x');
+		await save.click();
+		await expect(refurrer.locator('.key-record')).toContainText('rfr_••••••••7m2x');
+		await expect(remove).toBeFocused();
+		await expect(siteName).toHaveValue('Thistle draft');
+		await expect(section(page)).not.toContainText('invented');
+		await shoot('refurrer-key-connected');
+		await page.setViewportSize({ width: 390, height: 844 });
+		await waitForNavHeight(page);
+		await shoot('refurrer-key-connected-390');
+
+		await remove.click();
+		await expect(refurrer.getByRole('button', { name: 'Keep', exact: true })).toBeFocused();
+		await shoot('refurrer-key-remove');
+		await page.waitForTimeout(REFLEX_GUARD_MS);
+		await refurrer.getByRole('button', { name: 'Remove', exact: true }).click();
+		await expect(field).toBeFocused();
+		await expect(field).toHaveValue('');
+		await expect(removeButton(page)).toBeVisible();
+		await expect(siteName).toHaveValue('Thistle draft');
+		// And a reload shows what was saved: no key.
+		await page.reload();
+		await openConnectionsTab(page, section(page));
+		await expect(refurrer.locator('.key-record')).toHaveCount(0);
+		await expect(field).toBeVisible();
+
+		await removeButton(page).click();
+		await confirmRemoval(page);
+		await expect(refurrer).toHaveCount(0);
+	});
+
+	// A refused key shows the save form and the removal together. With one out,
+	// the other waits, so the page shows what a reload shows once both settle.
+	for (const first of ['save', 'removal'] as const) {
+		test(`a refused ReFurrer key shows what is stored after a ${first} and then the other`, async ({ page }) => {
+			const refurrer = section(page).locator('.refurrer-key');
+			const field = refurrer.locator('#refurrer-key');
+			const save = refurrer.getByRole('button', { name: 'Save key' });
+			const record = refurrer.locator('.key-record');
+			await expect(async () => {
+				await page.goto('/admin/settings');
+				await openConnectionsTab(page, section(page));
+				if ((await removeButton(page).count()) === 0) {
+					await keyInput(page).fill(FAKE_KEY);
+					await saveButton(page).click();
+				}
+				await expect(removeButton(page)).toBeVisible({ timeout: 1500 });
+			}).toPass();
+			await field.fill('rfr_e2e0000invented7m2x');
+			await save.click();
+			await expect(record).toContainText('7m2x');
+
+			// Refused, without asking ReFurrer: the page's own data says so.
+			const refused = async (route: Route) => {
+				if (route.request().method() !== 'GET') return route.fallback();
+				const res = await route.fetch();
+				const html = await res.text();
+				expect(html).toContain('refurrerKeyRefusedAt:null');
+				const { 'content-security-policy': _, ...headers } = res.headers();
+				await route.fulfill({
+					status: res.status(),
+					headers,
+					body: html.replace('refurrerKeyRefusedAt:null', 'refurrerKeyRefusedAt:"Dec 1, 2026"')
+				});
+			};
+			await page.route('**/admin/settings', refused);
+			await page.reload();
+			await openConnectionsTab(page, section(page));
+			await expect(refurrer.locator('.lapsed-line')).toBeVisible();
+
+			// The first reaches the server, and its answer is held until the other is sent.
+			const held = first === 'save' ? '?tab=connections&/saveRefurrerKey' : '?tab=connections&/removeRefurrerKey';
+			let answer!: () => void;
+			const holding = new Promise<void>((resolve) => (answer = resolve));
+			let reached = false;
+			await page.route(
+				(url) => url.search === held,
+				async (route) => {
+					const res = await route.fetch();
+					reached = true;
+					await holding;
+					await route.fulfill({ response: res });
+				}
+			);
+			const submitSave = async () => {
+				await field.fill('rfr_e2e0000invented9q4z');
+				await save.click();
+			};
+			const submitRemoval = async () => {
+				await refurrer.getByRole('button', { name: 'Remove key for ReFurrer' }).click();
+				await page.waitForTimeout(REFLEX_GUARD_MS);
+				await refurrer.getByRole('button', { name: 'Remove', exact: true }).click();
+			};
+			await (first === 'save' ? submitSave : submitRemoval)();
+			await expect.poll(() => reached).toBe(true);
+			// The other is refused in the page while the first is out: it sends nothing.
+			const other = first === 'save' ? '?tab=connections&/removeRefurrerKey' : '?tab=connections&/saveRefurrerKey';
+			const sent = page
+				.waitForRequest((req) => new URL(req.url()).search === other, { timeout: 3000 })
+				.then(() => true, () => false);
+			await (first === 'save' ? submitRemoval : submitSave)();
+			expect(await sent).toBe(false);
+			answer();
+			await expect(refurrer.locator('[aria-busy="true"]')).toHaveCount(0);
+			// A save that lands with the removal question open closes it: the question
+			// was about the key the save replaced.
+			if (first === 'save') {
+				await expect(refurrer.locator('.remove-confirm')).toHaveCount(0);
+				await expect(refurrer.getByRole('button', { name: 'Remove key for ReFurrer' })).toBeFocused();
+			}
+			const shown = (await record.count()) ? await record.innerText() : null;
+
+			await page.unroute('**/admin/settings', refused);
+			await page.reload();
+			await openConnectionsTab(page, section(page));
+			await expect(field.or(record).first()).toBeVisible();
+			expect((await record.count()) ? await record.innerText() : null).toBe(shown);
+			// The first one sent is the one that stands.
+			if (first === 'save') expect(shown).toContain('9q4z');
+			else expect(shown).toBeNull();
+
+			await removeSavedRefurrerKey(page);
+			await removeButton(page).click();
+			await confirmRemoval(page);
+			await expect(refurrer).toHaveCount(0);
+		});
+	}
 });
 
 // The save above writes to the SHARED seeded DB. If anything between it and the
@@ -289,6 +504,7 @@ test.afterAll(async ({ browser }) => {
 		await adminLogin(page, PASSWORD);
 		await page.goto('/admin/settings');
 		await openConnectionsTab(page, section(page));
+		await removeSavedRefurrerKey(page);
 		if (await removeSavedKey(page)) {
 			console.warn('fuzzysearch-key: the serial chain left the key behind; removed it here');
 		}

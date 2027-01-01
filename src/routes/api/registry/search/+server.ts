@@ -1,7 +1,6 @@
 import { json } from '@sveltejs/kit';
 import { getDb } from '$lib/server/db';
-import { isRegistryEnabled, registrySearch, resolveRegistryEnv } from '$lib/server/registry';
-import { sanitizeUrl } from '$lib/server/validate';
+import { isRegistryEnabled, registrySearch, resolveRegistryEnv, toRegResults } from '$lib/server/registry';
 import type { RequestHandler } from './$types';
 
 // GET /api/registry/search?q=<name>   (admin-only via hooks)
@@ -24,27 +23,10 @@ export const GET: RequestHandler = async ({ url, platform }) => {
 	// anything longer is junk we won't proxy to the registry.
 	if (handle.length >= 2 && handle.length <= 200) {
 		const results = await registrySearch(renv, { handle });
-		return json({ enabled: true, artists: shapeResults(results) });
+		return json({ enabled: true, artists: toRegResults(results).slice(0, 10) });
 	}
 	if (q.length < 2) return json({ enabled: true, artists: [] });
 
 	const results = await registrySearch(renv, { q });
-	return json({ enabled: true, artists: shapeResults(results) });
+	return json({ enabled: true, artists: toRegResults(results).slice(0, 10) });
 };
-
-// Only surface active records, and shape them for the dialog.
-function shapeResults(results: Awaited<ReturnType<typeof registrySearch>>) {
-	return results
-		.filter((a) => a.status === 'active')
-		.slice(0, 10)
-		.map((a) => ({
-			globalId: a.globalId,
-			name: a.displayName,
-			// Sanitize the registry-supplied avatar URL before it reaches the admin
-			// UI (strips javascript:/data: and other junk); the dialog renders it in
-			// an <img src>.
-			avatarUrl: sanitizeUrl(a.avatarUrl),
-			version: a.version,
-			socials: a.socials
-		}));
-}

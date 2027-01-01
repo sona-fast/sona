@@ -18,6 +18,7 @@ import {
 	type SkyseekMatch,
 	type SkyseekResult
 } from '$lib/server/skyseek';
+import { identityRequest, type LookupResponse } from '$lib/artist-lookup';
 import { makeD1 } from '$lib/server/test/d1';
 import { POST } from './+server';
 
@@ -324,6 +325,22 @@ describe('artist-lookup — uploaded file', () => {
 		expect(body.nameMatches[0].artists.map((a) => a.id)).toEqual([1, 2]);
 		expect(body.sourceClash).toBeNull();
 		expect(searchImage.mock.calls[0][0]).toBeInstanceOf(File);
+	});
+
+	// New Artist saves the name FurAffinity's link uses, and a match carries the one
+	// the site shows. The page then has its artist, and asks nobody who drew it.
+	it('finds an artist saved as /user/thistlewren from a post by Thistle_Wren', async () => {
+		const { sqlite, platform } = makeEnv({ FUZZYSEARCH_API_KEY: 'k' });
+		sqlite.exec(
+			`INSERT INTO artists (name, furaffinity_url, created_at)
+			 VALUES ('Wren', 'https://www.furaffinity.net/user/thistlewren', '2026-01-01');`
+		);
+		searchImage.mockResolvedValue({ ok: true, matches: [{ ...FA_EXACT, handles: ['Thistle_Wren'] }] });
+		const res = await POST(multipartEvent(platform, pngFile()));
+		const body = (await res.json()) as LookupResponse;
+		expect(body.localArtists).toEqual([{ matchIndex: 0, artists: [{ id: 1, name: 'Wren', pieces: 0 }] }]);
+		expect(identityRequest(body)).toBeNull();
+		expect(identityRequest({ ...body, localArtists: [] })).toMatchObject({ site: 'FurAffinity', handles: ['Thistle_Wren'] });
 	});
 
 	// Two artists can share a display name, so the picker needs something else to

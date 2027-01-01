@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
 	autoSelectArtist,
 	clashStatusLine,
@@ -57,7 +57,11 @@ import {
 	unansweredNotice,
 	unansweredService,
 	upstreamReasonBody,
+	askIdentity,
+	identityRequest,
 	withCreatedArtist,
+	answeredByAccount,
+	differentArtistLine,
 	type LookupCleared,
 	type LookupEdited,
 	type LookupFailReason,
@@ -70,6 +74,7 @@ import {
 	type ArtistHit,
 	type StatusLineKind
 } from './artist-lookup';
+import type { IdentityAnswer } from './artist-identity';
 // A node test may reach into the server module; the browser bundle may not.
 // Importing both here is how the wire shape and the shared rules stay in step.
 import {
@@ -299,6 +304,49 @@ describe('withCreatedArtist', () => {
 		expect(withCreatedArtist(once, { id: 7, name: 'Kuttoya' })).toBe(once);
 		const weak = response({ matches: [match({ band: 'possible', distance: 9 })] });
 		expect(withCreatedArtist(weak, { id: 7, name: 'Kuttoya' })).toBe(weak);
+	});
+});
+
+// An artist the registry or ReFurrer led to by another account: calling the poster's
+// account theirs would be untrue, or would tell the owner that it's an alt.
+describe('an artist saved from an answer that rests on another account', () => {
+	const poster = match({ handles: ['afterdark'] });
+	const saved = (data: LookupResponse, otherAccount: boolean) =>
+		withCreatedArtist(data, { id: 7, name: 'Maincat' }, '', otherAccount);
+
+	it('is only said to be in the list', () => {
+		const after = saved(response({ matches: [poster] }), true);
+		expect(resolveOutcome(after)).toBe('existing');
+		expect(existingArtistText(after, { id: 7, name: 'Maincat' })).toBe('Maincat is in your artist list.');
+		expect(existingArtistText(saved(response({ matches: [poster] }), false), { id: 7, name: 'Maincat' })).toBe(
+			'afterdark is already in your artist list as Maincat.'
+		);
+	});
+
+	it("is named alone in a variant's warning", () => {
+		const line = (otherAccount: boolean) => {
+			const data = saved(response({ matches: [poster] }), otherAccount);
+			return differentArtistLine(data, differentArtistMatch(data, 3)!);
+		};
+		expect(line(true)).toBe('Different artist: Maincat');
+		expect(line(false)).toBe('Different artist: afterdark on FurAffinity');
+	});
+
+	it('never stands in for a poster with no handle where two sources differ', () => {
+		const matches = [match({ handles: [] }), match({ site: 'Twitter', siteId: '9', handles: ['thistle'] })];
+		expect(differingAccounts(saved(response({ matches }), true))).toBeNull();
+	});
+
+	it('is every artist but the one the registry tied to the post', () => {
+		const artist = { globalId: 'g1', name: 'Maincat', version: 1, avatarUrl: null, socials: {}, account: null };
+		const answer = (finding: IdentityAnswer['finding']) =>
+			response({ identity: { finding, registry: 'checked', refurrer: 'answered', retryAfter: null, credits: false } });
+		expect(answeredByAccount(answer({ kind: 'registry', artist, via: 'post' }))).toBe(true);
+		expect(answeredByAccount(answer({ kind: 'registry', artist, via: 'refurrer' }))).toBe(false);
+		expect(
+			answeredByAccount(answer({ kind: 'choose', why: 'mismatch', choices: [{ kind: 'registry', artist }] }))
+		).toBe(false);
+		expect(answeredByAccount(response())).toBe(false);
 	});
 });
 
@@ -3393,7 +3441,7 @@ describe('runLookup', () => {
 			{
 				fetchFn: (async (_url: string, init: RequestInit) => {
 					body = init.body;
-					return jsonResponse(response());
+					return jsonResponse(response({ matches: [] }));
 				}) as unknown as typeof fetch
 			}
 		);
@@ -3408,7 +3456,7 @@ describe('runLookup', () => {
 			{
 				fetchFn: (async (url: string, init: RequestInit) => {
 					seen = { url, body: init.body };
-					return jsonResponse(response());
+					return jsonResponse(response({ matches: [] }));
 				}) as unknown as typeof fetch
 			}
 		);
@@ -3422,6 +3470,103 @@ describe('runLookup', () => {
 			{ fetchFn: (() => Promise.reject(new Error('offline'))) as unknown as typeof fetch }
 		);
 		expect(state).toEqual({ kind: 'failed', reason: 'unavailable', sent: true });
+	});
+});
+
+// Who drew the post, asked after the matches come back (SONA-244).
+describe('the identity check', () => {
+	const NOBODY = {
+		finding: { kind: 'none', similar: null },
+		registry: 'checked',
+		refurrer: 'answered',
+		retryAfter: null,
+		credits: false
+	};
+	const SAVED = { id: 1, name: 'Test Artist' };
+
+	/** Both endpoints, recording what each was sent. */
+	function endpoints(lookup: LookupResponse, identity: () => Response | Promise<Response>) {
+		const sent: { url: string; body: unknown }[] = [];
+		const fetchFn = (async (url: string, init: RequestInit) => {
+			sent.push({ url, body: init.body });
+			return url.endsWith('artist-identity') ? identity() : jsonResponse(lookup);
+		}) as unknown as typeof fetch;
+		return { sent, fetchFn };
+	}
+
+	it('has the matches before anybody is asked who drew the post', async () => {
+		const { sent, fetchFn } = endpoints(response(), () => new Promise(() => {}));
+		const state = await runLookup({ imageId: 7 }, { fetchFn });
+		expect(state.kind === 'results' && state.data.matches).toHaveLength(1);
+		expect(sent.map((x) => x.url)).toEqual(['/api/admin/artist-lookup']);
+	});
+
+	it('asks about a confident post by an artist the site does not have, without the image', async () => {
+		const { sent, fetchFn } = endpoints(response(), () => jsonResponse(NOBODY));
+		expect(await askIdentity(response(), { fetchFn })).toEqual(NOBODY);
+		expect(sent).toHaveLength(1);
+		expect(sent[0].url).toBe('/api/admin/artist-identity');
+		expect(JSON.parse(String(sent[0].body))).toEqual({
+			site: 'FurAffinity',
+			siteId: '12345',
+			handles: ['kuttoya']
+		});
+	});
+
+	it('asks nothing when the result already has its answer', () => {
+		for (const [why, over] of Object.entries({
+			'an artist in the list': { localArtists: [{ matchIndex: 0, artists: [SAVED] }] },
+			'a saved artist with that name': { nameMatches: [{ matchIndex: 0, artists: [SAVED] }] },
+			'only a possible match': { matches: [match({ band: 'possible' })] },
+			'nobody to ask about': { matches: [] },
+			'a post another piece uses': {
+				sourceClash: { imageId: 3, title: 'Old piece' } as unknown as LookupResponse['sourceClash']
+			},
+			'several credited accounts': {
+				matches: [match({ site: 'Bluesky', creditedDids: ['did:plc:a', 'did:plc:b'] })]
+			}
+		} satisfies Record<string, Partial<LookupResponse>>)) {
+			expect(identityRequest(response(over)), why).toBeNull();
+		}
+	});
+
+	it("sends the account the operator's own post credits", () => {
+		const own = match({ site: 'Bluesky', handles: ['inkfox.example'], creditedDids: ['did:plc:a'] });
+		expect(identityRequest(response({ matches: [own] }))?.creditedDids).toEqual(['did:plc:a']);
+		// The endpoint refuses an empty list.
+		const none = match({ creditedDids: [] });
+		expect(identityRequest(response({ matches: [none] }))).not.toHaveProperty('creditedDids');
+	});
+
+	it('has no answer when the check fails, and sends nothing when there is nothing to ask', async () => {
+		for (const identity of [
+			() => jsonResponse({}, 500),
+			() => jsonResponse({ finding: 'nope' }),
+			() => Promise.reject(new Error('offline'))
+		]) {
+			expect(await askIdentity(response(), { fetchFn: endpoints(response(), identity).fetchFn })).toBeNull();
+		}
+		const { sent, fetchFn } = endpoints(response(), () => jsonResponse(NOBODY));
+		expect(await askIdentity(response({ matches: [] }), { fetchFn })).toBeNull();
+		expect(sent).toEqual([]);
+	});
+
+	it('stops waiting for an answer that never comes', async () => {
+		vi.useFakeTimers();
+		try {
+			const hang = ((_: string, init: RequestInit) =>
+				new Promise((_resolve, reject) => {
+					init.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+				})) as unknown as typeof fetch;
+			let answer: unknown = 'waiting';
+			void askIdentity(response(), { fetchFn: hang }).then((x) => (answer = x));
+			await vi.advanceTimersByTimeAsync(14_999);
+			expect(answer).toBe('waiting');
+			await vi.advanceTimersByTimeAsync(1);
+			expect(answer).toBeNull();
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });
 

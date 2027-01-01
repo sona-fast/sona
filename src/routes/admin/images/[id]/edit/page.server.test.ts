@@ -21,7 +21,7 @@ function makeDb() {
 		CREATE TABLE artists (
 			id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, avatar_url TEXT, twitter_url TEXT,
 			bluesky_url TEXT, telegram_url TEXT, furaffinity_url TEXT, deviantart_url TEXT, patreon_url TEXT,
-			instagram_url TEXT, global_id TEXT, registry_version INTEGER, registry_synced_at TEXT, aliases TEXT, avatar_resolved_at TEXT, ledger_private INTEGER NOT NULL DEFAULT 0,
+			instagram_url TEXT, global_id TEXT, registry_version INTEGER, registry_synced_at TEXT, aliases TEXT, avatar_resolved_at TEXT, ledger_private INTEGER NOT NULL DEFAULT 0, refurrer_person_id TEXT,
 			created_at TEXT NOT NULL DEFAULT ''
 		);
 		CREATE TABLE collections (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, slug TEXT NOT NULL, cover_image_url TEXT, created_at TEXT NOT NULL DEFAULT '');
@@ -186,6 +186,27 @@ describe('admin image edit — save action', () => {
 		expect((result as { status: number }).status).toBe(302);
 		const row = await db.select({ title: images.title }).from(images).where(eq(images.id, 5)).get();
 		expect(row?.title).toBe('Renamed');
+	});
+
+	// SONA-244: set by the form when a ReFurrer suggestion filled the new artist.
+	it.each([
+		['p1abc', 'p1abc'],
+		['<script>', null]
+	])('saves ReFurrer id %j with a new artist as %j', async (sent, stored) => {
+		const { db, platform } = makeDb();
+		await seedImage(db, 5);
+		const fields = { title: 'Art', artistId: 'new', artistName: 'Inkfox', refurrerPersonId: sent };
+		const result = await callAction(() =>
+			actions.save({
+				params: { id: '5' },
+				request: form(fields),
+				platform,
+				url: new URL('http://localhost/admin/images/5/edit')
+			} as never)
+		);
+		expect((result as { status: number }).status).toBe(302);
+		const row = await db.select().from(artists).where(eq(artists.name, 'Inkfox')).get();
+		expect(row?.refurrerPersonId).toBe(stored);
 	});
 
 	// The cap in replaceImageTags is a net, not the answer: a save that quietly

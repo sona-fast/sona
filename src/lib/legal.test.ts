@@ -193,6 +193,9 @@ describe('defaultPrivacyPolicy', () => {
 		// A save with a Bluesky source link may ask Bluesky which account it names (SONA-245).
 		expect(text).toMatch(/FuzzySearch and Skyseek \(finding where a piece was posted; when the site owner asks for a lookup, a copy of that image is sent to both, including images not published on this site, and Skyseek also receives this site's hostname with each lookup; during a lookup, the site asks Bluesky for the site owner's own matching posts and the replies to them, and for the current handles of the accounts that posted a match or that the site owner mentions in those posts and in their own replies; when the site owner saves a piece whose source link is a Bluesky post, the site may also ask Bluesky which account the link names, to check for other pieces saved with the same post\)/);
 		expect(text).toMatch(/shared artist registry/);
+		// SONA-244: what a lookup sends ReFurrer, and what it now sends the registry.
+		expect(text).toMatch(/ReFurrer \([^)]*the ID of a matching post, never the image; [^)]*the site keeps that artist's ReFurrer ID with their entry and doesn't display it\)/);
+		expect(text).toMatch(/shared artist registry \([^)]*profile links of accounts that may be the artist's when the site owner asks for a lookup/);
 	});
 });
 
@@ -322,8 +325,8 @@ describe('LEGAL_DEFAULTS_UPDATED tracks the default text', () => {
 	// privacy page would show a "Last updated" line older than its own text.
 	// Deliberately two assertions, not a diff — the point is to force the date
 	// bump, not to review the prose.
-	const RECORDED_TEXT_HASH = '9e939b25492aa7580b8c3260a7a59183c7be8a90ae43fa7099d421c2da13f89c';
-	const RECORDED_UPDATED = '2026-12-08';
+	const RECORDED_TEXT_HASH = '9c1e3aece93b96aa8407e452970b20df088ab984448d2417743876599e8685bd';
+	const RECORDED_UPDATED = '2026-12-24';
 
 	function defaultsText(): string {
 		// Fixed opts so the hash depends on the prose alone, not the caller. Both
@@ -364,5 +367,15 @@ describe('UPDATING.md custom privacy lines', () => {
 		const pasted = [...updating.matchAll(/^- `(FuzzySearch and Skyseek \(.*\))`$/gm)].map((m) => m[1]);
 		expect(pasted.length).toBeGreaterThan(0);
 		for (const line of pasted) expect(line).toBe(builtIn);
+	});
+
+	it.each(['ReFurrer', 'the shared artist registry'])('give the built-in %s entry word for word', (name) => {
+		const policy = defaultPrivacyPolicy(withEmail)
+			.flatMap((s) => s.body)
+			.join('\n');
+		const updating = readFileSync(new URL('../../UPDATING.md', import.meta.url), 'utf-8');
+		const pasted = [...updating.matchAll(/^- `(.*\))`$/gm)].map((m) => m[1]).filter((l) => l.startsWith(`${name} (`));
+		expect(pasted.length).toBeGreaterThan(0);
+		for (const line of pasted) expect(policy).toContain(line);
 	});
 });

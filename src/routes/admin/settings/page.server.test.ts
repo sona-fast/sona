@@ -12,6 +12,7 @@ import {
 	FUZZYSEARCH_KEY_REFUSED_SETTING,
 	fuzzysearchRefusedMarker
 } from '$lib/server/fuzzysearch';
+import { REFURRER_API_KEY_SETTING, REFURRER_KEY_REFUSED_SETTING } from '$lib/server/refurrer';
 import {
 	getRawSetting,
 	setRawSetting,
@@ -64,7 +65,7 @@ function makeDb() {
 		twitter_url TEXT, bluesky_url TEXT, telegram_url TEXT, furaffinity_url TEXT,
 		deviantart_url TEXT, patreon_url TEXT, instagram_url TEXT,
 		global_id TEXT UNIQUE, registry_version INTEGER, registry_synced_at TEXT,
-		aliases TEXT, avatar_resolved_at TEXT, ledger_private INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+		aliases TEXT, avatar_resolved_at TEXT, ledger_private INTEGER NOT NULL DEFAULT 0, refurrer_person_id TEXT, created_at TEXT NOT NULL
 	);
 	CREATE TABLE images (id INTEGER PRIMARY KEY AUTOINCREMENT, artist_id INTEGER NOT NULL, published INTEGER NOT NULL DEFAULT 1, parent_image_id INTEGER);
 	CREATE TABLE stickers (id INTEGER PRIMARY KEY AUTOINCREMENT, artist_id INTEGER, pack_id INTEGER);
@@ -560,7 +561,7 @@ const LOAD_DDL = `CREATE TABLE site_settings (key TEXT PRIMARY KEY, value TEXT N
 		twitter_url TEXT, bluesky_url TEXT, telegram_url TEXT, furaffinity_url TEXT,
 		deviantart_url TEXT, patreon_url TEXT, instagram_url TEXT, global_id TEXT UNIQUE,
 		registry_version INTEGER, registry_synced_at TEXT, aliases TEXT,
-		avatar_resolved_at TEXT, ledger_private INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);`;
+		avatar_resolved_at TEXT, ledger_private INTEGER NOT NULL DEFAULT 0, refurrer_person_id TEXT, created_at TEXT NOT NULL);`;
 
 const LOAD_URL = new URL('https://taro.surf/admin/settings');
 
@@ -2494,5 +2495,101 @@ describe('artist lookup section markup (SONA-156)', () => {
 		expect(label.slice(0, 120)).toContain('m.admin_settings_lookup_key_label()');
 		const hint = src.slice(0, src.indexOf('m.admin_settings_lookup_hint_pre()'));
 		expect(hint.slice(-200)).toContain('{#if !fuzzysearchKeyRefusedAt}');
+	});
+});
+
+// The ReFurrer key (SONA-244): a raw setting too, with no deploy-secret form.
+describe('settings — ReFurrer key', () => {
+	const KEY = 'rfr_test0000invented7m2x';
+	const save = (platform: App.Platform, key: string) => {
+		const body = new FormData();
+		body.append('refurrerApiKey', key);
+		return actions.saveRefurrerKey({
+			platform,
+			url: LOAD_URL,
+			request: new Request('https://taro.surf/admin/settings?/saveRefurrerKey', { method: 'POST', body })
+		} as never);
+	};
+	const loaded = async (platform: App.Platform) =>
+		(await load(loadEvent(platform))) as unknown as Record<string, unknown>;
+
+	it('saves a key, trimmed, and clears the refusal of the last one', async () => {
+		const { db, platform } = makeLoadDb();
+		await setRawSetting(db, REFURRER_KEY_REFUSED_SETTING, '2026-12-01T00:00:00.000Z');
+		const saved = await save(platform, `  ${KEY}\n`);
+		expect(await getRawSetting(db, REFURRER_API_KEY_SETTING)).toBe(KEY);
+		// The page shows the new key from this, without reloading the settings.
+		expect(saved).toEqual({ refurrerKeySaved: true, refurrerKeyRecord: (await loaded(platform)).refurrerKeyRecord });
+		expect(JSON.stringify(saved)).not.toContain('invented');
+		expect((await loaded(platform)).refurrerKeyRefusedAt).toBeNull();
+	});
+
+	it('refuses a FuzzySearch key pasted here, and keeps the saved one', async () => {
+		const { db, platform } = makeLoadDb();
+		await setRawSetting(db, REFURRER_API_KEY_SETTING, KEY);
+		expect(await save(platform, 'fs-live-abcdef3k9q')).toMatchObject({
+			status: 400,
+			data: { refurrerKeyError: 'invalid' }
+		});
+		expect(await getRawSetting(db, REFURRER_API_KEY_SETTING)).toBe(KEY);
+	});
+
+	it('shows a mask and the refusal date, never the key', async () => {
+		const { db, platform } = makeLoadDb();
+		expect(await loaded(platform)).toMatchObject({ refurrerKeyRecord: null, refurrerKeyRefusedAt: null });
+		await setRawSetting(db, REFURRER_API_KEY_SETTING, KEY);
+		await setRawSetting(db, REFURRER_KEY_REFUSED_SETTING, '2026-12-01T10:00:00.000Z');
+		const data = await loaded(platform);
+		expect(data).toMatchObject({ refurrerKeyRecord: 'rfr_••••••••7m2x', refurrerKeyRefusedAt: '2026.12.01' });
+		expect(JSON.stringify(data)).not.toContain('invented');
+	});
+
+	// The key and its refusal marker are one change: when the marker write fails,
+	// the key write is undone with it.
+	const failingRefusalWrite = (platform: App.Platform) => {
+		const d1 = platform.env!.DB;
+		const realPrepare = d1.prepare.bind(d1);
+		d1.prepare = ((query: string) => {
+			const stmt = realPrepare(query);
+			return {
+				...stmt,
+				bind: (...params: unknown[]) => {
+					const bound = stmt.bind(...params) as unknown as Record<string, unknown>;
+					if (params[0] !== REFURRER_KEY_REFUSED_SETTING) return bound;
+					const fail = () => {
+						throw new Error('D1_ERROR: write failed');
+					};
+					return { ...bound, run: fail, _run: fail };
+				}
+			};
+		}) as typeof d1.prepare;
+	};
+
+	it('keeps the old key and its refusal when saving the new one fails part way', async () => {
+		const { db, platform } = makeLoadDb();
+		await setRawSetting(db, REFURRER_API_KEY_SETTING, 'rf-old-key-kept');
+		await setRawSetting(db, REFURRER_KEY_REFUSED_SETTING, '2026-12-01T00:00:00.000Z');
+		failingRefusalWrite(platform);
+		await expect(save(platform, KEY)).rejects.toThrow();
+		expect(await getRawSetting(db, REFURRER_API_KEY_SETTING)).toBe('rf-old-key-kept');
+		expect(await getRawSetting(db, REFURRER_KEY_REFUSED_SETTING)).toBe('2026-12-01T00:00:00.000Z');
+	});
+
+	it('keeps the key when removing it fails part way', async () => {
+		const { db, platform } = makeLoadDb();
+		await setRawSetting(db, REFURRER_API_KEY_SETTING, 'rf-old-key-kept');
+		failingRefusalWrite(platform);
+		await expect(actions.removeRefurrerKey({ platform } as never)).rejects.toThrow();
+		expect(await getRawSetting(db, REFURRER_API_KEY_SETTING)).toBe('rf-old-key-kept');
+	});
+
+	it('removes the key and its refusal together', async () => {
+		const { db, platform } = makeLoadDb();
+		await setRawSetting(db, REFURRER_API_KEY_SETTING, KEY);
+		await setRawSetting(db, REFURRER_KEY_REFUSED_SETTING, '2026-12-01T00:00:00.000Z');
+		expect(await actions.removeRefurrerKey({ platform } as never)).toEqual({ refurrerKeyRemoved: true });
+		expect(await getRawSetting(db, REFURRER_API_KEY_SETTING)).toBe('');
+		expect(await getRawSetting(db, REFURRER_KEY_REFUSED_SETTING)).toBe('');
+		expect(await loaded(platform)).toMatchObject({ refurrerKeyRecord: null, refurrerKeyRefusedAt: null });
 	});
 });

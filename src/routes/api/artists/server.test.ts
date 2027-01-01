@@ -17,7 +17,7 @@ function makeDb() {
 		twitter_url TEXT, bluesky_url TEXT, telegram_url TEXT, furaffinity_url TEXT,
 		deviantart_url TEXT, patreon_url TEXT, instagram_url TEXT,
 		global_id TEXT UNIQUE, registry_version INTEGER, registry_synced_at TEXT,
-		aliases TEXT, avatar_resolved_at TEXT, ledger_private INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+		aliases TEXT, avatar_resolved_at TEXT, ledger_private INTEGER NOT NULL DEFAULT 0, refurrer_person_id TEXT, created_at TEXT NOT NULL
 	);`);
 	const d1 = makeD1(sqlite);
 	const platform = { env: { DB: d1 } } as unknown as App.Platform;
@@ -178,6 +178,101 @@ describe('POST /api/artists — explicit registry import overrides the local cop
 		expect(((await res.json()) as { status: string }).status).toBe('created');
 		const row = await db.select().from(artists).where(eq(artists.globalId, GID)).get();
 		expect(row!.patreonUrl).toBe('https://www.patreon.com/Bob_Art');
+	});
+});
+
+// SONA-244: the id says ReFurrer suggested the artist, so it belongs only to one
+// the owner created from that suggestion.
+describe('POST /api/artists — ReFurrer id', () => {
+	const saved = async (body: Record<string, unknown>) => {
+		const { db, platform } = makeDb();
+		expect((await post(platform, { name: 'Inkfox', ...body })).status).toBe(200);
+		return (await db.select().from(artists).get())!.refurrerPersonId;
+	};
+
+	it('is saved with a new artist', async () => {
+		expect(await saved({ refurrerPersonId: 'p1abc' })).toBe('p1abc');
+	});
+
+	it('is dropped when the artist came from the registry', async () => {
+		expect(await saved({ refurrerPersonId: 'p1abc', globalId: GID, registryVersion: 1 })).toBeNull();
+	});
+
+	it('is dropped, and the artist still saved, when it is not an id', async () => {
+		for (const bad of ['../people', 'P1', '', 7, { id: 'p1' }]) {
+			expect(await saved({ refurrerPersonId: bad })).toBeNull();
+		}
+	});
+
+	// A registry import that swaps one of the artist's accounts for another is
+	// somebody else, so ReFurrer's id for the old artist goes. The same account
+	// written another way, or a link the artist didn't have, keeps it.
+	describe('on a local artist the registry import refreshes', () => {
+		const stored = {
+			twitterUrl: 'https://x.com/Thistle',
+			furAffinityUrl: 'https://www.furaffinity.net/user/thistle/'
+		};
+		const imported = async (linked: boolean, body: Record<string, unknown>) => {
+			const { db, platform } = makeDb();
+			await db.insert(artists).values({
+				name: 'Thistle',
+				refurrerPersonId: 'p1abc',
+				createdAt: '2026-07-01',
+				...(linked ? { globalId: GID } : {}),
+				...stored
+			});
+			const res = await post(platform, { name: 'Thistle', globalId: GID, registryVersion: 2, ...body });
+			expect(((await res.json()) as { status: string }).status).toBe(linked ? 'reused' : 'linked');
+			return (await db.select().from(artists).get())!.refurrerPersonId;
+		};
+
+		for (const linked of [true, false]) {
+			const path = linked ? 'reused' : 'linked';
+			it(`${path}: is dropped when an account goes to someone else`, async () => {
+				expect(
+					await imported(linked, {
+						twitter: 'https://x.com/Thistle',
+						furaffinity: 'https://www.furaffinity.net/user/thorn/'
+					})
+				).toBeNull();
+			});
+
+			it(`${path}: is kept for the same accounts written another way`, async () => {
+				expect(
+					await imported(linked, {
+						twitter: 'https://twitter.com/thistle',
+						furaffinity: 'https://sfw.furaffinity.net/user/Thistle'
+					})
+				).toBe('p1abc');
+			});
+
+			it(`${path}: is kept when the import fills a link the artist didn't have`, async () => {
+				expect(
+					await imported(linked, {
+						twitter: 'https://x.com/Thistle',
+						instagram: 'https://instagram.com/thistle'
+					})
+				).toBe('p1abc');
+			});
+		}
+
+		// Matched by Telegram alone, which doesn't say who the artist is.
+		it('goes by the name when the artist has no link that says who they are', async () => {
+			const named = async (name: string) => {
+				const { db, platform } = makeDb();
+				await db.insert(artists).values({
+					name: 'Thistle',
+					telegramUrl: 'https://t.me/thistle',
+					refurrerPersonId: 'p1abc',
+					createdAt: '2026-07-01'
+				});
+				const res = await post(platform, { name, globalId: GID, telegram: 'https://t.me/thistle' });
+				expect(((await res.json()) as { status: string }).status).toBe('linked');
+				return (await db.select().from(artists).get())!.refurrerPersonId;
+			};
+			expect(await named('Thistle')).toBe('p1abc');
+			expect(await named('Thorn')).toBeNull();
+		});
 	});
 });
 

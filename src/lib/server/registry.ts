@@ -6,7 +6,9 @@
 import { REGISTRY_DEFAULT_URL } from '$lib/config';
 import { withTimeout } from './timeout';
 import { getRawSetting } from './settings';
+import { sanitizeUrl } from './validate';
 import type { Database } from './db';
+import type { RegResult } from '$lib/registry-search';
 import { INVITE_REFUSALS, type InviteRefusal } from '$lib/registry-invite';
 
 type Env = App.Platform['env'];
@@ -399,6 +401,10 @@ export async function registrySubmit(
 		// it to self-heal a null fork-key label so submissions attribute back to the
 		// fork; it's a display hint only — the forkId (from the key) is the auth anchor.
 		siteLabel?: string;
+		// Which service suggested the artist, and its id for them (SONA-244). A label for
+		// the moderator. A registry that predates the fields ignores them.
+		suggestedBy?: 'refurrer';
+		suggestedRef?: string;
 		payload: {
 			displayName: string;
 			avatarUrl?: string | null;
@@ -415,6 +421,22 @@ export async function registrySubmit(
 		{ method: 'POST', auth: true, body: JSON.stringify(body), errorBody: true },
 		null
 	);
+}
+
+/** Active search results in the shape the browser shows and imports. */
+export function toRegResults(results: RegistryArtist[]): RegResult[] {
+	return results
+		.filter((a) => a.status === 'active')
+		.map((a) => ({
+			globalId: a.globalId,
+			name: a.displayName,
+			// Sanitize the registry-supplied avatar URL before it reaches the admin
+			// UI (strips javascript:/data: and other junk); the dialog renders it in
+			// an <img src>.
+			avatarUrl: sanitizeUrl(a.avatarUrl),
+			version: a.version,
+			socials: a.socials
+		}));
 }
 
 /** The artist social-link columns, shared by every place that maps socials. */

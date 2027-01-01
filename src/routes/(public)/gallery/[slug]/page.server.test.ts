@@ -39,7 +39,7 @@ function makeDb() {
 			twitter_url TEXT, bluesky_url TEXT, telegram_url TEXT, furaffinity_url TEXT,
 			deviantart_url TEXT, patreon_url TEXT, instagram_url TEXT,
 			global_id TEXT UNIQUE, registry_version INTEGER, registry_synced_at TEXT,
-			aliases TEXT, avatar_resolved_at TEXT, ledger_private INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+			aliases TEXT, avatar_resolved_at TEXT, ledger_private INTEGER NOT NULL DEFAULT 0, refurrer_person_id TEXT, created_at TEXT NOT NULL
 		);
 		CREATE TABLE collections (
 			id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, slug TEXT NOT NULL,
@@ -105,6 +105,15 @@ describe('/gallery/[slug] load', () => {
 		await seed(db, [{ slug: 'pub', published: true }]);
 		const data = (await load(loadEvent(platform, 'pub'))) as { image: { slug: string } };
 		expect(data.image.slug).toBe('pub');
+	});
+
+	it("keeps the artist's ReFurrer id off the public page (SONA-244)", async () => {
+		const { db, platform } = makeDb();
+		await seed(db, [{ slug: 'pub', published: true }]);
+		await db.update(artists).set({ refurrerPersonId: 'p1secret' });
+		const text = JSON.stringify(await load(loadEvent(platform, 'pub')));
+		expect(text).toContain('Arty');
+		expect(text).not.toContain('p1secret');
 	});
 
 	it('404s an unpublished image — indistinguishable from a nonexistent one', async () => {

@@ -34,6 +34,11 @@ export const artists = sqliteTable('artists', {
 	// artistIsLedgerOnly. Actions that publish work by them or share them ask
 	// first and clear it.
 	ledgerPrivate: integer('ledger_private', { mode: 'boolean' }).notNull().default(false),
+	// ReFurrer's id for this person (SONA-244), set only when the owner created the
+	// artist from a ReFurrer suggestion. Not shown on the public site. It finds the
+	// artist again on a later lookup, and tells the registry's moderator who
+	// suggested them if the owner shares the artist. Goes with the row on delete.
+	refurrerPersonId: text('refurrer_person_id'),
 	createdAt: text('created_at').notNull().$defaultFn(() => new Date().toISOString())
 });
 

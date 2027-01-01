@@ -1410,6 +1410,9 @@ export async function resolveOrCreateArtist(
 		 * stored on the new row. It keeps the artist off the registry, not the
 		 * avatar lookup: that only fetches a public profile picture. */
 		ledgerPrivate?: boolean;
+		/** ReFurrer's id for the person, when the owner created the artist from a
+		 * ReFurrer suggestion (SONA-244). */
+		refurrerPersonId?: string | null;
 	}
 ): Promise<number | null> {
 	const {
@@ -1420,6 +1423,7 @@ export async function resolveOrCreateArtist(
 		avatarUrl: providedAvatar,
 		rehost,
 		ledgerPrivate = false,
+		refurrerPersonId = null,
 		...socials
 	} = opts;
 	if (artistId && artistId !== 'new') return Number(artistId);
@@ -1462,7 +1466,8 @@ export async function resolveOrCreateArtist(
 			globalId: globalId ?? null,
 			registryVersion: registryVersion ?? null,
 			registrySyncedAt: globalId ? new Date().toISOString() : null,
-			ledgerPrivate
+			ledgerPrivate,
+			refurrerPersonId
 		})
 		.returning({ id: artists.id });
 	return newArtist.id;

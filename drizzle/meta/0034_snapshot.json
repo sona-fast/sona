@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "ef177d95-9b2a-4a34-b423-9fa9d40abd62",
+  "id": "884506c2-6166-4e50-8147-5dcefa497989",
   "prevId": "601bccbb-8171-4dea-b6ee-9848101d7760",
   "tables": {
     "artists": {
@@ -119,6 +119,13 @@
           "notNull": true,
           "autoincrement": false,
           "default": false
+        },
+        "refurrer_person_id": {
+          "name": "refurrer_person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         },
         "created_at": {
           "name": "created_at",
@@ -1310,29 +1317,6 @@
             "artist_id"
           ],
           "isUnique": false
-        },
-        "images_parent_image_id_idx": {
-          "name": "images_parent_image_id_idx",
-          "columns": [
-            "parent_image_id"
-          ],
-          "isUnique": false
-        },
-        "images_nsfw_variant_parent_idx": {
-          "name": "images_nsfw_variant_parent_idx",
-          "columns": [
-            "parent_image_id"
-          ],
-          "isUnique": false,
-          "where": "\"images\".\"published\" = 1 AND \"images\".\"nsfw\" = 1 AND \"images\".\"parent_image_id\" IS NOT NULL"
-        },
-        "images_featured_sfw_idx": {
-          "name": "images_featured_sfw_idx",
-          "columns": [
-            "featured_order"
-          ],
-          "isUnique": false,
-          "where": "\"images\".\"featured\" = 1 AND \"images\".\"published\" = 1 AND \"images\".\"nsfw\" = 0"
         }
       },
       "foreignKeys": {

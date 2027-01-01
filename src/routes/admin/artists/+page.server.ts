@@ -9,7 +9,7 @@ import {
 	shouldWriteAvatar
 } from '$lib/server/avatar';
 import { sanitizeText, parsePageParam } from '$lib/server/validate';
-import { normalizeSocialUrl } from '$lib/server/handle-normalize';
+import { becomesSomebodyElse, normalizeSocialUrl } from '$lib/server/handle-normalize';
 import {
 	isRegistryEnabled,
 	isRegistryRefusal,
@@ -261,11 +261,14 @@ export const actions = {
 
 		const existing = await db
 			.select({
+				name: artists.name,
 				avatarUrl: artists.avatarUrl,
 				twitterUrl: artists.twitterUrl,
 				blueskyUrl: artists.blueskyUrl,
 				furAffinityUrl: artists.furAffinityUrl,
+				deviantArtUrl: artists.deviantArtUrl,
 				patreonUrl: artists.patreonUrl,
+				instagramUrl: artists.instagramUrl,
 				globalId: artists.globalId,
 				storedPrivate: artists.ledgerPrivate,
 				hasPublicWork: sql<number>`${artistShownPublicly(artists.id)}`
@@ -318,6 +321,12 @@ export const actions = {
 				normalizeSocialUrl('bluesky', existing?.blueskyUrl) || null,
 				normalizeSocialUrl('twitter', existing?.twitterUrl) || null
 			);
+		// The links that say who the artist is: each profile site but Telegram. A row
+		// whose stored one now goes to another account, or is gone, is somebody else.
+		// Without any, the name is all there was. Filling an empty one changes nothing.
+		const personChanged = becomesSomebodyElse(existing ?? {}, {
+			name, furAffinityUrl, blueskyUrl, twitterUrl, deviantArtUrl, patreonUrl, instagramUrl
+		});
 		let avatarUrl = existing?.avatarUrl ?? null;
 		let writeResolved = false;
 		if (!avatarSocialsPosted) {
@@ -351,6 +360,8 @@ export const actions = {
 			.update(artists)
 			.set({
 				name, twitterUrl, blueskyUrl, telegramUrl, furAffinityUrl, deviantArtUrl, patreonUrl, instagramUrl, avatarUrl, ledgerPrivate,
+				// ReFurrer named whoever the row was before.
+				...(personChanged ? { refurrerPersonId: null } : {}),
 				// Stamp only on an actually-written resolve so the refresh cron can still
 				// pick up a row we failed (or refused) to refresh here. A changed handle
 				// drops the old account's stamp too, so the cron, which takes
@@ -453,6 +464,11 @@ export const actions = {
 			targetGlobalId: a.globalId ?? undefined,
 			baseVersion,
 			siteLabel,
+			// ReFurrer suggested this artist when the owner added them (SONA-244), so the
+			// moderator knows to check it. An update edits an artist who is already shared.
+			...(!a.globalId && a.refurrerPersonId
+				? { suggestedBy: 'refurrer' as const, suggestedRef: a.refurrerPersonId }
+				: {}),
 			payload: {
 				displayName: a.name,
 				avatarUrl: a.avatarUrl,

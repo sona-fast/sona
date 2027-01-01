@@ -90,6 +90,39 @@ npm run setup
 
 Deploy from CI by pushing to `main`, not with a local `wrangler pages deploy`.
 
+## Read before upgrading: the artist lookup checks the shared registry and ReFurrer (SONA-244)
+
+When **Look up artist** finds the post a piece came from and the account isn't
+in your artist list, Sona now looks further:
+
+1. If your site is connected to the shared registry, Sona looks for the artist
+   there. This starts as soon as you take the update.
+2. If the registry can't say who it is and you've saved a ReFurrer key, Sona
+   asks [ReFurrer](https://refurrer.com). It sends the ID of the post, never the
+   image.
+
+With no registry connection and no ReFurrer key, the lookup works as it did
+before. Nothing runs until you click.
+
+The ReFurrer key is optional. To add one, create a key for this site only at
+<https://refurrer.com/account/api-keys>, then save it in Settings, Connections,
+under **Artist lookup**. There's no deploy secret for it. The field appears once
+the lookup has a FuzzySearch key. Your ReFurrer account needs the posts and
+people permissions. If it doesn't have them, ask ReFurrer to add them.
+
+If you add an artist from a ReFurrer suggestion, Sona saves their ReFurrer ID
+with the artist. The ID isn't shown on your site. If you share the artist with
+the registry, Sona sends the ID too, so a moderator knows where the suggestion
+came from. The update adds one database column, and the deploy creates it for you.
+
+The built-in privacy policy describes this already. If you pasted your own
+privacy text in Settings, Legal, **it was not updated**. In your privacy
+policy's list of feature integrations, add the first entry if you save a
+ReFurrer key, and replace your shared artist registry entry with the second:
+
+- `ReFurrer (finding out who drew a piece; when the site owner asks for a lookup and has saved a ReFurrer key, the site sends the ID of a matching post, never the image; if the site owner adds an artist ReFurrer suggested, the site keeps that artist's ReFurrer ID with their entry and doesn't display it)`
+- `the shared artist registry (syncing artist credits, and finding out who drew a piece; the registry receives this site's name and hostname as part of the sync, the names and profile links of accounts that may be the artist's when the site owner asks for a lookup, and the ReFurrer ID of an artist ReFurrer suggested if the site owner shares them)`
+
 ## Read before upgrading: saving checks for a duplicate source link (SONA-245)
 
 When you save a piece on the upload page or the edit page, Sona now checks

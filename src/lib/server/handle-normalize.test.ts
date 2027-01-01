@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { handlesOverlap, normalizeHandle, normalizeSocialUrl, findLocalArtistsByHandle } from './handle-normalize';
+import {
+	handlesOverlap,
+	normalizeHandle,
+	normalizeSocialUrl,
+	findLocalArtistsByHandle,
+	becomesSomebodyElse
+} from './handle-normalize';
 import { parseArtistLink } from './artist-from-link';
 
 describe('normalizeSocialUrl', () => {
@@ -362,5 +368,93 @@ describe('findLocalArtistsByHandle: a stored link on the platform\'s own subdoma
 
 	it('leaves the shared normalizer as registry matching knows it', () => {
 		expect(normalizeHandle('furaffinity', 'https://sfw.furaffinity.net/user/taro')).toBe('sfw.furaffinity.net');
+	});
+});
+
+// FurAffinity shows Thistle_Wren for the account at /user/thistlewren.
+describe('findLocalArtistsByHandle: a FurAffinity name with and without its underscores (SONA-244)', () => {
+	const rows = [
+		{ id: 1, name: 'As the link', furAffinityUrl: 'https://www.furaffinity.net/user/thistlewren/' },
+		{ id: 2, name: 'As the name', furAffinityUrl: 'https://www.furaffinity.net/user/Thistle_Wren' },
+		{ id: 3, name: 'Sfw link', furAffinityUrl: 'https://sfw.furaffinity.net/user/Thistle_Wren/' },
+		{ id: 4, name: 'Bare', furAffinityUrl: 'thistle_wren' },
+		{ id: 5, name: 'Hyphen', furAffinityUrl: 'https://www.furaffinity.net/user/thistle-wren' },
+		{ id: 6, name: 'Dot', furAffinityUrl: 'https://www.furaffinity.net/user/thistle.wren' },
+		{ id: 7, name: 'Tilde', furAffinityUrl: 'https://www.furaffinity.net/user/~thistlewren' }
+	];
+	const find = (handle: string) => findLocalArtistsByHandle(rows, 'furaffinity', [handle]).map((r) => r.id);
+
+	it('is one account, whichever is stored and whichever is looked for', () => {
+		for (const handle of ['Thistle_Wren', 'thistlewren', 'THISTLEWREN', 'https://www.furaffinity.net/user/Thistle_Wren/']) {
+			expect(find(handle), handle).toEqual([1, 2, 3, 4]);
+		}
+	});
+
+	it('still tells apart names that differ in anything else', () => {
+		expect(find('thistle-wren')).toEqual([5]);
+		expect(find('thistle.wren')).toEqual([6]);
+		expect(find('~Thistle_Wren')).toEqual([7]);
+	});
+
+	it('finds a name that is only underscores under that name alone', () => {
+		const odd = [...rows, { id: 8, name: 'Underscores', furAffinityUrl: 'https://www.furaffinity.net/user/__' }];
+		expect(findLocalArtistsByHandle(odd, 'furaffinity', ['__']).map((r) => r.id)).toEqual([8]);
+	});
+
+	it('is two people on Twitter', () => {
+		const twitter = [
+			{ id: 1, twitterUrl: 'https://twitter.com/sample_artist' },
+			{ id: 2, twitterUrl: 'https://twitter.com/sampleartist' }
+		];
+		expect(findLocalArtistsByHandle(twitter, 'twitter', ['sample_artist']).map((r) => r.id)).toEqual([1]);
+		expect(findLocalArtistsByHandle(twitter, 'twitter', ['sampleartist']).map((r) => r.id)).toEqual([2]);
+	});
+
+	it('leaves the shared normalizer as registry matching knows it', () => {
+		expect(normalizeHandle('furaffinity', 'https://www.furaffinity.net/user/Thistle_Wren')).toBe('thistle_wren');
+		expect(handlesOverlap({ furAffinityUrl: rows[0].furAffinityUrl }, { furAffinityUrl: rows[1].furAffinityUrl })).toBe(false);
+	});
+});
+
+describe('becomesSomebodyElse: a legacy DeviantArt link (SONA-244)', () => {
+	const stored = { name: 'Inkfox', deviantArtUrl: 'https://inkfox.deviantart.com' };
+
+	it('keeps the person when the same user subdomain is written another way', () => {
+		for (const next of ['https://inkfox.deviantart.com/', 'https://InkFox.deviantart.com', 'inkfox.deviantart.com']) {
+			expect(becomesSomebodyElse(stored, { deviantArtUrl: next }), next).toBe(false);
+		}
+	});
+
+	it('keeps the person when the link moves to the same user on deviantart.com', () => {
+		expect(becomesSomebodyElse(stored, { deviantArtUrl: 'https://www.deviantart.com/inkfox' })).toBe(false);
+	});
+
+	it('drops the person when the subdomain names another user', () => {
+		expect(becomesSomebodyElse(stored, { deviantArtUrl: 'https://thistle.deviantart.com/' })).toBe(true);
+	});
+});
+
+describe('becomesSomebodyElse: a new link that is no profile (SONA-244)', () => {
+	it('drops the person when a Bluesky profile is replaced by a page on their handle domain', () => {
+		const stored = { name: 'Inkfox', blueskyUrl: 'https://bsky.app/profile/inkfox.example' };
+		expect(becomesSomebodyElse(stored, { blueskyUrl: 'https://inkfox.example/another-person' })).toBe(true);
+	});
+
+	it('drops the person when a Twitter profile is replaced by a page on a host named like the handle', () => {
+		const stored = { name: 'Thistle', twitterUrl: 'https://twitter.com/thistle' };
+		expect(becomesSomebodyElse(stored, { twitterUrl: 'https://thistle/another-person' })).toBe(true);
+	});
+
+	it('keeps the person for the same Bluesky profile written another way', () => {
+		const stored = { name: 'Inkfox', blueskyUrl: 'https://bsky.app/profile/inkfox.example' };
+		for (const next of ['https://www.bsky.app/profile/InkFox.example/', 'inkfox.example', '@inkfox.example']) {
+			expect(becomesSomebodyElse(stored, { blueskyUrl: next }), next).toBe(false);
+		}
+		expect(becomesSomebodyElse({ blueskyUrl: 'inkfox.example' }, { blueskyUrl: 'https://bsky.app/profile/inkfox.example' })).toBe(false);
+	});
+
+	it('keeps the person when a deviantart.com link moves to the same legacy user subdomain', () => {
+		const stored = { name: 'Inkfox', deviantArtUrl: 'https://www.deviantart.com/inkfox' };
+		expect(becomesSomebodyElse(stored, { deviantArtUrl: 'https://inkfox.deviantart.com/' })).toBe(false);
 	});
 });

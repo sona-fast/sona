@@ -18,7 +18,7 @@ function makeDb() {
 		twitter_url TEXT, bluesky_url TEXT, telegram_url TEXT, furaffinity_url TEXT,
 		deviantart_url TEXT, patreon_url TEXT, instagram_url TEXT,
 		global_id TEXT UNIQUE, registry_version INTEGER, registry_synced_at TEXT,
-		aliases TEXT, avatar_resolved_at TEXT, ledger_private INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+		aliases TEXT, avatar_resolved_at TEXT, ledger_private INTEGER NOT NULL DEFAULT 0, refurrer_person_id TEXT, created_at TEXT NOT NULL
 	);
 	CREATE TABLE images (id INTEGER PRIMARY KEY AUTOINCREMENT, artist_id INTEGER NOT NULL, published INTEGER NOT NULL DEFAULT 1, parent_image_id INTEGER);
 	CREATE TABLE stickers (id INTEGER PRIMARY KEY AUTOINCREMENT, artist_id INTEGER, pack_id INTEGER);
@@ -39,6 +39,16 @@ async function exportedNames(platform: App.Platform): Promise<string[]> {
 // SONA-236: the export seeds a registry, so it follows the daily sync's rule and
 // leaves out artists who are private to the owner's commission ledger.
 describe('GET /api/registry/export-artists', () => {
+	// The registry hears of a ReFurrer id only when the owner shares the artist (SONA-244).
+	it('leaves out the ReFurrer id', async () => {
+		const { db, platform } = makeDb();
+		await db.insert(artists).values({ name: 'Inkfox', refurrerPersonId: 'p1secret', createdAt: now });
+		const res = await GET({ platform } as never);
+		const text = await res.text();
+		expect(text).toContain('Inkfox');
+		expect(text).not.toContain('p1secret');
+	});
+
 	it('leaves out Keep private artists with no public work and keeps everyone else', async () => {
 		const { db, platform } = makeDb();
 		await db.insert(artists).values([
