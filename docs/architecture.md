@@ -187,7 +187,8 @@ graph TB
   says so and keeps what the other one found. A failed registry search isn't
   mentioned once an artist the site or the registry already has is found, or when
   it was about a person the answer doesn't offer. The operator's own posts aren't
-  sent to ReFurrer.
+  sent to ReFurrer. It looks up at most three accounts credited on one post, so
+  on a post that credits four or more artists, the owner adds the rest by hand.
 - Saving a piece on the upload or edit page checks whether another piece
   already uses its source link, and answers 409 with the list until the owner
   confirms. For a Bluesky post link, the check may make one getProfile request
