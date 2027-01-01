@@ -295,6 +295,40 @@ test.describe('admin settings artist lookup key', () => {
 		await expect(keyInput(page)).toBeFocused();
 	});
 
+	// Without script the save posts and the page reloads. It has to come back on
+	// Connections, where the ReFurrer key's error and its saved state are shown.
+	// Login needs script, so the session is reused in a context with it off.
+	test('without JavaScript, saving a ReFurrer key comes back to Connections', async ({
+		page,
+		browser
+	}, testInfo) => {
+		// The ReFurrer field shows only with a FuzzySearch key saved.
+		await keyInput(page).fill(FAKE_KEY);
+		await saveButton(page).click();
+		await expect(removeButton(page)).toBeVisible();
+		const context = await browser.newContext({
+			baseURL: testInfo.project.use.baseURL,
+			storageState: await page.context().storageState(),
+			javaScriptEnabled: false
+		});
+		try {
+			const noScript = await context.newPage();
+			await noScript.goto('/admin/settings?tab=connections');
+			const refurrer = section(noScript).locator('.refurrer-key');
+			const field = refurrer.locator('#refurrer-key');
+			await field.fill('nope');
+			await refurrer.getByRole('button', { name: 'Save key' }).click();
+			await expect(noScript).toHaveURL(/[?&]tab=connections/);
+			await expect(refurrer.getByRole('alert')).toContainText('It starts with rfr_.');
+			await field.fill('rfr_e2e0000invented7m2x');
+			await refurrer.getByRole('button', { name: 'Save key' }).click();
+			await expect(noScript).toHaveURL(/[?&]tab=connections/);
+			await expect(refurrer.locator('.key-record')).toContainText('rfr_••••••••7m2x');
+		} finally {
+			await context.close();
+		}
+	});
+
 	// The ReFurrer key sits in the same section and is saved, refused, and removed
 	// on its own (SONA-244). Nothing here calls ReFurrer: saving a key doesn't.
 	test('a ReFurrer key saves and goes without touching the FuzzySearch one', async ({ page }, testInfo) => {
@@ -401,7 +435,7 @@ test.describe('admin settings artist lookup key', () => {
 			await expect(refurrer.locator('.lapsed-line')).toBeVisible();
 
 			// The first reaches the server, and its answer is held until the other is sent.
-			const held = first === 'save' ? '?/saveRefurrerKey' : '?/removeRefurrerKey';
+			const held = first === 'save' ? '?tab=connections&/saveRefurrerKey' : '?tab=connections&/removeRefurrerKey';
 			let answer!: () => void;
 			const holding = new Promise<void>((resolve) => (answer = resolve));
 			let reached = false;
@@ -426,7 +460,7 @@ test.describe('admin settings artist lookup key', () => {
 			await (first === 'save' ? submitSave : submitRemoval)();
 			await expect.poll(() => reached).toBe(true);
 			// The other is refused in the page while the first is out: it sends nothing.
-			const other = first === 'save' ? '?/removeRefurrerKey' : '?/saveRefurrerKey';
+			const other = first === 'save' ? '?tab=connections&/removeRefurrerKey' : '?tab=connections&/saveRefurrerKey';
 			const sent = page
 				.waitForRequest((req) => new URL(req.url()).search === other, { timeout: 3000 })
 				.then(() => true, () => false);

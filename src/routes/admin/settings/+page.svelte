@@ -1840,7 +1840,7 @@
 			{/if}
 
 			{#if !refurrerKey.record || refurrerKey.refusedAt}
-				<form class="save-form" method="POST" action="?/saveRefurrerKey" use:enhance={({ cancel }) => {
+				<form class="save-form" method="POST" action="?tab=connections&/saveRefurrerKey" use:enhance={({ cancel }) => {
 					// One of the two at a time: an answer that lands after the other's would
 					// show a key that isn't the stored one.
 					if (savingRefurrerKey || removingRefurrerKey) return cancel();
@@ -1893,7 +1893,7 @@
 					<div class="remove-confirm">
 						<p id="refurrer-remove-confirm">{m.admin_settings_refurrer_confirm()}</p>
 						<div class="confirm-actions">
-							<form method="POST" action="?/removeRefurrerKey" use:enhance={({ cancel }) => {
+							<form method="POST" action="?tab=connections&/removeRefurrerKey" use:enhance={({ cancel }) => {
 								if (removingRefurrerKey || savingRefurrerKey) return cancel();
 								removingRefurrerKey = true;
 								return async ({ result, update }) => {
