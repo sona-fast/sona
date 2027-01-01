@@ -11,7 +11,8 @@ import {
 	collectionContextQuery,
 	isValidCollectionSlug,
 	parseGalleryRating,
-	showAllContentHref
+	showAllContentHref,
+	clearFiltersHref
 } from './gallery';
 
 // resolveGallerySort is the fallback chain the gallery load relies on: an
@@ -260,5 +261,23 @@ describe('showAllContentHref', () => {
 		const params = new URLSearchParams('rating=nsfw&page=2');
 		showAllContentHref('/gallery', params, false, 0);
 		expect(params.toString()).toBe('rating=nsfw&page=2');
+	});
+});
+
+// The gallery's "Clear filters" link drops search and every grid filter, and
+// the page number, but keeps the sort and the view.
+describe('clearFiltersHref', () => {
+	it('drops search, the filters and page, and keeps sort and view', () => {
+		const params = new URLSearchParams('q=fox&tag=ych&artist=Wren&character=Ember&rating=nsfw&sort=oldest&page=3&view=artwork');
+		expect(clearFiltersHref('/gallery', params)).toBe('/gallery?sort=oldest&view=artwork');
+	});
+
+	it('returns the bare path when only filters were set', () => {
+		expect(clearFiltersHref('/gallery', new URLSearchParams('rating=sfw&page=2'))).toBe('/gallery');
+	});
+
+	it('drops photographer, event and page on Fursuit Photos, and keeps the view', () => {
+		const params = new URLSearchParams('view=fursuit&photographer=Kit&event=FC&page=2&utm_source=x');
+		expect(clearFiltersHref('/gallery', params, 'fursuit')).toBe('/gallery?view=fursuit&utm_source=x');
 	});
 });

@@ -193,10 +193,11 @@ export async function probeArtContent(db: Database): Promise<boolean> {
 		.get();
 	if (taggedRef) return true;
 
+	// Recent SFW art, variants excluded as the /art load excludes them.
 	const recentArt = await db
 		.select({ id: images.id })
 		.from(images)
-		.where(and(eq(images.published, true), eq(images.nsfw, false)))
+		.where(and(eq(images.published, true), eq(images.nsfw, false), isNull(images.parentImageId)))
 		.limit(1)
 		.get();
 	return recentArt !== undefined;

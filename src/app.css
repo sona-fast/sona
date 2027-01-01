@@ -455,6 +455,25 @@ select.input {
 	}
 }
 
+/* A filter control that is set (the gallery's Tag, Artist, Character and
+   Content, SONA-257): its value goes semibold and a select's caret turns
+   accent. The weight is the part that holds in forced colors, where the
+   caret image goes; the --select-caret-active caret is baked per theme block
+   from --primary-text, like --select-caret from --input. */
+.input.input-active {
+	font-weight: 600;
+}
+
+select.input.input-active {
+	background-image: var(--select-caret-active, var(--select-caret));
+}
+
+@media (forced-colors: active) {
+	select.input.input-active {
+		background-image: none;
+	}
+}
+
 /* Compact input for dense admin rows (bulk-action bars, per-sticker fields).
    Written as .input.input-sm so it also outranks select.input's padding — the
    scoped .input.sm copies it replaces did the same by being scoped. A compact

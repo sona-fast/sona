@@ -15,7 +15,7 @@ const fixture: ThemeDefinition[] = [
 	{
 		id: 'default',
 		label: 'Fixture default',
-		dark: { background: '#111111', primary: '#FF8400', link: { ref: 'primary' }, input: '#333333' },
+		dark: { background: '#111111', primary: '#FF8400', link: { ref: 'primary' }, primaryText: { ref: 'primary' }, input: '#333333' },
 		light: { background: '#FFFFFF', primary: '#AA4400', link: '#883300', input: '#CCCCCC' },
 		fonts: { primary: "'A', monospace", secondary: "'B', sans-serif" }
 	},
@@ -65,6 +65,15 @@ describe('renderThemesCss', () => {
 		expect(root).toContain('--select-caret: url("data:image/svg+xml,');
 		// The stroked chevron, not a filled shape.
 		expect(root).toContain("d='m6%209%206%206%206-6'");
+	});
+
+	it('emits a --select-caret-active carrying the block\'s own resolved --primary-text', () => {
+		const root = css.match(/^:root \{([^}]*)\}/m)?.[1] ?? '';
+		const active = root.match(/--select-caret-active: url\("data:image\/svg\+xml,([^"]*)"\)/)?.[1];
+		expect(active, 'no --select-caret-active in :root').toBeDefined();
+		// --primary-text is an alias of --primary here: the resolved colour.
+		expect(active).toContain("stroke='%23FF8400'");
+		expect(active).toContain("d='m6%209%206%206%206-6'");
 	});
 
 	it('bakes the caret colour a block INHERITS, not only one it declares', () => {

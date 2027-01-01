@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 // @ts-expect-error - no declaration file for 'better-sqlite3'
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/d1';
-import { and } from 'drizzle-orm';
+import { and, asc, eq, or } from 'drizzle-orm';
 import * as schema from '$lib/server/db/schema';
 import { images } from '$lib/server/db/schema';
 import { makeD1 } from '$lib/server/test/d1';
@@ -17,6 +17,9 @@ import { cardVariants, galleryConditions } from './gallery-order';
 // shipped migration and asks SQLite how it would read them.
 const dir = new URL('../../../drizzle/', import.meta.url);
 const INDEX = 'images_nsfw_variant_parent_idx';
+// The plain index every other lookup by parent reads: the ON DELETE CASCADE
+// child lookup on each image delete, and the detail page's variant strip.
+const PARENT_INDEX = 'images_parent_image_id_idx';
 
 function migrated() {
 	const sqlite = new Database(':memory:');
@@ -60,7 +63,7 @@ function plan(sqlite: Database.Database, sql: string, params: unknown[]): string
 
 const NSFW_ONLY = { search: '', tag: '', artist: '', character: '', rating: 'nsfw' as const };
 
-describe('migration 0034 images_nsfw_variant_parent_idx', () => {
+describe('migration 0034 variant indexes', () => {
 	// The deploy applies a migration and records it in separate calls, so a
 	// failed record re-applies the file next time. That must not fail the deploy.
 	it('applies again over a database that already has the index', () => {
@@ -68,7 +71,38 @@ describe('migration 0034 images_nsfw_variant_parent_idx', () => {
 		const migration = readFileSync(new URL('0034_images_nsfw_variant_parent_idx.sql', dir), 'utf8');
 		expect(() => sqlite.exec(migration)).not.toThrow();
 		const indexes = sqlite.prepare("PRAGMA index_list('images')").all() as { name: string }[];
-		expect(indexes.map((i) => i.name)).toContain(INDEX);
+		expect(indexes.map((i) => i.name)).toEqual(expect.arrayContaining([INDEX, PARENT_INDEX]));
+	});
+});
+
+describe('lookups by parent read the plain parent index', () => {
+	it("finds a deleted image's variants without scanning images", () => {
+		const sqlite = migrated();
+		// D1 enforces foreign keys; SQLite only plans the cascade with them on.
+		sqlite.pragma('foreign_keys = ON');
+		const steps = plan(sqlite, 'DELETE FROM images WHERE id = ?', [1]);
+		expect(steps).toContain(`SEARCH images USING COVERING INDEX ${PARENT_INDEX} (parent_image_id=?)`);
+		expect(steps).not.toContain('SCAN images');
+		// And the cascade still removes the variant.
+		sqlite.prepare('DELETE FROM images WHERE id = ?').run(1);
+		expect(sqlite.prepare('SELECT id FROM images WHERE id = 2').get()).toBeUndefined();
+	});
+
+	it("reads the detail page's variant strip through the index", async () => {
+		const sqlite = migrated();
+		const { db, statements } = recording(sqlite);
+		// The strip's WHERE from the /gallery/[slug] load: the group's parent
+		// and its published variants.
+		const rows = await db
+			.select({ id: images.id })
+			.from(images)
+			.where(and(or(eq(images.id, 1), eq(images.parentImageId, 1)), eq(images.published, true)))
+			.orderBy(asc(images.id));
+		expect(rows.map((r) => r.id)).toEqual([1, 2]);
+
+		const steps = plan(sqlite, statements[0].sql, statements[0].params);
+		expect(steps.some((s) => s.includes(PARENT_INDEX))).toBe(true);
+		expect(steps).not.toContain('SCAN images');
 	});
 });
 
@@ -88,6 +122,8 @@ describe('NSFW only reads the partial variant index', () => {
 		expect(steps).not.toContain('SCAN v');
 	});
 
+	// SQLite picks between this index and the plain parent index by creation
+	// order, so this fails if 0034 creates the plain one second.
 	it('finds the card variant through the index', async () => {
 		const sqlite = migrated();
 		const { db, statements } = recording(sqlite);

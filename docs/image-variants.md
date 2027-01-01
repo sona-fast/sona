@@ -36,6 +36,7 @@ Every list query needs to exclude variants so they don't appear as standalone ca
 - `(public)/collections/+page.server.ts` — `artworkCount` + `latestImageUrl` subqueries
 - `(public)/collections/[slug]/+page.server.ts` — image list
 - `(public)/about/+page.server.ts` — artworks stat
+- `(paths)/art/+page.server.ts` — recent art + featured art, and `probeArtContent`'s recent-art probe in `$lib/server/presence.ts`
 
 Single image view (`/gallery/[slug]`) and `oembed` stay open to either parent or variant — direct links to a specific variant should still resolve, otherwise share links break.
 

@@ -58,3 +58,15 @@ test.describe('/art NSFW reference sheet', () => {
 		await expect(page.locator('[role="status"]')).not.toBeEmpty();
 	});
 });
+
+// /art's recent strip lists pieces, never a variant as a card of its own. The
+// seed's newest SFW rows include caption-nsfw-clean-edit, an SFW variant that
+// is newer than caption-piece-sfw, so it would take the third tile.
+test('/art recent art lists no variant', async ({ page }) => {
+	await page.goto('/art');
+	const tiles = page.locator('a.art-thumb');
+	await expect(tiles).toHaveCount(3);
+	const paths = await tiles.evaluateAll((as) => as.map((a) => new URL((a as HTMLAnchorElement).href).pathname));
+	expect(paths).toEqual(['/gallery/ref-sheet', '/gallery/parent-piece', '/gallery/caption-piece-sfw']);
+	await page.screenshot({ path: test.info().outputPath('art-recent-no-variants.png'), fullPage: true });
+});

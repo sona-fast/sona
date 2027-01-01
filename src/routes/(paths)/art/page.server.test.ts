@@ -198,13 +198,14 @@ describe('art load — refSheet NSFW flag and variant exclusion (SONA-18)', () =
 		await db.insert(tags).values({ id: 1, name: 'reference' });
 		await db.insert(images).values([
 			{ id: 5, title: 'Parent', slug: 'art-5', imageUrl: 'https://cdn.example.com/5.png', artistId: 1, published: false, createdAt: '2026-01-01T00:00:00.000Z' },
-			{ id: 7, title: 'Variant', slug: 'art-7', imageUrl: 'https://cdn.example.com/7.png', artistId: 1, published: true, parentImageId: 5, variantLabel: 'Alt', createdAt: '2026-06-01T00:00:00.000Z' }
+			{ id: 7, title: 'Variant', slug: 'art-7', imageUrl: 'https://cdn.example.com/7.png', artistId: 1, published: true, parentImageId: 5, variantLabel: 'Alt', createdAt: '2026-06-01T00:00:00.000Z' },
+			{ id: 8, title: 'Other art', slug: 'art-8', imageUrl: 'https://cdn.example.com/8.png', artistId: 1, published: true, createdAt: '2026-01-02T00:00:00.000Z' }
 		]);
 		await db.insert(imageTags).values({ imageId: 7, tagId: 1 });
 		await db.insert(characters).values({ name: 'Owner', isOwner: true, referenceImageId: 7 });
 
-		// The variant is still published art, so the page itself stays reachable
-		// through recentArt — only the ref-sheet slot is empty.
+		// An untagged piece keeps the page reachable through recentArt (the
+		// variant itself isn't recent art), so only the ref-sheet slot is empty.
 		expect(await loadRefSheet(platform)).toBeNull();
 	});
 });
@@ -243,6 +244,22 @@ describe('art load — content-presence gate (#42)', () => {
 
 		const data = (await load({ platform } as never)) as { recentArt: unknown[] };
 		expect(data.recentArt).toHaveLength(1);
+	});
+
+	it('lists no variant as a recent card, and 404s when variants are the only recent art', async () => {
+		const { db, platform } = makeDb();
+		await db.insert(artists).values({ id: 1, name: 'Artist' });
+		// An NSFW parent with a newer SFW edit: the edit is SFW and published,
+		// but it's a variant, so it gets no card of its own.
+		await db.insert(images).values([
+			{ id: 1, title: 'Parent', slug: 'art-1', imageUrl: 'https://cdn.example.com/1.png', artistId: 1, published: true, nsfw: true, createdAt: '2026-01-01T00:00:00.000Z' },
+			{ id: 2, title: 'SFW edit', slug: 'art-2', imageUrl: 'https://cdn.example.com/2.png', artistId: 1, published: true, parentImageId: 1, createdAt: '2026-06-01T00:00:00.000Z' }
+		]);
+		await expect(load({ platform } as never)).rejects.toMatchObject({ status: 404 });
+
+		await db.insert(images).values({ id: 3, title: 'Older SFW', slug: 'art-3', imageUrl: 'https://cdn.example.com/3.png', artistId: 1, published: true, createdAt: '2025-01-01T00:00:00.000Z' });
+		const data = (await load({ platform } as never)) as { recentArt: { slug: string }[] };
+		expect(data.recentArt.map((r) => r.slug)).toEqual(['art-3']);
 	});
 
 	it('loads with only sheet details (species setting)', async () => {
@@ -388,6 +405,18 @@ describe('art load — featured selection (#58)', () => {
 			{ id: 2, title: 'Unpublished', slug: 'art-2', imageUrl: 'https://cdn.example.com/2.png', artistId: 1, published: false, featured: true, createdAt: '2026-01-01T00:00:00.000Z' },
 			{ id: 3, title: 'NSFW', slug: 'art-3', imageUrl: 'https://cdn.example.com/3.png', artistId: 1, published: true, nsfw: true, featured: true, createdAt: '2026-01-01T00:00:00.000Z' },
 			{ id: 4, title: 'Not featured', slug: 'art-4', imageUrl: 'https://cdn.example.com/4.png', artistId: 1, published: true, featured: false, createdAt: '2026-01-01T00:00:00.000Z' }
+		]);
+
+		const data = await loadFeatured(platform);
+		expect(data.featuredArt.map((r) => r.slug)).toEqual(['art-1']);
+	});
+
+	it('excludes a featured variant', async () => {
+		const { db, platform } = makeDb();
+		await db.insert(artists).values({ id: 1, name: 'Artist' });
+		await db.insert(images).values([
+			{ id: 1, title: 'Parent', slug: 'art-1', imageUrl: 'https://cdn.example.com/1.png', artistId: 1, published: true, featured: true, createdAt: '2026-01-01T00:00:00.000Z' },
+			{ id: 2, title: 'Variant', slug: 'art-2', imageUrl: 'https://cdn.example.com/2.png', artistId: 1, published: true, featured: true, parentImageId: 1, createdAt: '2026-01-02T00:00:00.000Z' }
 		]);
 
 		const data = await loadFeatured(platform);

@@ -258,6 +258,31 @@ test.describe('gallery Content filter', () => {
 		await expect(contentSelect(page)).toHaveValue('');
 	});
 
+	test("the piece page's Gallery breadcrumb goes back to the grid it came from", async ({ page }) => {
+		const params = (url: string) => Object.fromEntries(new URL(url, 'http://x').searchParams);
+		const grid = { tag: 'reference', rating: 'sfw', sort: 'oldest' };
+		await page.goto('/gallery?tag=reference&rating=sfw&sort=oldest');
+		await expect(cardLinks(page)).toHaveCount(1);
+		await cardLinks(page).first().click();
+		await expect(page).toHaveURL(/\/gallery\/ref-sheet\?/);
+
+		const crumb = page.locator('nav.breadcrumb').getByRole('link', { name: 'Gallery', exact: true });
+		expect(params((await crumb.getAttribute('href'))!)).toEqual(grid);
+		await page.screenshot({ path: test.info().outputPath('gallery-breadcrumb-detail.png') });
+		await crumb.click();
+		await expect(page).toHaveURL(/\/gallery\?/);
+		expect(params(page.url())).toEqual(grid);
+		await expect(cardLinks(page)).toHaveCount(1);
+		await expect(cardLinks(page).first()).toHaveAttribute('href', cardHref('ref-sheet'));
+		await expect(contentSelect(page)).toHaveValue('sfw');
+		await expect(sortSelect(page)).toHaveValue('oldest');
+
+		// A piece outside the link's filter shows unfiltered, and its
+		// breadcrumb drops the filter with the rest of its links.
+		await page.goto('/gallery/mature-ref-sheet?rating=sfw&sort=oldest');
+		expect(params((await crumb.getAttribute('href'))!)).toEqual({ sort: 'oldest' });
+	});
+
 	test('an empty grid with no Content filter keeps its plain empty line', async ({ page }) => {
 		await page.goto('/gallery?q=no-such-artwork-e2e');
 		await expect(page.locator('p.empty')).toHaveText('No artwork found.');
@@ -324,6 +349,153 @@ test.describe('gallery Content filter on a phone', () => {
 		await expect(cardLinks(page).first()).toHaveAttribute('href', cardHref('ref-sheet'));
 		await page.screenshot({ path: test.info().outputPath('gallery-content-phone.png'), fullPage: true });
 	});
+});
+
+// A set filter reads as set (SONA-257, option A3): Tag, Artist, Character and
+// Content show their value semibold with an accent caret, and "Clear filters"
+// on the count line drops them all while keeping the sort. Sort always has a
+// value, so it never reads as set.
+const clearFilters = (page: Page) => page.getByRole('link', { name: 'Clear filters' });
+const urlParams = (url: string) => Object.fromEntries(new URL(url, 'http://x').searchParams);
+const weight = (el: ReturnType<Page['locator']>) => el.evaluate((e) => getComputedStyle(e).fontWeight);
+
+test.describe('a set gallery filter', () => {
+	test.use({ viewport: { width: 1280, height: 900 } });
+	test.beforeEach(() => test.slow());
+
+	test('marks each set filter and clears them all, keeping the sort', async ({ page }) => {
+		await page.goto('/gallery?tag=reference&rating=sfw&sort=oldest&page=1');
+		await waitForHydration(page);
+		const tag = page.locator('.filters select[aria-label="Tag"]');
+		const content = page.locator('.filters select[aria-label="Content"]');
+		const unset = [
+			page.locator('.filters input[aria-label="Artist"]'),
+			page.locator('.filters select[aria-label="Character"]'),
+			page.locator('.filters select[aria-label="Sort by"]')
+		];
+		for (const set of [tag, content]) {
+			await expect(set).toHaveClass(/\binput-active\b/);
+			expect(await weight(set)).toBe('600');
+		}
+		for (const field of unset) {
+			await expect(field).not.toHaveClass(/\binput-active\b/);
+			expect(await weight(field)).not.toBe('600');
+		}
+		// The accent caret differs from the plain one.
+		const caret = (el: typeof tag) => el.evaluate((e) => getComputedStyle(e).backgroundImage);
+		expect(await caret(tag)).not.toBe(await caret(unset[2]));
+		await expect(clearFilters(page)).toBeVisible();
+		await page.screenshot({ path: test.info().outputPath('gallery-filter-set.png') });
+
+		await clearFilters(page).click();
+		await expect(page).not.toHaveURL(/[?&](tag|rating)=/);
+		expect(urlParams(page.url())).toEqual({ sort: 'oldest' });
+		await expect(cardLinks(page)).toHaveCount(5);
+		await expect(tag).toHaveValue('');
+		await expect(content).toHaveValue('');
+		await expect(page.locator('.filters select[aria-label="Sort by"]')).toHaveValue('oldest');
+		await expect(clearFilters(page)).toHaveCount(0);
+		for (const field of [tag, content]) await expect(field).not.toHaveClass(/\binput-active\b/);
+	});
+
+	test('marks a set artist and counts a search as a filter', async ({ page }) => {
+		await page.goto('/gallery?artist=Test%20Artist');
+		await expect(page.locator('.filters input[aria-label="Artist"]')).toHaveClass(/\binput-active\b/);
+		await expect(clearFilters(page)).toBeVisible();
+
+		await page.goto('/gallery?q=Piece');
+		await expect(clearFilters(page)).toHaveAttribute('href', '/gallery');
+
+		await page.goto('/gallery?sort=oldest');
+		await expect(clearFilters(page)).toHaveCount(0);
+	});
+
+	test('keeps the semibold value in forced colours', async ({ page }) => {
+		await page.emulateMedia({ forcedColors: 'active' });
+		await page.goto('/gallery?rating=nsfw');
+		expect(await weight(page.locator('.filters select[aria-label="Content"]'))).toBe('600');
+		await expect(clearFilters(page)).toBeVisible();
+		await page.screenshot({ path: test.info().outputPath('gallery-filter-set-forced-colors.png') });
+	});
+});
+
+test.describe('a set gallery filter on a phone', () => {
+	test.use({ viewport: { width: 390, height: 844 } });
+	test.beforeEach(() => test.slow());
+
+	test('shows Clear filters, and it clears the filter', async ({ page }) => {
+		await page.goto('/gallery?rating=nsfw&sort=oldest');
+		await waitForHydration(page);
+		await expect(clearFilters(page)).toBeVisible();
+		await page.screenshot({ path: test.info().outputPath('gallery-filter-set-phone.png') });
+		await clearFilters(page).click();
+		await expect(page).not.toHaveURL(/[?&]rating=/);
+		expect(urlParams(page.url())).toEqual({ sort: 'oldest' });
+		await expect(cardLinks(page)).toHaveCount(5);
+		await expect(clearFilters(page)).toHaveCount(0);
+	});
+});
+
+// The filter row at desktop widths (SONA-257, option B2): the search box and
+// the grid/list toggle on row 1, the five selects in an even grid on row 2.
+// At 820 the grid holds four columns, so Sort starts a second grid row under
+// Tag, at Tag's width.
+for (const { width, locale, columns } of [
+	{ width: 1024, locale: 'en', columns: 5 },
+	{ width: 820, locale: 'en', columns: 4 },
+	{ width: 1280, locale: 'ja', columns: 5 }
+]) {
+	test(`the ${locale} filter row at ${width}px puts search on its own row and the selects in even columns`, async ({
+		page
+	}) => {
+		test.slow();
+		await page.setViewportSize({ width, height: 900 });
+		await page.context().addCookies([{ name: 'PARAGLIDE_LOCALE', value: locale, domain: 'localhost', path: '/' }]);
+		await page.goto('/gallery');
+		const box = async (selector: string) => (await page.locator(selector).boundingBox())!;
+		const search = await box('.filters .search-wrapper');
+		const toggle = await box('.filters .view-toggle');
+		const selects = await Promise.all(
+			(await page.locator('.filters .select-wrapper').all()).map(async (s) => (await s.boundingBox())!)
+		);
+		expect(selects).toHaveLength(5);
+		// Row 1: search and the toggle, nothing else.
+		expect(Math.abs(toggle.y + toggle.height / 2 - (search.y + search.height / 2))).toBeLessThanOrEqual(1);
+		expect(toggle.x).toBeGreaterThan(search.x + search.width - 1);
+		for (const s of selects) expect(s.y).toBeGreaterThanOrEqual(search.y + search.height);
+		// Row 2: `columns` selects share one top at one width.
+		const first = selects.slice(0, columns);
+		for (const s of first) {
+			expect(Math.abs(s.y - selects[0].y)).toBeLessThanOrEqual(1);
+			expect(Math.abs(s.width - selects[0].width)).toBeLessThanOrEqual(1);
+		}
+		// Whatever wraps lines up with the column above it.
+		for (const [i, s] of selects.slice(columns).entries()) {
+			expect(s.y).toBeGreaterThan(selects[0].y + selects[0].height - 1);
+			expect(Math.abs(s.x - selects[i].x)).toBeLessThanOrEqual(1);
+			expect(Math.abs(s.width - selects[i].width)).toBeLessThanOrEqual(1);
+		}
+		const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+		expect(overflow).toBeLessThanOrEqual(0);
+		await page.screenshot({ path: test.info().outputPath(`gallery-filter-row-${width}-${locale}.png`) });
+	});
+}
+
+test('the artist list opens under its field in the two-row filter bar', async ({ page }) => {
+	test.slow();
+	await page.setViewportSize({ width: 1024, height: 900 });
+	await page.goto('/gallery');
+	await waitForHydration(page);
+	const artist = page.locator('.filters input[aria-label="Artist"]');
+	const list = page.locator('#artist-combobox-list');
+	await expect(async () => {
+		await artist.click();
+		await expect(list).toBeVisible({ timeout: 1500 });
+	}).toPass({ timeout: 30_000 });
+	const [field, menu] = [(await artist.boundingBox())!, (await list.boundingBox())!];
+	expect(menu.y).toBeGreaterThanOrEqual(field.y + field.height);
+	expect(Math.abs(menu.x - field.x)).toBeLessThanOrEqual(1);
+	expect(Math.abs(menu.width - field.width)).toBeLessThanOrEqual(1);
 });
 
 // The worst case for the NSFW card's overlay is white art under the 60% scrim:

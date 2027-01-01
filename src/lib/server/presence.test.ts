@@ -107,6 +107,18 @@ describe('probeArtContent — ref-sheet sources (SONA-18)', () => {
 		expect(await probeArtContent(db)).toBe(false);
 	});
 
+	// The /art load lists no variant as recent art, so a fork whose only SFW
+	// image is a variant has an /art that 404s; the splash card must agree.
+	it('is absent when the only SFW image is a variant', async () => {
+		const db = makeDb();
+		await db.insert(images).values([
+			{ id: 5, title: 'Parent', slug: 'art-5', imageUrl: '/5.png', artistId: 1, published: true, nsfw: true, createdAt: '' },
+			{ id: 7, title: 'SFW edit', slug: 'art-7', imageUrl: '/7.png', artistId: 1, published: true, parentImageId: 5, createdAt: '' }
+		]);
+
+		expect(await probeArtContent(db)).toBe(false);
+	});
+
 	it('is present for an NSFW non-variant ref sheet (the shield keeps it renderable)', async () => {
 		const db = makeDb();
 		await db.insert(images).values({ id: 5, title: 'Ref', slug: 'art-5', imageUrl: '/5.png', artistId: 1, published: true, nsfw: true, createdAt: '' });

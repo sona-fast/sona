@@ -172,6 +172,10 @@ export const load: PageServerLoad = async ({ params, platform, url }) => {
 		// The links keep a gallery context, or a confirmed collection, and
 		// drop an unconfirmed collection slug.
 		const keptQuery = context.collection === null || inCollection ? context.query : '';
+		// The "Gallery" breadcrumb's way back to the grid: the gallery
+		// context as it holds (without a dropped filter), and none from a
+		// collection, which has its own crumb.
+		const galleryQuery = context.collection === null ? context.query : '';
 		const paging = await withTimeout(
 			(async (): Promise<{
 				neighbors: GalleryNeighbors;
@@ -220,10 +224,10 @@ export const load: PageServerLoad = async ({ params, platform, url }) => {
 			context.filters.rating === ''
 				? numbered
 				: numbered.filter((s) => s.nsfw === (context.filters.rating === 'nsfw'));
-		return { siblings: shownSiblings, parent, ...paging };
+		return { siblings: shownSiblings, parent, galleryQuery, ...paging };
 	})();
 
-	const [imageTags_, imageChars, { siblings, parent, neighbors, contextQuery, collectionPager }] = await Promise.all([
+	const [imageTags_, imageChars, { siblings, parent, neighbors, contextQuery, galleryQuery, collectionPager }] = await Promise.all([
 		tagsQuery,
 		charactersQuery,
 		siblingsAndNeighbors
@@ -257,6 +261,9 @@ export const load: PageServerLoad = async ({ params, platform, url }) => {
 		// survives every hop. Empty when the visitor came from no grid, or from
 		// a collection this piece isn't in.
 		contextQuery,
+		// Appended to the "Gallery" breadcrumb: the grid's filters and sort,
+		// never a page number or a collection.
+		galleryQuery,
 		// The collection the pager walks, and the anchor's place in it. Null
 		// in a gallery context, and when the walk fell back.
 		collectionPager

@@ -3,7 +3,7 @@ import { getDb } from '$lib/server/db';
 import { images, artists } from '$lib/server/db/schema';
 import { getSettings } from '$lib/server/settings';
 import { sonaDetails, artHasContent, loadRefSheet } from '$lib/server/presence';
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ platform }) => {
@@ -12,15 +12,14 @@ export const load: PageServerLoad = async ({ platform }) => {
 
 	// The ref sheet precedence lives in loadRefSheet. It honors an NSFW
 	// designation (SONA-18); the page renders it behind the blur shield.
-	// (The recentArt strip below still lists variants as standalone cards,
-	// unlike the gallery and homepage queries — an older inconsistency this
-	// change doesn't touch.)
+	// The recentArt and featuredArt cards below exclude variants, like every
+	// other list of cards (docs/image-variants.md).
 	const refSheet = await loadRefSheet(db);
 
 	const recentArt = await db
 		.select({ slug: images.slug, imageUrl: images.imageUrl, thumbnailUrl: images.thumbnailUrl, title: images.title })
 		.from(images)
-		.where(and(eq(images.published, true), eq(images.nsfw, false)))
+		.where(and(eq(images.published, true), eq(images.nsfw, false), isNull(images.parentImageId)))
 		.orderBy(desc(images.createdAt))
 		.limit(3);
 
@@ -31,7 +30,9 @@ export const load: PageServerLoad = async ({ platform }) => {
 		.select({ slug: images.slug, imageUrl: images.imageUrl, thumbnailUrl: images.thumbnailUrl, title: images.title, artistName: artists.name })
 		.from(images)
 		.leftJoin(artists, eq(artists.id, images.artistId))
-		.where(and(eq(images.published, true), eq(images.nsfw, false), eq(images.featured, true)))
+		.where(
+			and(eq(images.published, true), eq(images.nsfw, false), eq(images.featured, true), isNull(images.parentImageId))
+		)
 		// id DESC is the final tiebreaker so order is deterministic when featuredOrder
 		// AND createdAt collide.
 		.orderBy(sql`${images.featuredOrder} asc nulls last`, desc(images.createdAt), desc(images.id))

@@ -173,7 +173,7 @@
 
 <div class="container image-page">
 	<nav class="breadcrumb">
-		<a href="/gallery">{m.nav_gallery()}</a>
+		<a href="/gallery{data.galleryQuery}">{m.nav_gallery()}</a>
 		<span>/</span>
 		{#if image.collectionName}
 			<a href="/collections/{image.collectionSlug}">{image.collectionName}</a>

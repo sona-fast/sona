@@ -4,13 +4,13 @@
 	import { tick } from 'svelte';
 	import { page } from '$app/stores';
 	import { page as pageState } from '$app/state';
-	import { Search, ChevronDown, LayoutGrid, List, ImageOff, ArrowRight } from 'lucide-svelte';
+	import { Search, ChevronDown, LayoutGrid, List, ImageOff, ArrowRight, X } from 'lucide-svelte';
 	import ArtworkCard from '$lib/components/ArtworkCard.svelte';
 	import FursuitPhotoCard from '$lib/components/FursuitPhotoCard.svelte';
 	import GalleryTabs from '$lib/components/GalleryTabs.svelte';
 	import Meta from '$lib/components/Meta.svelte';
 	import { formatDate, cdnImage, rawFallback } from '$lib';
-	import { galleryContextQuery, galleryPageHref, showAllContentHref } from '$lib/gallery';
+	import { clearFiltersHref, galleryContextQuery, galleryPageHref, showAllContentHref } from '$lib/gallery';
 	import * as m from '$lib/paraglide/messages';
 	import { galleryStatus } from '$lib/result-status';
 
@@ -52,6 +52,28 @@
 
 	// The empty grid's way back when the Content filter emptied it.
 	const showAllHref = $derived(showAllContentHref(pageState.url.pathname, pageState.url.searchParams, data.degraded, data.total));
+
+	// A set filter reads as set (SONA-257): its control goes semibold with an
+	// accent caret, and "Clear filters" shows on the count line while any
+	// filter or the search is set. Sort always has a value, so it never counts.
+	const filterSet = $derived({
+		tag: data.filters.tag !== '',
+		artist: data.filters.artist !== '',
+		character: data.filters.character !== '',
+		rating: data.filters.rating !== ''
+	});
+	const anyFilterSet = $derived(
+		data.filters.search !== '' || Object.values(filterSet).some(Boolean)
+	);
+	// The Fursuit Photos view marks and clears its own two filters the same way.
+	const fursuitSet = $derived({
+		photographer: data.fursuitFilters.photographer !== '',
+		event: data.fursuitFilters.event !== ''
+	});
+	const showClear = $derived(isFursuit ? fursuitSet.photographer || fursuitSet.event : anyFilterSet);
+	const clearHref = $derived(
+		clearFiltersHref(pageState.url.pathname, pageState.url.searchParams, isFursuit ? 'fursuit' : 'artwork')
+	);
 
 	const siteName = data.settings?.siteName ?? APP_NAME;
 	const metaTitle = m.gallery_meta_title({ siteName });
@@ -179,9 +201,20 @@
 
 	<!-- Under the bar, not in the header: the header is the h1 alone on all
 	     three pages, so a second line that wraps cannot move the bar. -->
-	<p class="count">
-		{isFursuit ? m.gallery_count_fursuit({ count: data.fursuitPhotos.length }) : m.gallery_count_artwork({ count: data.total })}
-	</p>
+	<div class="count-row">
+		<p class="count">
+			{isFursuit ? m.gallery_count_fursuit({ count: data.fursuitPhotos.length }) : m.gallery_count_artwork({ count: data.total })}
+		</p>
+		{#if showClear}
+			<!-- The stickers page's "Clear filters" control, as a link: it keeps
+			     the sort and the view and drops the filters, the same way with or
+			     without JS. -->
+			<a class="ghost-btn" href={clearHref} data-sveltekit-noscroll data-sveltekit-replacestate>
+				<X size={16} aria-hidden="true" />
+				{m.gallery_clear_filters()}
+			</a>
+		{/if}
+	</div>
 
 	{#if isFursuit}
 		{#if data.fursuitPhotographers.length > 0 || data.fursuitEvents.length > 0}
@@ -189,6 +222,7 @@
 				<div class="select-wrapper">
 					<select
 						class="input filter-select"
+						class:input-active={fursuitSet.photographer}
 						aria-label={m.gallery_filter_photographer()}
 						value={data.fursuitFilters.photographer}
 						onchange={(e) => updateFilter('photographer', e.currentTarget.value)}
@@ -202,6 +236,7 @@
 				<div class="select-wrapper">
 					<select
 						class="input filter-select"
+						class:input-active={fursuitSet.event}
 						aria-label={m.gallery_filter_event()}
 						value={data.fursuitFilters.event}
 						onchange={(e) => updateFilter('event', e.currentTarget.value)}
@@ -256,185 +291,197 @@
 			</a>
 		</div>
 	{/if}
-	<div class="filters">
-		<div class="search-wrapper">
-			<Search size={16} class="search-icon" aria-hidden="true" />
-			<input
-				type="search"
-				class="input search input-no-zoom-mobile"
-				placeholder={m.gallery_search_placeholder()}
-				aria-label={m.gallery_filter_search()}
-				value={data.filters.search}
-				onchange={(e) => updateFilter('q', e.currentTarget.value)}
-			/>
+	<!-- Two rows at desktop widths (SONA-257): the search box and the view
+	     toggle, then the selects in an even grid. On a phone both wrappers
+	     step aside (display: contents) and the single-row rules apply. -->
+	<div class="filters artwork-filters">
+		<div class="filters-top">
+			<div class="search-wrapper">
+				<Search size={16} class="search-icon" aria-hidden="true" />
+				<input
+					type="search"
+					class="input search input-no-zoom-mobile"
+					placeholder={m.gallery_search_placeholder()}
+					aria-label={m.gallery_filter_search()}
+					value={data.filters.search}
+					onchange={(e) => updateFilter('q', e.currentTarget.value)}
+				/>
+			</div>
+			<div class="view-toggle">
+				<button class="view-btn" class:active={view === 'grid'} aria-pressed={view === 'grid'} onclick={() => (view = 'grid')} aria-label={m.gallery_grid_view()}><LayoutGrid size={18} /></button>
+				<button class="view-btn" class:active={view === 'list'} aria-pressed={view === 'list'} onclick={() => (view = 'list')} aria-label={m.gallery_list_view()}><List size={18} /></button>
+			</div>
 		</div>
-		<div class="select-wrapper">
-			<select
-				class="input filter-select"
-				aria-label={m.gallery_filter_tag()}
-				value={data.filters.tag}
-				onchange={(e) => updateFilter('tag', e.currentTarget.value)}
-			>
-				<option value="">{m.gallery_all_tags()}</option>
-				{#each data.tags as tag}
-					<option value={tag.name}>{tag.name}</option>
-				{/each}
-			</select>
-		</div>
-		<div
-			class="select-wrapper combobox"
-			bind:this={artistBox}
-			onfocusout={(e) => {
-				// Tab away closes the list. A pointer press on an option can blur the
-				// input with no relatedTarget (Safari doesn't focus buttons), so only
-				// close when focus lands outside; outside clicks close via pointerdown.
-				if (e.relatedTarget && !artistBox?.contains(e.relatedTarget as Node)) artistOpen = false;
-			}}
-		>
-			<input
-				type="text"
-				class="input filter-select combobox-input"
-				placeholder={m.gallery_all_artists()}
-				aria-label={m.gallery_filter_artist()}
-				bind:value={artistQuery}
-				onfocus={() => (artistOpen = true)}
-				onclick={() => (artistOpen = true)}
-				oninput={() => {
-					artistOpen = true;
-					artistActive = -1;
-				}}
-				onkeydown={(e) => {
-					// While an IME is composing (CJK input), Enter confirms the conversion
-					// and the arrows move through candidates; none of it is meant for the
-					// list. keyCode 229 is the legacy signal some engines still send.
-					if (e.isComposing || e.keyCode === 229) return;
-					if (e.key === 'ArrowDown') {
-						e.preventDefault();
-						artistOpen = true;
-						artistActive = Math.min(artistActive + 1, artistMatches.length);
-						scrollArtistActiveIntoView();
-					} else if (e.key === 'ArrowUp') {
-						if (!artistOpen) return;
-						e.preventDefault();
-						artistActive = Math.max(artistActive - 1, 0);
-						scrollArtistActiveIntoView();
-					} else if (e.key === 'Escape') {
-						artistOpen = false;
-						artistQuery = data.filters.artist;
-					} else if (e.key === 'Enter') {
-						e.preventDefault();
-						// Pick the keyboard-active option; with none, fall back to the first
-						// match. With the menu closed, Enter does nothing.
-						if (!artistOpen) return;
-						if (artistActive >= 0) {
-							// The match list can shrink under a stale index; then do nothing.
-							const pick = artistActive === 0 ? '' : artistMatches[artistActive - 1]?.name;
-							if (pick !== undefined) selectArtist(pick);
-						} else if (artistMatches.length) {
-							selectArtist(artistMatches[0].name);
-						}
-					}
-				}}
-				role="combobox"
-				aria-expanded={artistOpen}
-				aria-controls="artist-combobox-list"
-				aria-autocomplete="list"
-				aria-activedescendant={artistOpen && artistActive >= 0 ? `artist-combobox-opt-${artistActive}` : undefined}
-				autocomplete="off"
-			/>
-			<ChevronDown size={16} class="select-chevron" aria-hidden="true" />
-			{#if artistOpen}
-				<!-- tabindex=-1: once the list overflows, a scroll container with no
-				     focusable children becomes a Tab stop in Chromium and Firefox; that
-				     would strand focus inside the wrapper with the key handlers unreachable.
-				     The pointerdown preventDefault keeps a press on the list (padding, empty
-				     row, or an option) from taking focus off the input; clicks still fire. -->
-				<ul
-					class="combobox-list"
-					id="artist-combobox-list"
-					role="listbox"
-					aria-label={m.gallery_filter_artist()}
-					tabindex="-1"
-					onpointerdown={(e) => e.preventDefault()}
+		<div class="filters-selects">
+			<div class="select-wrapper">
+				<select
+					class="input filter-select"
+					class:input-active={filterSet.tag}
+					aria-label={m.gallery_filter_tag()}
+					value={data.filters.tag}
+					onchange={(e) => updateFilter('tag', e.currentTarget.value)}
 				>
-					<li role="presentation">
-						<button
-							type="button"
-							id="artist-combobox-opt-0"
-							tabindex="-1"
-							class="combobox-option"
-							class:selected={!data.filters.artist}
-							class:active={artistActive === 0}
-							role="option"
-							aria-selected={artistActive === 0}
-							aria-current={!data.filters.artist ? 'true' : undefined}
-							onpointermove={(e) => artistPointerMove(e, 0)}
-							onclick={() => selectArtist('')}
-						>{m.gallery_all_artists()}</button>
-					</li>
-					{#each artistMatches as artist, i}
+					<option value="">{m.gallery_all_tags()}</option>
+					{#each data.tags as tag}
+						<option value={tag.name}>{tag.name}</option>
+					{/each}
+				</select>
+			</div>
+			<div
+				class="select-wrapper combobox"
+				class:is-active={filterSet.artist}
+				bind:this={artistBox}
+				onfocusout={(e) => {
+					// Tab away closes the list. A pointer press on an option can blur the
+					// input with no relatedTarget (Safari doesn't focus buttons), so only
+					// close when focus lands outside; outside clicks close via pointerdown.
+					if (e.relatedTarget && !artistBox?.contains(e.relatedTarget as Node)) artistOpen = false;
+				}}
+			>
+				<input
+					type="text"
+					class="input filter-select combobox-input"
+					class:input-active={filterSet.artist}
+					placeholder={m.gallery_all_artists()}
+					aria-label={m.gallery_filter_artist()}
+					bind:value={artistQuery}
+					onfocus={() => (artistOpen = true)}
+					onclick={() => (artistOpen = true)}
+					oninput={() => {
+						artistOpen = true;
+						artistActive = -1;
+					}}
+					onkeydown={(e) => {
+						// While an IME is composing (CJK input), Enter confirms the conversion
+						// and the arrows move through candidates; none of it is meant for the
+						// list. keyCode 229 is the legacy signal some engines still send.
+						if (e.isComposing || e.keyCode === 229) return;
+						if (e.key === 'ArrowDown') {
+							e.preventDefault();
+							artistOpen = true;
+							artistActive = Math.min(artistActive + 1, artistMatches.length);
+							scrollArtistActiveIntoView();
+						} else if (e.key === 'ArrowUp') {
+							if (!artistOpen) return;
+							e.preventDefault();
+							artistActive = Math.max(artistActive - 1, 0);
+							scrollArtistActiveIntoView();
+						} else if (e.key === 'Escape') {
+							artistOpen = false;
+							artistQuery = data.filters.artist;
+						} else if (e.key === 'Enter') {
+							e.preventDefault();
+							// Pick the keyboard-active option; with none, fall back to the first
+							// match. With the menu closed, Enter does nothing.
+							if (!artistOpen) return;
+							if (artistActive >= 0) {
+								// The match list can shrink under a stale index; then do nothing.
+								const pick = artistActive === 0 ? '' : artistMatches[artistActive - 1]?.name;
+								if (pick !== undefined) selectArtist(pick);
+							} else if (artistMatches.length) {
+								selectArtist(artistMatches[0].name);
+							}
+						}
+					}}
+					role="combobox"
+					aria-expanded={artistOpen}
+					aria-controls="artist-combobox-list"
+					aria-autocomplete="list"
+					aria-activedescendant={artistOpen && artistActive >= 0 ? `artist-combobox-opt-${artistActive}` : undefined}
+					autocomplete="off"
+				/>
+				<ChevronDown size={16} class="select-chevron" aria-hidden="true" />
+				{#if artistOpen}
+					<!-- tabindex=-1: once the list overflows, a scroll container with no
+					     focusable children becomes a Tab stop in Chromium and Firefox; that
+					     would strand focus inside the wrapper with the key handlers unreachable.
+					     The pointerdown preventDefault keeps a press on the list (padding, empty
+					     row, or an option) from taking focus off the input; clicks still fire. -->
+					<ul
+						class="combobox-list"
+						id="artist-combobox-list"
+						role="listbox"
+						aria-label={m.gallery_filter_artist()}
+						tabindex="-1"
+						onpointerdown={(e) => e.preventDefault()}
+					>
 						<li role="presentation">
 							<button
 								type="button"
-								id={`artist-combobox-opt-${i + 1}`}
+								id="artist-combobox-opt-0"
 								tabindex="-1"
 								class="combobox-option"
-								class:selected={artist.name === data.filters.artist}
-								class:active={i + 1 === artistActive}
+								class:selected={!data.filters.artist}
+								class:active={artistActive === 0}
 								role="option"
-								aria-selected={i + 1 === artistActive}
-								aria-current={artist.name === data.filters.artist ? 'true' : undefined}
-								onpointermove={(e) => artistPointerMove(e, i + 1)}
-								onclick={() => selectArtist(artist.name)}
-							>{artist.name}{#if artist.formerly?.length}<span class="combobox-former">· {m.gallery_aka_formerly()} {artist.formerly.join(', ')}</span>{/if}</button>
+								aria-selected={artistActive === 0}
+								aria-current={!data.filters.artist ? 'true' : undefined}
+								onpointermove={(e) => artistPointerMove(e, 0)}
+								onclick={() => selectArtist('')}
+							>{m.gallery_all_artists()}</button>
 						</li>
-					{:else}
-						<li role="option" aria-disabled="true" aria-selected="false" class="combobox-empty">{m.gallery_filter_no_artists()}</li>
+						{#each artistMatches as artist, i}
+							<li role="presentation">
+								<button
+									type="button"
+									id={`artist-combobox-opt-${i + 1}`}
+									tabindex="-1"
+									class="combobox-option"
+									class:selected={artist.name === data.filters.artist}
+									class:active={i + 1 === artistActive}
+									role="option"
+									aria-selected={i + 1 === artistActive}
+									aria-current={artist.name === data.filters.artist ? 'true' : undefined}
+									onpointermove={(e) => artistPointerMove(e, i + 1)}
+									onclick={() => selectArtist(artist.name)}
+								>{artist.name}{#if artist.formerly?.length}<span class="combobox-former">· {m.gallery_aka_formerly()} {artist.formerly.join(', ')}</span>{/if}</button>
+							</li>
+						{:else}
+							<li role="option" aria-disabled="true" aria-selected="false" class="combobox-empty">{m.gallery_filter_no_artists()}</li>
+						{/each}
+					</ul>
+				{/if}
+			</div>
+			<div class="select-wrapper">
+				<select
+					class="input filter-select"
+					class:input-active={filterSet.character}
+					aria-label={m.gallery_filter_character()}
+					value={data.filters.character}
+					onchange={(e) => updateFilter('character', e.currentTarget.value)}
+				>
+					<option value="">{m.gallery_all_characters()}</option>
+					{#each data.characters as character}
+						<option value={character.name}>{character.name}</option>
 					{/each}
-				</ul>
-			{/if}
-		</div>
-		<div class="select-wrapper">
-			<select
-				class="input filter-select"
-				aria-label={m.gallery_filter_character()}
-				value={data.filters.character}
-				onchange={(e) => updateFilter('character', e.currentTarget.value)}
-			>
-				<option value="">{m.gallery_all_characters()}</option>
-				{#each data.characters as character}
-					<option value={character.name}>{character.name}</option>
-				{/each}
-			</select>
-		</div>
-		<div class="select-wrapper content-filter">
-			<select
-				class="input filter-select input-no-zoom-mobile"
-				aria-label={m.gallery_filter_rating()}
-				value={data.filters.rating}
-				onchange={(e) => updateFilter('rating', e.currentTarget.value)}
-			>
-				<option value="">{m.gallery_rating_all()}</option>
-				<option value="sfw">{m.gallery_rating_sfw()}</option>
-				<option value="nsfw">{m.gallery_rating_nsfw()}</option>
-			</select>
-		</div>
-		<div class="select-wrapper">
-			<select
-				class="input filter-select"
-				aria-label={m.gallery_filter_sort()}
-				value={data.filters.sort}
-				onchange={(e) => updateFilter('sort', e.currentTarget.value)}
-			>
-				<option value="newest">{m.gallery_sort_newest()}</option>
-				<option value="oldest">{m.gallery_sort_oldest()}</option>
-				<option value="commissioned-newest">{m.gallery_sort_commissioned_newest()}</option>
-				<option value="commissioned-oldest">{m.gallery_sort_commissioned_oldest()}</option>
-			</select>
-		</div>
-		<div class="view-toggle">
-			<button class="view-btn" class:active={view === 'grid'} aria-pressed={view === 'grid'} onclick={() => (view = 'grid')} aria-label={m.gallery_grid_view()}><LayoutGrid size={18} /></button>
-			<button class="view-btn" class:active={view === 'list'} aria-pressed={view === 'list'} onclick={() => (view = 'list')} aria-label={m.gallery_list_view()}><List size={18} /></button>
+				</select>
+			</div>
+			<div class="select-wrapper content-filter">
+				<select
+					class="input filter-select input-no-zoom-mobile"
+					class:input-active={filterSet.rating}
+					aria-label={m.gallery_filter_rating()}
+					value={data.filters.rating}
+					onchange={(e) => updateFilter('rating', e.currentTarget.value)}
+				>
+					<option value="">{m.gallery_rating_all()}</option>
+					<option value="sfw">{m.gallery_rating_sfw()}</option>
+					<option value="nsfw">{m.gallery_rating_nsfw()}</option>
+				</select>
+			</div>
+			<div class="select-wrapper">
+				<select
+					class="input filter-select"
+					aria-label={m.gallery_filter_sort()}
+					value={data.filters.sort}
+					onchange={(e) => updateFilter('sort', e.currentTarget.value)}
+				>
+					<option value="newest">{m.gallery_sort_newest()}</option>
+					<option value="oldest">{m.gallery_sort_oldest()}</option>
+					<option value="commissioned-newest">{m.gallery_sort_commissioned_newest()}</option>
+					<option value="commissioned-oldest">{m.gallery_sort_commissioned_oldest()}</option>
+				</select>
+			</div>
 		</div>
 	</div>
 
@@ -518,10 +565,45 @@
 		font-size: 28px;
 	}
 
-	.count {
+	/* The count, and "Clear filters" at its end while a filter is set. The
+	   min-height and the button's negative margin keep the row one line tall
+	   either way, so the grid doesn't move when the button comes or goes. */
+	.count-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 4px 12px;
+		min-height: 21px;
 		margin-bottom: 16px;
+	}
+
+	.count {
+		margin: 0;
 		font-size: 14px;
 		color: var(--muted-foreground);
+	}
+
+	/* The stickers page's ghost button (icon + label, no fill), here as a link. */
+	.ghost-btn {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		background: none;
+		border: none;
+		font-family: var(--font-primary);
+		font-size: 14px;
+		font-weight: 500;
+		color: var(--muted-foreground);
+		cursor: pointer;
+		padding: 6px 4px;
+		margin: -6px -4px;
+		text-decoration: none;
+		transition: color 0.15s;
+	}
+
+	.ghost-btn:hover {
+		color: var(--foreground);
 	}
 
 	.fursuit-empty {
@@ -608,6 +690,42 @@
 		transform: translateY(-50%);
 		color: var(--muted-foreground);
 		pointer-events: none;
+	}
+
+	/* A set artist filter: its overlaid chevron takes the accent the selects'
+	   --select-caret-active caret draws with. */
+	.select-wrapper.is-active :global(.select-chevron) {
+		color: var(--primary-text);
+	}
+
+	/* The artwork filter bar in two rows at desktop widths (SONA-257): search
+	   and the view toggle, then the selects in even columns, so a select that
+	   wraps lines up with the one above it. auto-fit, so the columns fill the
+	   row when there is room for more than five. */
+	@media (min-width: 769px) {
+		.artwork-filters {
+			flex-direction: column;
+			flex-wrap: nowrap;
+			align-items: stretch;
+		}
+
+		.filters-top {
+			display: flex;
+			gap: 12px;
+			align-items: center;
+		}
+
+		.filters-selects {
+			display: grid;
+			grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+			align-items: start;
+			gap: 12px;
+		}
+
+		.filters-selects .filter-select {
+			width: 100%;
+			min-width: 0;
+		}
 	}
 
 	.filter-select {
@@ -916,6 +1034,13 @@
 
 		.filters {
 			gap: 8px;
+		}
+
+		/* On a phone the two row wrappers step aside, and search and the
+		   Content select lay out as items of .filters, as before. */
+		.filters-top,
+		.filters-selects {
+			display: contents;
 		}
 
 		.search-wrapper {

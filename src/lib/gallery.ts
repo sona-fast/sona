@@ -169,6 +169,23 @@ export function galleryContextFromParams(params: URLSearchParams): GalleryContex
 }
 
 /**
+ * The gallery's "Clear filters" link (SONA-257): drops the view's own filters
+ * (for Artwork the search and every grid filter, for Fursuit Photos the
+ * photographer and event) and the page number with them, and keeps the rest
+ * of the query, the sort and the view included.
+ */
+export function clearFiltersHref(
+	pathname: string,
+	params: URLSearchParams,
+	view: 'artwork' | 'fursuit' = 'artwork'
+): string {
+	const next = new URLSearchParams(params);
+	const filters = view === 'fursuit' ? FURSUIT_FILTER_PARAMS : Object.values(CONTEXT_PARAMS);
+	for (const param of filters) next.delete(param);
+	return galleryPageHref(pathname, next, 1);
+}
+
+/**
  * A pagination link that keeps the current query (search, filters, sort) and
  * replaces only `page`. Page 1 drops the param so it matches the unpaged URL.
  */

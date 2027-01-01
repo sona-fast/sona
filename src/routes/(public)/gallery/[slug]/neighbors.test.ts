@@ -136,6 +136,7 @@ type Neighbor = { slug: string } | null;
 type DetailData = {
 	neighbors: { prev: (Neighbor & { imageUrl?: string }) | null; next: (Neighbor & { imageUrl?: string }) | null };
 	contextQuery: string;
+	galleryQuery: string;
 	variants: { slug: string; variantNumber: number | null }[];
 };
 
@@ -305,6 +306,14 @@ describe('detail previous/next follows the grid it came from', () => {
 		expect(d.contextQuery).toBe('?tag=ych&sort=oldest');
 		expect((await detail(db.platform, 'p1', '')).contextQuery).toBe('');
 	});
+
+	it('links the Gallery breadcrumb back to the same grid, without its page number', async () => {
+		const query = '?tag=ych&rating=sfw&sort=oldest';
+		const d = await detail(db.platform, 'p1', `?page=2&${query.slice(1)}&utm_source=x`);
+		expect(d.galleryQuery).toBe(query);
+		expect(await grid(db.platform, d.galleryQuery)).toEqual(await grid(db.platform, query));
+		expect((await detail(db.platform, 'p1', '')).galleryQuery).toBe('');
+	});
 });
 
 // SONA-257: the Content filter and variant groups on the detail page. The
@@ -403,6 +412,8 @@ describe('detail page under the Content filter, with variants', () => {
 			const d = await detail(db.platform, slug, `?tag=ych&rating=${rating}&sort=oldest`);
 			const plain = await detail(db.platform, slug, '?tag=ych&sort=oldest');
 			expect(d.contextQuery).toBe('?tag=ych&sort=oldest');
+			// The breadcrumb drops the filter with the rest of the links.
+			expect(d.galleryQuery).toBe('?tag=ych&sort=oldest');
 			expect(d.neighbors).toEqual(plain.neighbors);
 			expect(strip(d)).toEqual(strip(plain));
 		});

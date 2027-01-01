@@ -83,7 +83,8 @@ function selectCaret(stroke: string): string {
 
 /**
  * One CSS rule for a theme in one mode: its selector, its token declarations,
- * the caret baked from its resolved --input, and (dark block only) its fonts.
+ * the carets baked from its resolved --input and --primary-text, and (dark
+ * block only) its fonts.
  */
 function block(
 	themes: ThemeDefinition[],
@@ -101,6 +102,13 @@ function block(
 	const input = resolveToken(themes, theme.id, mode, 'input');
 	if (input !== undefined && /^#[0-9A-Fa-f]{6}$/.test(input)) {
 		declarations.push(`--select-caret: ${selectCaret(input)};`);
+	}
+	// A set gallery filter (SONA-257) draws its caret in the accent, from
+	// --primary-text: the accent as this block makes it readable on the page,
+	// so it clears the same 3:1 the plain caret does.
+	const accent = resolveToken(themes, theme.id, mode, 'primaryText');
+	if (accent !== undefined && /^#[0-9A-Fa-f]{6}$/.test(accent)) {
+		declarations.push(`--select-caret-active: ${selectCaret(accent)};`);
 	}
 	// Fonts ride the dark block: its selector matches in BOTH modes (the light
 	// selector is the same one plus [data-theme='light']), so one declaration

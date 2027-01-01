@@ -84,6 +84,11 @@ export const images = sqliteTable('images', {
 	// Public gallery filters and admin views join/filter on artist_id constantly;
 	// without this every lookup scans the whole images table.
 	index('images_artist_id_idx').on(table.artistId),
+	// Every variant lookup by parent: the ON DELETE CASCADE child lookup on
+	// each image delete, and the detail page's variant strip. Declared before
+	// the partial index below, so 0034 creates it first: SQLite then still
+	// picks the partial one for the NSFW only lookups.
+	index('images_parent_image_id_idx').on(table.parentImageId),
 	// The NSFW only Content filter (SONA-257) looks up each SFW piece's
 	// published NSFW variants. Partial: it holds only published NSFW variants
 	// (rows with a parent), never top-level pieces or drafts.

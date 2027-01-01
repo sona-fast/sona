@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "daea5326-c4f8-47c3-9aac-e390e9b856e6",
+  "id": "77dd0ed3-8976-43e0-a850-6af38ce2ca0f",
   "prevId": "601bccbb-8171-4dea-b6ee-9848101d7760",
   "tables": {
     "artists": {
@@ -1308,6 +1308,13 @@
           "name": "images_artist_id_idx",
           "columns": [
             "artist_id"
+          ],
+          "isUnique": false
+        },
+        "images_parent_image_id_idx": {
+          "name": "images_parent_image_id_idx",
+          "columns": [
+            "parent_image_id"
           ],
           "isUnique": false
         },
