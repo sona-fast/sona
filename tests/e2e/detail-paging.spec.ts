@@ -8,10 +8,11 @@ import { settledShot } from './settled-shot';
 // one VR avatar's looks; plus the one-ahead preload of the next piece's hero.
 //
 // Runs on the SHARED read-only server: it only reads seeded rows
-// (fixtures/seed.sql). The grid there holds three published, non-variant
+// (fixtures/seed.sql). The grid there holds five published, non-variant
 // pieces, newest first: Mature Ref Sheet (07-05), Ref Sheet (07-03), Parent
-// Piece SFW (07-01). The variant (image 2) never gets a card of its own;
-// under NSFW only it stands in for its SFW parent's card (SONA-257).
+// Piece SFW (07-01), Caption Piece NSFW (06-02), Caption Piece SFW (06-01).
+// A variant never gets a card of its own; under NSFW only an SFW parent's
+// first NSFW variant stands in for its card (SONA-257).
 
 failOnPageErrors();
 
@@ -95,12 +96,16 @@ test.describe('art detail paging', () => {
 
 		await nextLink(page).click();
 		await expect(h1(page)).toHaveText('Parent Piece SFW');
+		await nextLink(page).click();
+		await expect(h1(page)).toHaveText('Caption Piece NSFW');
+		await nextLink(page).click();
+		await expect(h1(page)).toHaveText('Caption Piece SFW');
 		// Last card: no next piece.
 		await expect(nextLink(page)).toHaveCount(0);
 		await expect(prevLink(page)).toBeVisible();
 
 		await prevLink(page).click();
-		await expect(h1(page)).toHaveText('Ref Sheet');
+		await expect(h1(page)).toHaveText('Caption Piece NSFW');
 	});
 
 	test('arrows do nothing while a text input has focus, or with a modifier held', async ({ page }) => {
@@ -120,7 +125,8 @@ test.describe('art detail paging', () => {
 
 	test('pages in the order of the grid the visitor came from, and keeps that context', async ({ page }) => {
 		await open(page, '/gallery?sort=oldest');
-		// Oldest first: Parent Piece SFW, Ref Sheet, Mature Ref Sheet.
+		// Oldest first: Caption Piece SFW, Caption Piece NSFW, Parent Piece SFW,
+		// Ref Sheet, Mature Ref Sheet.
 		await page.getByRole('link', { name: /Ref Sheet/ }).filter({ hasNotText: 'Mature' }).first().click();
 		await expect(h1(page)).toHaveText('Ref Sheet');
 		await expect(page).toHaveURL(/\/gallery\/ref-sheet\?sort=oldest$/);
@@ -138,7 +144,7 @@ test.describe('art detail paging', () => {
 		await open(page, '/gallery?sort=oldest');
 		await page.getByRole('button', { name: 'List view' }).click();
 		const rows = page.locator('.list').getByRole('link');
-		await expect(rows).toHaveCount(3);
+		await expect(rows).toHaveCount(5);
 		for (const href of await rows.evaluateAll((els) => els.map((el) => el.getAttribute('href')))) {
 			expect(href).toMatch(/\?sort=oldest$/);
 		}
@@ -156,13 +162,14 @@ test.describe('art detail paging', () => {
 		await expect(page).toHaveURL(/\/gallery\/parent-piece\?sort=oldest$/);
 		await page.locator('a.variant-tile[href^="/gallery/variant-piece"]').click();
 		await expect(page).toHaveURL(/\/gallery\/variant-piece\?sort=oldest$/);
-		// Still the oldest-first grid, where the parent is the first card.
+		// Still the oldest-first grid, where the parent is the third card.
 		await expect(nextLink(page)).toHaveAccessibleName('Next: Ref Sheet');
-		await expect(prevLink(page)).toHaveCount(0);
+		await expect(prevLink(page)).toHaveAccessibleName('Previous: Caption Piece NSFW');
 	});
 
-	// SONA-257: under SFW only, Mature Ref Sheet is out of the grid, so Ref
-	// Sheet, the newest SFW piece, has no previous and pages on to Parent Piece.
+	// SONA-257: under SFW only, Mature Ref Sheet and Caption Piece NSFW are out
+	// of the grid, so Ref Sheet, the newest SFW piece, has no previous and pages
+	// on to Parent Piece, then Caption Piece SFW, the last SFW piece.
 	test('pages through the SFW-only grid and keeps ?rating=sfw', async ({ page }) => {
 		await open(page, '/gallery?rating=sfw');
 		await page.getByRole('link', { name: /Ref Sheet/ }).filter({ hasNotText: 'Mature' }).first().click();
@@ -175,11 +182,18 @@ test.describe('art detail paging', () => {
 		await expect(h1(page)).toHaveText('Parent Piece SFW');
 		await expect(page).toHaveURL(/\/gallery\/parent-piece\?rating=sfw$/);
 		await expect(prevLink(page)).toHaveAccessibleName('Previous: Ref Sheet');
+		await expect(nextLink(page)).toHaveAccessibleName('Next: Caption Piece SFW');
+
+		await page.keyboard.press('ArrowRight');
+		await expect(h1(page)).toHaveText('Caption Piece SFW');
+		await expect(page).toHaveURL(/\/gallery\/caption-piece-sfw\?rating=sfw$/);
+		await expect(prevLink(page)).toHaveAccessibleName('Previous: Parent Piece SFW');
 		await expect(nextLink(page)).toHaveCount(0);
 	});
 
 	// Under NSFW only, parent-piece's card is its NSFW variant, in the
-	// parent's place: after Mature Ref Sheet, newest first.
+	// parent's place: after Mature Ref Sheet and before Caption Piece NSFW,
+	// newest first.
 	test('pages through the NSFW-only grid onto a variant card, which has no strip of one', async ({ page }) => {
 		await open(page, '/gallery?rating=nsfw');
 		// A blurred card's first click reveals it, so follow its link directly.
@@ -188,7 +202,7 @@ test.describe('art detail paging', () => {
 		await open(page, '/gallery/variant-piece?rating=nsfw');
 		await expect(h1(page)).toHaveText('Variant Piece NSFW');
 		await expect(prevLink(page)).toHaveAccessibleName('Previous: Mature Ref Sheet');
-		await expect(nextLink(page)).toHaveCount(0);
+		await expect(nextLink(page)).toHaveAccessibleName('Next: Caption Piece NSFW');
 		// Its SFW parent is out of the NSFW-only strip, which leaves one version.
 		await expect(page.locator('a.variant-tile')).toHaveCount(0);
 
@@ -256,6 +270,11 @@ test.describe('art detail paging', () => {
 		}).toEqual(preload);
 
 		// The last piece has nothing ahead, so nothing is preloaded.
+		await nextLink(page).click();
+		await expect(h1(page)).toHaveText('Caption Piece NSFW');
+		await nextLink(page).click();
+		await expect(h1(page)).toHaveText('Caption Piece SFW');
+		await expect(nextLink(page)).toHaveCount(0);
 		await expect(preloads).toHaveCount(0);
 	});
 });

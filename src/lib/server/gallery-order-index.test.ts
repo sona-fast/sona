@@ -60,6 +60,18 @@ function plan(sqlite: Database.Database, sql: string, params: unknown[]): string
 
 const NSFW_ONLY = { search: '', tag: '', artist: '', character: '', rating: 'nsfw' as const };
 
+describe('migration 0034 images_nsfw_variant_parent_idx', () => {
+	// The deploy applies a migration and records it in separate calls, so a
+	// failed record re-applies the file next time. That must not fail the deploy.
+	it('applies again over a database that already has the index', () => {
+		const sqlite = migrated();
+		const migration = readFileSync(new URL('0034_images_nsfw_variant_parent_idx.sql', dir), 'utf8');
+		expect(() => sqlite.exec(migration)).not.toThrow();
+		const indexes = sqlite.prepare("PRAGMA index_list('images')").all() as { name: string }[];
+		expect(indexes.map((i) => i.name)).toContain(INDEX);
+	});
+});
+
 describe('NSFW only reads the partial variant index', () => {
 	it('lists an SFW piece by its NSFW variant without scanning images for variants', async () => {
 		const sqlite = migrated();

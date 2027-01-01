@@ -85,10 +85,11 @@ export const images = sqliteTable('images', {
 	// without this every lookup scans the whole images table.
 	index('images_artist_id_idx').on(table.artistId),
 	// The NSFW only Content filter (SONA-257) looks up each SFW piece's
-	// published NSFW variants. Partial, so it holds only those rows.
+	// published NSFW variants. Partial: it holds only published NSFW variants
+	// (rows with a parent), never top-level pieces or drafts.
 	index('images_nsfw_variant_parent_idx')
 		.on(table.parentImageId)
-		.where(sql`${table.published} = 1 AND ${table.nsfw} = 1`)
+		.where(sql`${table.published} = 1 AND ${table.nsfw} = 1 AND ${table.parentImageId} IS NOT NULL`)
 ]);
 
 export const siteSettings = sqliteTable('site_settings', {

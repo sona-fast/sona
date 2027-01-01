@@ -3,8 +3,8 @@
 --
 -- It switches the homepage to the passport layout, which is why it has its own
 -- server: on the shared one, every spec that visits / would see the passport.
--- The shared fixture already carries most of what the spec reads: three
--- published parent pieces by one artist (image 5 NSFW), six published VR
+-- The shared fixture already carries most of what the spec reads: five
+-- published parent pieces by one artist (images 5 and 11 NSFW), six published VR
 -- avatars, two social links, and one confirmed convention running today (so
 -- Here now leads). This overlay adds the data-page fields the fixture leaves
 -- blank, the passport picture's pool, and one row for each stamp shape the
@@ -35,7 +35,10 @@ INSERT OR REPLACE INTO images
 VALUES
   (6, 'E2E Daily Piece', 'e2e-daily-piece',
    '/e2e-avatar.svg', NULL, 900, 1200, 0, 1, 1, NULL, NULL, '2026-07-06T00:00:00.000Z');
-INSERT INTO image_characters (image_id, character_id) VALUES (6, 2), (3, 1), (1, 1), (1, 2);
+-- Image 12 (Caption Piece SFW, seed.sql) is the one other SFW top-level piece
+-- with no character, so it would enter the pool and make the day's picture
+-- depend on the date; Taro keeps it out.
+INSERT INTO image_characters (image_id, character_id) VALUES (6, 2), (3, 1), (1, 1), (1, 2), (12, 1);
 
 INSERT OR REPLACE INTO conventions (id, name, location, start_date, end_date, url, status, timezone, created_at)
 VALUES

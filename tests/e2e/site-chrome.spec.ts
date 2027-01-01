@@ -124,7 +124,9 @@ test('the last gallery card scrolls its focus ring clear of the wrapped bottom n
 	await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
 	await waitForNavHeight(page);
 	const cards = page.locator('.grid a.card');
-	await expectTabbedRingClearsNav(page, cards.nth((await cards.count()) - 2), cards.last());
+	// The card before the last is NSFW in the seed (caption-piece-nsfw), so the
+	// tab stop just before the last card is its reveal button.
+	await expectTabbedRingClearsNav(page, cards.nth((await cards.count()) - 2).locator('.nsfw-overlay'), cards.last());
 });
 
 // The same for the "made with" badge at the foot of the page, whose ring sits

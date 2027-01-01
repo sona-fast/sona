@@ -1,1 +1,1 @@
-CREATE INDEX `images_nsfw_variant_parent_idx` ON `images` (`parent_image_id`) WHERE "images"."published" = 1 AND "images"."nsfw" = 1;
+CREATE INDEX IF NOT EXISTS `images_nsfw_variant_parent_idx` ON `images` (`parent_image_id`) WHERE "images"."published" = 1 AND "images"."nsfw" = 1 AND "images"."parent_image_id" IS NOT NULL;

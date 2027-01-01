@@ -28,7 +28,8 @@ export function galleryConditions(f: GalleryFilters): SQL[] {
 	if (f.rating === 'nsfw') {
 		// Uncorrelated, so the list is built once per query, from the partial
 		// index images_nsfw_variant_parent_idx. Its WHERE must keep implying
-		// the index's (published = 1 AND nsfw = 1) for SQLite to use it.
+		// the index's (published = 1 AND nsfw = 1 AND parent_image_id IS NOT
+		// NULL) for SQLite to use it.
 		conditions.push(
 			sql`(${images.nsfw} = 1 OR ${images.id} IN (SELECT v.parent_image_id FROM images AS v WHERE v.parent_image_id IS NOT NULL AND v.published = 1 AND v.nsfw = 1))`
 		);
@@ -83,7 +84,14 @@ export async function cardVariants(
 			nsfw: images.nsfw
 		})
 		.from(images)
-		.where(and(inArray(images.parentImageId, parentIds), eq(images.published, true), eq(images.nsfw, true)))
+		// Literal terms, not bound parameters, so the query text itself implies
+		// the partial index images_nsfw_variant_parent_idx's WHERE.
+		.where(
+			and(
+				inArray(images.parentImageId, parentIds),
+				sql`${images.parentImageId} IS NOT NULL AND ${images.published} = 1 AND ${images.nsfw} = 1`
+			)
+		)
 		.orderBy(asc(images.id));
 	for (const { parentImageId, ...v } of variants) {
 		if (parentImageId !== null && !byParent.has(parentImageId)) byParent.set(parentImageId, v);

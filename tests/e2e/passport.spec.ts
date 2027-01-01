@@ -6,9 +6,9 @@ import { countViewTransitions, inPlaceState, markWindow } from './in-place';
 // The passport homepage (landingLayout = 'passport'), end to end. This file runs
 // under two projects, each on its own seeded server (see playwright.config.ts):
 //
-//   passport        the shared fixture plus fixtures/passport.sql: four
+//   passport        the shared fixture plus fixtures/passport.sql: six
 //                   published pieces by one artist, only one of them in the
-//                   picture pool (one NSFW, two tagged with a character who
+//                   picture pool (two NSFW, three tagged with a character who
 //                   is not the owner), six published VR avatars, two
 //                   socials, a confirmed convention running today and one
 //                   upcoming, one fursuit photo from a past event, and one
@@ -198,7 +198,7 @@ test.describe('populated passport', () => {
 
 		const site = stamps.getByRole('list', { name: 'On this site' });
 		await expect(site.getByRole('link')).toHaveCount(4);
-		await expect(site.getByRole('link', { name: 'Gallery, 4 pieces by 1 artist' })).toHaveAttribute('href', '/gallery');
+		await expect(site.getByRole('link', { name: 'Gallery, 6 pieces by 1 artist' })).toHaveAttribute('href', '/gallery');
 		const fursuit = site.getByRole('link', { name: 'Fursuit photos, 2 photos by 1 photographer' });
 		await expect(fursuit).toHaveAttribute('href', '/gallery?view=fursuit');
 		await expect(fursuit).toHaveClass(/stamp--rect/);
@@ -247,7 +247,7 @@ test.describe('populated passport', () => {
 
 		const stamps = page.getByRole('region', { name: '査証', exact: true });
 		await expect(
-			stamps.getByRole('link', { name: 'ギャラリー、作品 4点、アーティスト 1人', exact: true })
+			stamps.getByRole('link', { name: 'ギャラリー、作品 6点、アーティスト 1人', exact: true })
 		).toHaveAttribute('href', '/gallery');
 		const next = stamps.locator('a.stamp--next');
 		await expect(next).toHaveAccessibleName(/^次回：E2E Next Con、\d{4}年\d{1,2}月$/);
