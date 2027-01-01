@@ -289,10 +289,13 @@
 	let refurrerKeepButton = $state<HTMLButtonElement | null>(null);
 	let refurrerRemoveButton = $state<HTMLButtonElement | null>(null);
 	let refurrerKeyInput = $state<HTMLInputElement | null>(null);
-	const refurrerKeyTail = $derived(data.refurrerKeyRecord?.replace(/^.*•/, '') ?? '');
+	// Saving or removing the key sets this alone: reloading the settings would put every
+	// unsaved field on the page back to its saved value. A reload still sets it.
+	let refurrerKey = $derived({ record: data.refurrerKeyRecord, refusedAt: data.refurrerKeyRefusedAt });
+	const refurrerKeyTail = $derived(refurrerKey.record?.replace(/^.*•/, '') ?? '');
 	// Shown with the lookup on, which is the only thing that uses the key. A key
 	// saved before the lookup was turned off can still be removed.
-	const refurrerShown = $derived(data.fuzzysearchKeySet || !!data.refurrerKeyRecord);
+	const refurrerShown = $derived(data.fuzzysearchKeySet || !!refurrerKey.record);
 
 	// Localized "in early access right now" list, joined for the status line. Empty
 	// until a pilot feature is registered, in which case the "nothing" line shows.
@@ -1817,32 +1820,35 @@
 	     the section is the FuzzySearch key's. -->
 	{#if refurrerShown}
 		<div class="refurrer-key">
-			{#if data.refurrerKeyRecord}
-				{#if data.refurrerKeyRefusedAt}
+			{#if refurrerKey.record}
+				{#if refurrerKey.refusedAt}
 					<div class="key-eyebrow refused">{m.admin_settings_lookup_refused_eyebrow()}</div>
-					<p class="lapsed-line">{m.admin_settings_refurrer_refused_line({ date: data.refurrerKeyRefusedAt })}</p>
+					<p class="lapsed-line">{m.admin_settings_refurrer_refused_line({ date: refurrerKey.refusedAt })}</p>
 				{/if}
 				<dl class="key-dl">
 					<dt class="refurrer-key-label">
-						{data.refurrerKeyRefusedAt ? m.admin_settings_lookup_refused_key_label() : m.admin_settings_refurrer_key_label()}
+						{refurrerKey.refusedAt ? m.admin_settings_lookup_refused_key_label() : m.admin_settings_refurrer_key_label()}
 					</dt>
 					<dd class="key-record">
-						<span aria-hidden="true">{data.refurrerKeyRecord}</span>
+						<span aria-hidden="true">{refurrerKey.record}</span>
 						<span class="sr-only">{m.admin_settings_lookup_key_ending({ tail: refurrerKeyTail })}</span>
 					</dd>
 				</dl>
-				{#if !data.refurrerKeyRefusedAt}
+				{#if !refurrerKey.refusedAt}
 					<p class="status-line replace-line">{m.admin_settings_lookup_replace()}</p>
 				{/if}
 			{/if}
 
-			{#if !data.refurrerKeyRecord || data.refurrerKeyRefusedAt}
+			{#if !refurrerKey.record || refurrerKey.refusedAt}
 				<form class="save-form" method="POST" action="?/saveRefurrerKey" use:enhance={({ cancel }) => {
 					if (savingRefurrerKey) return cancel();
 					savingRefurrerKey = true;
 					return async ({ result, update }) => {
-						await update({ reset: false });
+						await update({ reset: false, invalidateAll: false });
 						savingRefurrerKey = false;
+						if (result.type === 'success') {
+							refurrerKey = { record: (result.data?.refurrerKeyRecord as string | undefined) ?? null, refusedAt: null };
+						}
 						await tick();
 						if (result.type === 'success') {
 							toast.success(m.admin_settings_lookup_saved());
@@ -1854,7 +1860,7 @@
 						}
 					};
 				}}>
-					<label for="refurrer-key">{data.refurrerKeyRefusedAt ? m.admin_settings_refurrer_new_key_label() : m.admin_settings_refurrer_key_label()}</label>
+					<label for="refurrer-key">{refurrerKey.refusedAt ? m.admin_settings_refurrer_new_key_label() : m.admin_settings_refurrer_key_label()}</label>
 					<input
 						type="password"
 						class="input"
@@ -1878,7 +1884,7 @@
 				</form>
 			{/if}
 
-			{#if data.refurrerKeyRecord}
+			{#if refurrerKey.record}
 				{#if confirmingRefurrerRemove}
 					<div class="remove-confirm">
 						<p id="refurrer-remove-confirm">{m.admin_settings_refurrer_confirm()}</p>
@@ -1887,9 +1893,10 @@
 								if (removingRefurrerKey) return cancel();
 								removingRefurrerKey = true;
 								return async ({ result, update }) => {
-									await update({ reset: false });
+									await update({ reset: false, invalidateAll: false });
 									removingRefurrerKey = false;
 									if (result.type === 'success') {
+										refurrerKey = { record: null, refusedAt: null };
 										confirmingRefurrerRemove = false;
 										toast.success(m.admin_settings_lookup_removed());
 										await tick();

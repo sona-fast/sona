@@ -95,6 +95,13 @@
 		data.artists.map((a) => ({ id: a.id, name: a.name }))
 	);
 	let selectedArtistId = $state<string | number>(prefill?.artistId ?? '');
+	// Each change to the artist, so an import that saved meanwhile can tell the page
+	// moved on, even when it came back to the same one.
+	let artistChanges = 0;
+	$effect.pre(() => {
+		void selectedArtistId;
+		artistChanges++;
+	});
 	let showNewArtist = $state(false);
 	let saving = $state(false);
 	// A save asks first when another piece already uses its source link
@@ -1559,7 +1566,7 @@
 		const result = tile?.lookup;
 		if (!tile || result?.kind !== 'results') return false;
 		const key = tile.key;
-		const held = selectedArtistId;
+		const changes = artistChanges;
 		const artist = await importRegistryArtist(candidate);
 		if (!artist) return false;
 		listArtist(artist);
@@ -1570,7 +1577,7 @@
 		const now = live?.lookup.kind === 'results' ? live.lookup.data : null;
 		const current = now?.matches === result.data.matches;
 		if (live && now && current) replaceResult(live, withCreatedArtist(now, artist, '', !answeredByAccount(result.data)));
-		if (current && isParent(key) && selectedArtistId === held) useLookupArtist({ id: artist.id, name: artist.name });
+		if (current && isParent(key) && artistChanges === changes) useLookupArtist({ id: artist.id, name: artist.name });
 		return true;
 	}
 

@@ -870,7 +870,8 @@ export const actions = {
 		if (!isRefurrerKeyShape(key)) return fail(400, { refurrerKeyError: 'invalid' });
 		await setRawSetting(db, REFURRER_API_KEY_SETTING, key);
 		await setRawSetting(db, REFURRER_KEY_REFUSED_SETTING, '');
-		return { refurrerKeySaved: true };
+		// The mask, so the page can show the key without reloading every setting.
+		return { refurrerKeySaved: true, refurrerKeyRecord: refurrerKeyDisplayRecord(key) };
 	},
 
 	removeRefurrerKey: async ({ platform }) => {

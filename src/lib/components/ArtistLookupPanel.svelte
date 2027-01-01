@@ -386,10 +386,12 @@
 	// The result each request is out for, not a flag: the panel can move on to
 	// another file's result, which has nothing running.
 	let asking = $state.raw<LookupResponse | null>(null);
-	let importing = $state.raw<LookupResponse | null>(null);
-	let importFailed = $state.raw<LookupResponse | null>(null);
+	// An import by the matches of the result it is for: the answer to Try again
+	// replaces the result, and the save it sent is still running.
+	let importing = $state.raw<LookupResponse['matches'] | null>(null);
+	let importFailed = $state.raw<LookupResponse['matches'] | null>(null);
 	const isAsking = $derived(!!data && asking === data);
-	const isImporting = $derived(!!data && importing === data);
+	const isImporting = $derived(!!data && importing === data.matches);
 
 	// The answer to who drew the post swaps buttons in where Close or Try again
 	// stood, so a click already on its way there could save an artist. For this long
@@ -446,7 +448,7 @@
 	}
 
 	async function importArtist(artist: RegistryCandidate) {
-		const from = data;
+		const from = data?.matches;
 		if (!from || importing === from) return;
 		importing = from;
 		importFailed = null;
@@ -457,6 +459,8 @@
 	}
 
 	async function useChoice() {
+		// Nothing else in the list goes through while a pick is saving.
+		if (isImporting) return;
 		if (pickedChoice?.kind === 'registry') await importArtist(pickedChoice.artist);
 		else if (pickedSaved) {
 			onuseartist({ id: pickedSaved.id, name: pickedSaved.name });
@@ -924,7 +928,7 @@
 								>
 							</p>
 						{/each}
-						{#if importFailed === data}
+						{#if importFailed === data?.matches}
 							<p class="lookup-status lookup-warn">{m.admin_lookup_identity_import_failed()}</p>
 						{/if}
 					{:else if outcome === 'existing'}

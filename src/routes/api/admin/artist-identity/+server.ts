@@ -40,8 +40,11 @@ import type { RequestHandler } from './$types';
 const SITES: readonly LookupSite[] = ['FurAffinity', 'Weasyl', 'e621', 'Twitter', 'Bluesky'];
 const MAX_HANDLES = 20;
 const MAX_HANDLE_LENGTH = 253;
-/** For the last registry search. The first may take the registry client's 5 s and
- * ReFurrer its own 5 s, and the panel stops waiting for this endpoint at 15 s. */
+/** For the first registry searches, through reading their answers: the registry
+ * client's 5 s covers only the wait for the headers. */
+const FIRST_SEARCH_MS = 5000;
+/** For the last registry search. The first may take 5 s and ReFurrer its own 5 s,
+ * and the panel stops waiting for this endpoint at 15 s. */
 const PERSON_SEARCH_MS = 3000;
 
 function parseRequest(raw: unknown): { post: IdentityRequest; postId: string } | null {
@@ -117,9 +120,16 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	};
 
 	const { links, names } = registryQueries(post);
+	// A registry that stalls partway through an answer counts as failed, so ReFurrer
+	// is still asked.
+	const firstSearch = async (params: Array<{ handle: string } | { q: string }>) => {
+		const hits = await withTimeout(search(params, onFail), FIRST_SEARCH_MS, null);
+		if (!hits) onFail();
+		return hits ?? [];
+	};
 	const [byLink, byName] = await Promise.all([
-		search(links.map((handle) => ({ handle })), onFail),
-		search(names.map((q) => ({ q })), onFail)
+		firstSearch(links.map((handle) => ({ handle }))),
+		firstSearch(names.map((q) => ({ q })))
 	]);
 	const { match, candidates } = sortRegistryHits(post, byLink, byName);
 

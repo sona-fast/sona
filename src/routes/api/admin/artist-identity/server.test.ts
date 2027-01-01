@@ -271,6 +271,24 @@ describe('POST /api/admin/artist-identity', () => {
 		}
 	});
 
+	it('asks ReFurrer when the first registry search stalls partway through its answer', async () => {
+		await saveKey();
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+		try {
+			// The headers arrive, and the body never ends.
+			registry = (url) => (url.searchParams.has('handle') ? new Response(new ReadableStream()) : ok({ artists: [] }));
+			const pending = answer(faPost, withRegistry);
+			await vi.waitFor(() => expect(asked(REGISTRY).length).toBeGreaterThan(0));
+			await vi.advanceTimersByTimeAsync(5000);
+			await vi.waitFor(() => expect(asked('https://refurrer.com').length).toBeGreaterThan(0));
+			await vi.advanceTimersByTimeAsync(3000);
+			expect(await pending).toMatchObject({ finding: { kind: 'new' }, registry: 'failed', refurrer: 'answered' });
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it('never sends the owner\'s own post to ReFurrer', async () => {
 		await saveKey();
 		const body = { ...bskyPost, handles: ['thistle.example'], creditedDids: [OTHER_DID] };

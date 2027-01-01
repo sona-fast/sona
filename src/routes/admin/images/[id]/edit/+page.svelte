@@ -135,6 +135,14 @@
 	// Number, not a string: the option values are numbers and the select binding
 	// compares with Object.is.
 	let selectedArtistId = $state<string | number>(untrack(() => data.image.artistId ?? ''));
+	// Each change to the artist, so an import that saved meanwhile can tell the page
+	// moved on, even when it came back to the same one.
+	let artistChanges = 0;
+	$effect.pre(() => {
+		void selectedArtistId;
+		void artistMode;
+		artistChanges++;
+	});
 	// An artist the lookup names can be one created in another tab since this
 	// page loaded, with no option in the select. They are appended here so "Use
 	// {name}" has something to select — `data.artists` is left untouched, the
@@ -603,8 +611,7 @@
 	async function importArtist(candidate: RegistryCandidate): Promise<boolean> {
 		const result = lookup;
 		if (result.kind !== 'results') return false;
-		const held = selectedArtistId;
-		const mode = artistMode;
+		const changes = artistChanges;
 		const artist = await importRegistryArtist(candidate);
 		if (!artist) return false;
 		listArtist(artist);
@@ -614,7 +621,7 @@
 		const now = lookup.kind === 'results' ? lookup.data : null;
 		const current = now?.matches === result.data.matches;
 		if (now && current) lookup = { ...result, data: withCreatedArtist(now, artist, '', !answeredByAccount(result.data)) };
-		if (current && selectedArtistId === held && artistMode === mode) {
+		if (current && artistChanges === changes) {
 			useLookupArtist({ id: artist.id, name: artist.name });
 		}
 		return true;

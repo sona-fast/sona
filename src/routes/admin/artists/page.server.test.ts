@@ -916,6 +916,43 @@ describe('update action — the ReFurrer person of an artist who becomes somebod
 		expect(await edit({ ...links, blueskyUrl: did }, { ...typed, bluesky: `${did}/` })).toEqual(kept);
 	});
 
+	// An artist whose only link is on one of these sites is known by it as much as by
+	// the three above.
+	const others = {
+		deviantart: ['deviantArtUrl', 'https://www.deviantart.com/inkfox'],
+		patreon: ['patreonUrl', 'https://www.patreon.com/inkfox'],
+		instagram: ['instagramUrl', 'https://www.instagram.com/inkfox']
+	} as const;
+	it.each(Object.keys(others) as (keyof typeof others)[])(
+		'forgets it when the %s link goes to somebody else or goes',
+		async (field) => {
+			const [key, url] = others[field];
+			expect(await edit({ [key]: url }, { [field]: 'thistle' })).toEqual(cleared);
+			expect(await edit({ [key]: url }, { [field]: '' })).toEqual(cleared);
+			expect(await edit({ ...links, [key]: url }, { ...typed, [field]: 'thistle' })).toEqual(cleared);
+		}
+	);
+
+	it.each([
+		['DeviantArt, as a subdomain', { deviantArtUrl: others.deviantart[1] }, { deviantart: 'https://InkFox.deviantart.com/' }],
+		['DeviantArt, from a subdomain', { deviantArtUrl: 'https://inkfox.deviantart.com/' }, { deviantart: '@inkfox' }],
+		['Patreon, as a /c/ link', { patreonUrl: others.patreon[1] }, { patreon: 'https://patreon.com/c/InkFox' }],
+		['Patreon, by number', { patreonUrl: 'https://www.patreon.com/user?u=1' }, { patreon: 'https://www.patreon.com/user?u=1' }],
+		['Instagram, with an @', { instagramUrl: others.instagram[1] }, { instagram: '@InkFox' }]
+	])('keeps it when the link of the same account on %s is written another way', async (_, stored, fields) => {
+		expect(await edit(stored, fields)).toEqual(kept);
+	});
+
+	it.each([
+		['a Patreon link by number', { patreonUrl: 'https://www.patreon.com/user?u=1' }, { patreon: 'https://www.patreon.com/user?u=2' }],
+		['a Patreon join link by number', { patreonUrl: 'https://www.patreon.com/bePatron?u=1' }, { patreon: 'https://www.patreon.com/bePatron?u=2' }],
+		['a link to a Patreon post', { patreonUrl: 'https://www.patreon.com/posts/inkfox-sketch-1' }, { patreon: 'https://www.patreon.com/posts/thistle-sketch-2' }],
+		['a DeviantArt subdomain link', { deviantArtUrl: 'https://inkfox.deviantart.com/' }, { deviantart: 'https://thistle.deviantart.com/' }],
+		['an Instagram link with an underscore', { instagramUrl: others.instagram[1] }, { instagram: 'ink_fox' }]
+	])('forgets it when %s goes to another account', async (_, stored, fields) => {
+		expect(await edit(stored, fields)).toEqual(cleared);
+	});
+
 	it('forgets it when a Twitter link gains an underscore, which is another account there', async () => {
 		expect(await edit(links, { ...typed, twitter: 'ink_fox' })).toEqual(cleared);
 	});

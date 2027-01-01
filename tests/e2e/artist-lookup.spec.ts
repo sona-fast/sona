@@ -7526,7 +7526,11 @@ test.describe('with a key saved', () => {
 			await expect.poll(() => asked).toBe(2);
 			await act(page, 'Add Inkfox as a new artist');
 			await expect(dialog(page)).toBeVisible();
+			const landed = page.waitForResponse('**/api/admin/artist-identity');
 			answer();
+			await (await landed).finished();
+			// Only the second answer takes Try again away: the first had a registry that failed.
+			await expect(panel(page).locator('button', { hasText: 'Try again' })).toHaveCount(0);
 			await expect(warning(page)).toHaveCount(0);
 			await dialog(page).getByRole('button', { name: 'Create Artist' }).click();
 			await expect(outcomeLine(page)).toHaveText('Inkfox is saved to your artist list and set as the artist.');
@@ -7553,7 +7557,9 @@ test.describe('with a key saved', () => {
 					const body = identityBody({ kind: 'choose', why: 'mismatch', choices }, { registry: 'failed' });
 					return route.fulfill({ json: body });
 				});
+				let saves = 0;
 				await page.route('**/api/artists', async (route) => {
+					saves++;
 					await until();
 					return route.fulfill({ json: { id: 9001, name: 'Inkfox', status: 'created', hasTelegram: false } });
 				});
@@ -7564,11 +7570,51 @@ test.describe('with a key saved', () => {
 				await expect.poll(() => release.length).toBe(1);
 				await act(page, 'Use selected artist');
 				await expect.poll(() => release.length).toBe(2);
+				const landed = page.waitForResponse('**/api/admin/artist-identity');
 				release[0]();
-				await expect(button(page, 'Try again')).toBeVisible();
+				await (await landed).finished();
+				// Try again stands while it asks too: its answer is in once it can be pressed.
+				await expect(button(page, 'Try again')).toHaveAttribute('aria-disabled', 'false');
+				// The answer doesn't end the save, so picking again doesn't start another.
+				await panel(page).getByRole('radio').first().check();
+				await act(page, 'Importing…');
 				release[1]();
 				await expect(button(page, 'Using Inkfox')).toBeVisible();
 				await expect(artistSelect(page)).toHaveValue('9001');
+				expect(saves).toBe(1);
+			});
+
+			test(`${where} page: an import that fails after the answer to Try again says so`, async ({ page }) => {
+				await stubLookup(page, strangerBody('inkfoxart'));
+				const artist = registryArtist('Inkfox', 'inkfox');
+				const choices = [
+					{ kind: 'registry', artist },
+					{ kind: 'person', person: INKFOX }
+				];
+				const release: (() => void)[] = [];
+				const until = () => new Promise<void>((resolve) => release.push(resolve));
+				let asked = 0;
+				await page.route('**/api/admin/artist-identity', async (route) => {
+					if (++asked === 2) await until();
+					const body = identityBody({ kind: 'choose', why: 'mismatch', choices }, { registry: 'failed' });
+					return route.fulfill({ json: body });
+				});
+				await page.route('**/api/artists', async (route) => {
+					await until();
+					return route.fulfill({ status: 500, json: { error: 'down' } });
+				});
+				await open(page);
+				await lookUp(page);
+				await panel(page).getByRole('radio').first().check();
+				await act(page, 'Try again');
+				await expect.poll(() => release.length).toBe(1);
+				await act(page, 'Use selected artist');
+				await expect.poll(() => release.length).toBe(2);
+				const landed = page.waitForResponse('**/api/admin/artist-identity');
+				release[0]();
+				await (await landed).finished();
+				release[1]();
+				await expect(panel(page).getByText("Sona couldn't import this artist. Try again.")).toBeVisible();
 			});
 		}
 
@@ -8278,6 +8324,37 @@ test.describe('with a key saved', () => {
 				release();
 				await expect(artistSelect(page).locator('option', { hasText: 'Maincat' })).toHaveCount(1);
 				await expect(artistSelect(page)).toHaveValue('1');
+			});
+
+			test(`${where} page: an artist picked and put back while an import saves is kept`, async ({ page }) => {
+				await stubLookup(page, byAfterdark);
+				await stubIdentity(page, importStates[0].body);
+				const release = await holdSave(page);
+				await open(page);
+				const before = await artistSelect(page).inputValue();
+				await lookUp(page);
+				await save(page);
+				await expect(button(page, 'Importing…')).toBeVisible();
+				await artistSelect(page).selectOption(before === '1' ? '' : '1');
+				await artistSelect(page).selectOption(before);
+				release();
+				await expect(artistSelect(page).locator('option', { hasText: 'Maincat' })).toHaveCount(1);
+				await expect(artistSelect(page)).toHaveValue(before);
+			});
+
+			test(`${where} page: another pick in "Which one?" waits for the import that is saving`, async ({ page }) => {
+				await stubLookup(page, byAfterdark);
+				await stubIdentity(page, importStates[1].body);
+				const release = await holdSave(page);
+				await open(page);
+				await lookUp(page);
+				await save(page);
+				await expect(button(page, 'Importing…')).toBeVisible();
+				await panel(page).getByRole('radio', { name: /^Inkfox/ }).check();
+				await act(page, 'Importing…');
+				release();
+				await expect(artistSelect(page)).toHaveValue('9001');
+				await expect(page.getByRole('dialog', { name: 'New Artist' })).toHaveCount(0);
 			});
 		}
 

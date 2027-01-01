@@ -2516,8 +2516,11 @@ describe('settings — ReFurrer key', () => {
 	it('saves a key, trimmed, and clears the refusal of the last one', async () => {
 		const { db, platform } = makeLoadDb();
 		await setRawSetting(db, REFURRER_KEY_REFUSED_SETTING, '2026-12-01T00:00:00.000Z');
-		expect(await save(platform, `  ${KEY}\n`)).toEqual({ refurrerKeySaved: true });
+		const saved = await save(platform, `  ${KEY}\n`);
 		expect(await getRawSetting(db, REFURRER_API_KEY_SETTING)).toBe(KEY);
+		// The page shows the new key from this, without reloading the settings.
+		expect(saved).toEqual({ refurrerKeySaved: true, refurrerKeyRecord: (await loaded(platform)).refurrerKeyRecord });
+		expect(JSON.stringify(saved)).not.toContain('invented');
 		expect((await loaded(platform)).refurrerKeyRefusedAt).toBeNull();
 	});
 

@@ -324,10 +324,17 @@ test.describe('admin settings artist lookup key', () => {
 		await expect(field).toBeFocused();
 		await shoot('refurrer-key-invalid');
 
+		// An edit on another tab that isn't saved yet outlasts saving and removing the key.
+		const siteName = page.locator('input[name="siteName"]');
+		await page.getByRole('tab', { name: 'Site', exact: true }).click();
+		await siteName.fill('Thistle draft');
+		await openConnectionsTab(page, section(page));
+
 		await field.fill('rfr_e2e0000invented7m2x');
 		await save.click();
 		await expect(refurrer.locator('.key-record')).toContainText('rfr_••••••••7m2x');
 		await expect(remove).toBeFocused();
+		await expect(siteName).toHaveValue('Thistle draft');
 		await expect(section(page)).not.toContainText('invented');
 		await shoot('refurrer-key-connected');
 		await page.setViewportSize({ width: 390, height: 844 });
@@ -342,6 +349,12 @@ test.describe('admin settings artist lookup key', () => {
 		await expect(field).toBeFocused();
 		await expect(field).toHaveValue('');
 		await expect(removeButton(page)).toBeVisible();
+		await expect(siteName).toHaveValue('Thistle draft');
+		// And a reload shows what was saved: no key.
+		await page.reload();
+		await openConnectionsTab(page, section(page));
+		await expect(refurrer.locator('.key-record')).toHaveCount(0);
+		await expect(field).toBeVisible();
 
 		await removeButton(page).click();
 		await confirmRemoval(page);

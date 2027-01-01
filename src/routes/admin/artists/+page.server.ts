@@ -267,7 +267,9 @@ export const actions = {
 				twitterUrl: artists.twitterUrl,
 				blueskyUrl: artists.blueskyUrl,
 				furAffinityUrl: artists.furAffinityUrl,
+				deviantArtUrl: artists.deviantArtUrl,
 				patreonUrl: artists.patreonUrl,
+				instagramUrl: artists.instagramUrl,
 				globalId: artists.globalId,
 				storedPrivate: artists.ledgerPrivate,
 				hasPublicWork: sql<number>`${artistShownPublicly(artists.id)}`
@@ -320,17 +322,19 @@ export const actions = {
 				normalizeSocialUrl('bluesky', existing?.blueskyUrl) || null,
 				normalizeSocialUrl('twitter', existing?.twitterUrl) || null
 			);
-		// The links that say who the artist is. A row whose stored one now goes to
-		// another account, or is gone, is somebody else. Without any, the name is all
-		// there was. Filling an empty one changes nothing.
-		const links = { furAffinityUrl, blueskyUrl, twitterUrl };
-		const held = (['furAffinityUrl', 'blueskyUrl', 'twitterUrl'] as const).filter((key) => existing?.[key]);
+		// The links that say who the artist is: each profile site but Telegram. A row
+		// whose stored one now goes to another account, or is gone, is somebody else.
+		// Without any, the name is all there was. Filling an empty one changes nothing.
+		const links = { furAffinityUrl, blueskyUrl, twitterUrl, deviantArtUrl, patreonUrl, instagramUrl };
+		const held = (Object.keys(links) as (keyof typeof links)[]).filter((key) => existing?.[key]);
 		const sameAccount = (key: (typeof held)[number]) => {
 			if (links[key] === existing![key]) return true;
 			const platform = SOCIAL_KEY_TO_PLATFORM[key];
 			// The handle, not the link: a link on sfw.furaffinity.net would be read as its host.
-			const typed = socialHandle(platform, links[key]) ?? '';
-			return findLocalArtistsByHandle([{ [key]: existing![key] }], platform, [typed]).length > 0;
+			// Each way round, because only a stored link is read on a DeviantArt subdomain.
+			const holds = (link: string | null, other: string | null) =>
+				findLocalArtistsByHandle([{ [key]: link }], platform, [socialHandle(platform, other) ?? '']).length > 0;
+			return holds(existing![key], links[key]) || holds(links[key], existing![key]);
 		};
 		const personChanged = held.length
 			? !held.every(sameAccount)
