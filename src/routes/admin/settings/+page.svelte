@@ -252,6 +252,50 @@
 	// editable from the browser. Named once so the three blocks below cannot
 	// drift apart one guard at a time.
 	const fuzzysearchKeyEditable = $derived(!data.fuzzysearchKeyFromEnv);
+	/** Where and when either key's removal confirmation was opened. */
+	function noteRemoveOpened(event: MouseEvent) {
+		fuzzysearchRemoveOpenedAt = performance.now();
+		fuzzysearchRemoveOpenedX = event.clientX;
+		fuzzysearchRemoveOpenedY = event.clientY;
+	}
+	function blockReflexRemove(event: MouseEvent) {
+		// Pointer only, and only the reflex. The section is last on the tab,
+		// so focusing Keep scrolls the page up under a stationary pointer and
+		// this button can land on the pixel Remove key was just clicked; a
+		// click that soon after the panel opened AND that near where the
+		// pointer already was is a reflex, not a decision. A click elsewhere
+		// on the button means the pointer moved, so it goes through at once.
+		// A keyboard activation carries detail 0 and cannot hit that hazard,
+		// so Enter straight after Shift+Tab still removes the key.
+		// A finger is not a mouse: an impatient second tap lands a couple of
+		// dozen pixels off the first, so a coarse pointer gets a wider box,
+		// and a browser without matchMedia is treated as coarse.
+		const reflexPx =
+			(window.matchMedia?.('(pointer: coarse)').matches ?? true)
+				? FUZZYSEARCH_REMOVE_REFLEX_COARSE_PX
+				: FUZZYSEARCH_REMOVE_REFLEX_PX;
+		if (
+			event.detail > 0 &&
+			performance.now() - fuzzysearchRemoveOpenedAt < FUZZYSEARCH_REMOVE_REFLEX_MS &&
+			Math.abs(event.clientX - fuzzysearchRemoveOpenedX) <= reflexPx &&
+			Math.abs(event.clientY - fuzzysearchRemoveOpenedY) <= reflexPx
+		)
+			event.preventDefault();
+	}
+	// The ReFurrer key (SONA-244), in the same states less the deploy secret.
+	let savingRefurrerKey = $state(false);
+	let removingRefurrerKey = $state(false);
+	let confirmingRefurrerRemove = $state(false);
+	let refurrerKeepButton = $state<HTMLButtonElement | null>(null);
+	let refurrerRemoveButton = $state<HTMLButtonElement | null>(null);
+	let refurrerKeyInput = $state<HTMLInputElement | null>(null);
+	// Saving or removing the key sets this alone: reloading the settings would put every
+	// unsaved field on the page back to its saved value. A reload still sets it.
+	let refurrerKey = $derived({ record: data.refurrerKeyRecord, refusedAt: data.refurrerKeyRefusedAt });
+	const refurrerKeyTail = $derived(refurrerKey.record?.replace(/^.*•/, '') ?? '');
+	// Shown with the lookup on, which is the only thing that uses the key. A key
+	// saved before the lookup was turned off can still be removed.
+	const refurrerShown = $derived(data.fuzzysearchKeySet || !!refurrerKey.record);
 
 	// Localized "in early access right now" list, joined for the status line. Empty
 	// until a pilot feature is registered, in which case the "nothing" line shows.
@@ -1472,7 +1516,7 @@
 	     the in-flight state gets its own live region here, mounted for the life of
 	     the section (StickerPackForm's pattern). The outcome is the Toaster's. -->
 	<span class="sr-only" role="status">
-		{#if savingFuzzysearchKey}{m.admin_saving()}{:else if removingFuzzysearchKey}{m.admin_settings_lookup_removing()}{/if}
+		{#if savingFuzzysearchKey || savingRefurrerKey}{m.admin_saving()}{:else if removingFuzzysearchKey || removingRefurrerKey}{m.admin_settings_lookup_removing()}{/if}
 	</span>
 	{#if fuzzysearchKeyRefusedAt}
 		<div class="key-eyebrow refused">{m.admin_settings_lookup_refused_eyebrow()}</div>
@@ -1603,30 +1647,7 @@
 							class="btn btn-destructive"
 							aria-busy={removingFuzzysearchKey}
 							aria-describedby="fuzzysearch-remove-confirm"
-							onclick={(event) => {
-								// Pointer only, and only the reflex. The section is last on the tab,
-								// so focusing Keep scrolls the page up under a stationary pointer and
-								// this button can land on the pixel Remove key was just clicked; a
-								// click that soon after the panel opened AND that near where the
-								// pointer already was is a reflex, not a decision. A click elsewhere
-								// on the button means the pointer moved, so it goes through at once.
-								// A keyboard activation carries detail 0 and cannot hit that hazard,
-								// so Enter straight after Shift+Tab still removes the key.
-								// A finger is not a mouse: an impatient second tap lands a couple of
-								// dozen pixels off the first, so a coarse pointer gets a wider box,
-								// and a browser without matchMedia is treated as coarse.
-								const reflexPx =
-									(window.matchMedia?.('(pointer: coarse)').matches ?? true)
-										? FUZZYSEARCH_REMOVE_REFLEX_COARSE_PX
-										: FUZZYSEARCH_REMOVE_REFLEX_PX;
-								if (
-									event.detail > 0 &&
-									performance.now() - fuzzysearchRemoveOpenedAt < FUZZYSEARCH_REMOVE_REFLEX_MS &&
-									Math.abs(event.clientX - fuzzysearchRemoveOpenedX) <= reflexPx &&
-									Math.abs(event.clientY - fuzzysearchRemoveOpenedY) <= reflexPx
-								)
-									event.preventDefault();
-							}}
+							onclick={blockReflexRemove}
 						>
 							{removingFuzzysearchKey
 								? m.admin_settings_lookup_removing()
@@ -1651,11 +1672,10 @@
 				<button
 					type="button"
 					class="btn btn-outline btn-remove"
+					aria-label={m.admin_settings_refurrer_remove_fuzzysearch_label()}
 					bind:this={fuzzysearchRemoveButton}
 					onclick={(event) => {
-						fuzzysearchRemoveOpenedAt = performance.now();
-						fuzzysearchRemoveOpenedX = event.clientX;
-						fuzzysearchRemoveOpenedY = event.clientY;
+						noteRemoveOpened(event);
 						confirmingFuzzysearchRemove = true;
 					}}
 				>
@@ -1791,6 +1811,150 @@
 				</form>
 			{:else}
 				<p class="hint">{m.admin_settings_lookup_accounts_full()}</p>
+			{/if}
+		</div>
+	{/if}
+
+	<!-- The ReFurrer key (SONA-244): optional, and asked only after the shared
+	     registry. It has its own refused line, because the eyebrow at the top of
+	     the section is the FuzzySearch key's. -->
+	{#if refurrerShown}
+		<div class="refurrer-key">
+			{#if refurrerKey.record}
+				{#if refurrerKey.refusedAt}
+					<div class="key-eyebrow refused">{m.admin_settings_lookup_refused_eyebrow()}</div>
+					<p class="lapsed-line">{m.admin_settings_refurrer_refused_line({ date: refurrerKey.refusedAt })}</p>
+				{/if}
+				<dl class="key-dl">
+					<dt class="refurrer-key-label">
+						{refurrerKey.refusedAt ? m.admin_settings_lookup_refused_key_label() : m.admin_settings_refurrer_key_label()}
+					</dt>
+					<dd class="key-record">
+						<span aria-hidden="true">{refurrerKey.record}</span>
+						<span class="sr-only">{m.admin_settings_lookup_key_ending({ tail: refurrerKeyTail })}</span>
+					</dd>
+				</dl>
+				{#if !refurrerKey.refusedAt}
+					<p class="status-line replace-line">{m.admin_settings_lookup_replace()}</p>
+				{/if}
+			{/if}
+
+			{#if !refurrerKey.record || refurrerKey.refusedAt}
+				<form class="save-form" method="POST" action="?tab=connections&/saveRefurrerKey" use:enhance={({ cancel }) => {
+					// One of the two at a time: an answer that lands after the other's would
+					// show a key that isn't the stored one.
+					if (savingRefurrerKey || removingRefurrerKey) return cancel();
+					savingRefurrerKey = true;
+					return async ({ result, update }) => {
+						await update({ reset: false, invalidateAll: false });
+						savingRefurrerKey = false;
+						if (result.type === 'success') {
+							refurrerKey = { record: (result.data?.refurrerKeyRecord as string | undefined) ?? null, refusedAt: null };
+							// A removal question opened on the refused key would now be about this one.
+							confirmingRefurrerRemove = false;
+						}
+						await tick();
+						if (result.type === 'success') {
+							toast.success(m.admin_settings_lookup_saved());
+							// The form is gone; land on the button that replaced it.
+							refurrerRemoveButton?.focus();
+						} else {
+							if (result.type === 'error') toast.error(m.admin_something_wrong());
+							refurrerKeyInput?.focus();
+						}
+					};
+				}}>
+					<label for="refurrer-key">{refurrerKey.refusedAt ? m.admin_settings_refurrer_new_key_label() : m.admin_settings_refurrer_key_label()}</label>
+					<input
+						type="password"
+						class="input"
+						id="refurrer-key"
+						name="refurrerApiKey"
+						autocomplete="off"
+						bind:this={refurrerKeyInput}
+						placeholder={m.admin_settings_lookup_key_placeholder()}
+						aria-invalid={form?.refurrerKeyError ? 'true' : undefined}
+						aria-describedby={form?.refurrerKeyError ? 'refurrer-key-error refurrer-key-hint' : 'refurrer-key-hint'}
+					/>
+					{#if form?.refurrerKeyError}
+						<p class="field-error" id="refurrer-key-error" role="alert">{m.admin_settings_refurrer_error_invalid()}</p>
+					{/if}
+					<p class="hint" id="refurrer-key-hint">{m.admin_settings_refurrer_hint_pre()}<a class="link-inline" href="https://refurrer.com/account/api-keys" target="_blank" rel="noopener noreferrer">refurrer.com/account/api-keys<span class="sr-only">{' '}{m.link_opens_new_tab()}</span></a>{m.admin_settings_refurrer_hint_post()}</p>
+					<div class="save-row">
+						<button type="submit" class="btn btn-outline" aria-busy={savingRefurrerKey}>
+							{savingRefurrerKey ? m.admin_saving() : m.admin_settings_lookup_save()}
+						</button>
+					</div>
+				</form>
+			{/if}
+
+			{#if refurrerKey.record}
+				{#if confirmingRefurrerRemove}
+					<div class="remove-confirm">
+						<p id="refurrer-remove-confirm">{m.admin_settings_refurrer_confirm()}</p>
+						<div class="confirm-actions">
+							<form method="POST" action="?tab=connections&/removeRefurrerKey" use:enhance={({ cancel }) => {
+								if (removingRefurrerKey || savingRefurrerKey) return cancel();
+								removingRefurrerKey = true;
+								return async ({ result, update }) => {
+									await update({ reset: false, invalidateAll: false });
+									removingRefurrerKey = false;
+									if (result.type === 'success') {
+										refurrerKey = { record: null, refusedAt: null };
+										confirmingRefurrerRemove = false;
+										toast.success(m.admin_settings_lookup_removed());
+										await tick();
+										// No field is left when the lookup itself is off.
+										(refurrerKeyInput ?? fuzzysearchKeyInput)?.focus();
+									} else {
+										// The key is still saved, so the question stays open.
+										toast.error(m.admin_something_wrong());
+										await tick();
+										refurrerKeepButton?.focus();
+									}
+								};
+							}}>
+								<button
+									type="submit"
+									class="btn btn-destructive"
+									aria-busy={removingRefurrerKey}
+									aria-describedby="refurrer-remove-confirm"
+									onclick={blockReflexRemove}
+								>
+									{removingRefurrerKey ? m.admin_settings_lookup_removing() : m.admin_settings_lookup_confirm_remove()}
+								</button>
+							</form>
+							<button
+								type="button"
+								class="btn btn-outline"
+								aria-describedby="refurrer-remove-confirm"
+								bind:this={refurrerKeepButton}
+								onclick={async () => {
+									confirmingRefurrerRemove = false;
+									await tick();
+									refurrerRemoveButton?.focus();
+								}}
+							>{m.admin_settings_lookup_confirm_keep()}</button>
+						</div>
+					</div>
+				{:else}
+					<div class="key-actions">
+						<button
+							type="button"
+							class="btn btn-outline btn-remove"
+							aria-label={m.admin_settings_refurrer_remove_label()}
+							bind:this={refurrerRemoveButton}
+							onclick={async (event) => {
+								noteRemoveOpened(event);
+								confirmingRefurrerRemove = true;
+								await tick();
+								refurrerKeepButton?.focus();
+							}}
+						>
+							{m.admin_settings_lookup_remove()}
+						</button>
+					</div>
+				{/if}
 			{/if}
 		</div>
 	{/if}
@@ -2911,10 +3075,28 @@
 	}
 	/* The operator's other Bluesky accounts (SONA-243): a titled group under the
 	   key controls, with the saved accounts as rows and one field to add to them. */
-	.lookup-section .own-accounts {
+	.lookup-section .own-accounts,
+	.lookup-section .refurrer-key {
 		margin-top: 28px;
 		padding-top: 20px;
 		border-top: 1px solid var(--border);
+	}
+	.lookup-section .refurrer-key .key-dl {
+		margin-top: 0;
+	}
+	.lookup-section .refurrer-key .save-form:first-child {
+		margin-top: 0;
+	}
+	.lookup-section .refurrer-key-label,
+	.lookup-section .refurrer-key .save-form > label {
+		display: block;
+		font-size: 14px;
+		font-weight: 500;
+		margin-bottom: 8px;
+	}
+	.lookup-section .refurrer-key .hint {
+		margin-bottom: 0;
+		max-width: 62ch;
 	}
 	.lookup-section .own-accounts-title {
 		font-size: 14px;

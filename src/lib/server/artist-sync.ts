@@ -15,7 +15,7 @@ import { artistIsLedgerOnly } from './artist-visibility';
 import { getRawSetting, setRawSetting } from './settings';
 import type { SiteSettings } from './settings';
 import { sanitizeUrl } from './validate';
-import { flattenPatreonUrl, handlesOverlap } from './handle-normalize';
+import { becomesSomebodyElse, flattenPatreonUrl, handlesOverlap } from './handle-normalize';
 import {
 	isFatalRefusal,
 	isRegistryEnabled,
@@ -261,14 +261,18 @@ export async function syncArtists(
 				const avatar = sanitizeUrl(ra.avatarUrl);
 				const base = { registryVersion: ra.version, registrySyncedAt: now };
 				if (settings.registryOverridesLocal) {
-					// Authoritative refresh: registry wins (URLs sanitized).
+					// Authoritative refresh: registry wins (URLs sanitized). A copy
+					// that is somebody else drops ReFurrer's id for them (SONA-244).
+					const socials = socialsToColumns(ra.socials);
+					const name = ra.displayName;
 					await db
 						.update(artists)
 						.set({
-							name: ra.displayName,
+							name,
 							avatarUrl: avatar,
-							...socialsToColumns(ra.socials),
+							...socials,
 							aliases: aliasesToColumn(ra.aliases),
+							...(becomesSomebodyElse(local, { ...socials, name }) ? { refurrerPersonId: null } : {}),
 							...base
 						})
 						.where(eq(artists.id, local.id));

@@ -31,6 +31,19 @@ export function normalizeHandle(platform: Platform, raw: string | null | undefin
 	return platform === 'patreon' && RESERVED_SEGMENTS.patreon?.includes(handle) ? '' : handle;
 }
 
+/**
+ * A FurAffinity name as the account it stands for. FurAffinity shows Thistle_Wren
+ * for the account at /user/thistlewren, so letter case and underscores don't tell
+ * two accounts apart there. That's inferred from how a public FurAffinity library
+ * builds its links. For FurAffinity only: on Twitter an underscore makes it
+ * somebody else. Kept out of normalizeHandle, which has to agree with the registry.
+ * Here rather than in handle-normalize because the browser reads it too.
+ */
+export function furAffinityAccount(name: string): string {
+	const lower = name.toLowerCase();
+	return lower.replace(/_/g, '') || lower;
+}
+
 export type QueryKind = 'name' | 'handle';
 
 export interface QueryClassification {

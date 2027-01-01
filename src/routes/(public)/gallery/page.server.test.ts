@@ -27,7 +27,7 @@ function makeDb(envExtra: Record<string, string> = {}) {
 			twitter_url TEXT, bluesky_url TEXT, telegram_url TEXT, furaffinity_url TEXT,
 			deviantart_url TEXT, patreon_url TEXT, instagram_url TEXT,
 			global_id TEXT UNIQUE, registry_version INTEGER, registry_synced_at TEXT,
-			aliases TEXT, avatar_resolved_at TEXT, ledger_private INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+			aliases TEXT, avatar_resolved_at TEXT, ledger_private INTEGER NOT NULL DEFAULT 0, refurrer_person_id TEXT, created_at TEXT NOT NULL
 		);
 		CREATE TABLE images (
 			id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, slug TEXT NOT NULL,

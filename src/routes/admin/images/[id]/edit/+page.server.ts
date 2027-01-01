@@ -14,6 +14,7 @@ import {
 	replaceImageTags
 } from '$lib/server/image-tags';
 import { normalizeSocialUrl } from '$lib/server/handle-normalize';
+import { isRefurrerPersonId } from '$lib/artist-identity';
 import {
 	variantAssignmentError,
 	REFERENCE_BECOMES_VARIANT_ERROR,
@@ -119,6 +120,7 @@ export const actions = {
 		const title = sanitizeText(data.get('title') as string, 200);
 		const artistId = data.get('artistId') as string;
 		const artistName = sanitizeText(data.get('artistName') as string, 200);
+		const refurrerPersonId = data.get('refurrerPersonId');
 		const collectionId = data.get('collectionId') as string;
 		// Read raw and checked before anything shortens it: the 500-character cut
 		// this field used to take ran BEFORE the count guard, so a hundred ordinary
@@ -250,7 +252,9 @@ export const actions = {
 					furAffinityUrl,
 					deviantArtUrl,
 					patreonUrl,
-					instagramUrl
+					instagramUrl,
+					// Set when the form was filled from a ReFurrer suggestion (SONA-244).
+					refurrerPersonId: isRefurrerPersonId(refurrerPersonId) ? refurrerPersonId : null
 				})
 				.returning({ id: artists.id })
 				.get();

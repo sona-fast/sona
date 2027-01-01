@@ -8,6 +8,8 @@
 // `artist-lookup.test.ts` (a node test may import both).
 
 import * as m from '$lib/paraglide/messages';
+import { fetchIdentity } from './artist-identity-client';
+import type { IdentityAnswer, IdentityRequest } from './artist-identity';
 
 export type LookupSite = 'FurAffinity' | 'Weasyl' | 'e621' | 'Twitter' | 'Bluesky';
 export type LookupRating = 'general' | 'mature' | 'adult';
@@ -39,7 +41,15 @@ export interface LookupMatch {
  * Optional: a response from before the endpoint counted them carries none. */
 export interface ArtistHit {
 	matchIndex: number;
-	artists: Array<{ id: number; name: string; pieces?: number }>;
+	artists: Array<{
+		id: number;
+		name: string;
+		pieces?: number;
+		/** Set only by `withCreatedArtist`: they were found some other way than by the
+		 * account behind the post, so nothing may call that account theirs. The
+		 * endpoint never sends it. */
+		otherAccount?: true;
+	}>;
 	/** Set only by `withConfirmedPossible`, on a hit it copied onto the accepted
 	 * post from another row: the site of that row. The artist is still the one
 	 * selected, but the accepted post's account is not one the operator saved.
@@ -112,6 +122,10 @@ export interface LookupResponse {
 	 * Skyseek answered. Absent on a response from before the endpoint sent it,
 	 * which reads as `unavailable`: the one reason a retry can end. */
 	skyseekFailure?: SkyseekFailReason | null;
+	/** Set in the browser only: who drew the matched post, from a second request
+	 * (SONA-244). Absent when nobody was asked or no usable answer came back, and
+	 * the result then reads as it does without one. */
+	identity?: IdentityAnswer;
 }
 
 /** The reasons FuzzySearch itself can fail with, as the endpoint names them.
@@ -430,7 +444,8 @@ export function matchForArtist(data: LookupResponse, artistId: number): LookupMa
  * possible post whose hit was copied from another row says neither: that
  * post's poster is not the saved account, so the line names the site the
  * artist was saved through (see `possibleExistingText`, the same line before
- * the offer is accepted).
+ * the offer is accepted). An artist saved from an answer that rests on another
+ * account of theirs is only said to be in the list.
  */
 export function existingArtistText(
 	data: LookupResponse,
@@ -438,12 +453,19 @@ export function existingArtistText(
 ): string {
 	const named = matchForArtist(data, artist.id);
 	const index = named ? data.matches.indexOf(named) : -1;
-	const copiedFrom = data.localArtists.find((h) => h.matchIndex === index)?.copiedFrom;
+	const hit = data.localArtists.find((h) => h.matchIndex === index);
+	if (foundByOtherAccount(hit, artist.id)) return m.admin_lookup_existing_name_only({ name: artist.name });
+	const copiedFrom = hit?.copiedFrom;
 	if (copiedFrom) return m.admin_lookup_existing_other_site({ name: artist.name, site: copiedFrom });
 	const handle = named && named.handles.length > 1 ? '' : matchHandle(named);
 	return handle
 		? m.admin_lookup_existing({ handle, name: artist.name })
 		: m.admin_lookup_existing_no_handle({ name: artist.name });
+}
+
+/** Whether a hit's artist was found some other way than by the post's account. */
+function foundByOtherAccount(hit: ArtistHit | undefined, artistId: number): boolean {
+	return hit?.artists.some((a) => a.id === artistId && a.otherAccount) ?? false;
 }
 
 /**
@@ -484,6 +506,17 @@ export function differentArtistMatch(data: LookupResponse, sharedId: number): Lo
 	// The first candidate comes from the first confident match with a hit, so
 	// this is that match.
 	return matchForArtist(data, own[0].id);
+}
+
+/** That warning's line. It names the poster, except where the artist was found some
+ * other way than by the poster's account: then it names the artist alone. */
+export function differentArtistLine(data: LookupResponse, match: LookupMatch): string {
+	const hit = data.localArtists.find((h) => h.matchIndex === data.matches.indexOf(match));
+	const [artist] = hit?.artists ?? [];
+	if (artist && foundByOtherAccount(hit, artist.id)) return m.admin_lookup_tile_different_name({ name: artist.name });
+	const handle = matchHandle(match);
+	const site = siteLabel(match.site);
+	return handle ? m.admin_lookup_tile_different({ handle, site }) : m.admin_lookup_tile_different_unknown({ site });
 }
 
 /** The artists a name (not a handle) collision turned up for the prefill match.
@@ -890,16 +923,22 @@ export function resolveOutcome(data: LookupResponse): LookupOutcome {
  *
  * `handle` is the one the dialog was seeded with. Only a row that names several
  * credited accounts reads it.
+ *
+ * `otherAccount` is for an artist the post's own account didn't lead to: a registry
+ * artist found through ReFurrer or picked from "Which one?", or somebody ReFurrer
+ * named. Every one of those reads the same, so the words are no clue that the
+ * account is an alt.
  */
 export function withCreatedArtist(
 	data: LookupResponse,
 	artist: { id: number; name: string },
-	handle = ''
+	handle = '',
+	otherAccount = false
 ): LookupResponse {
 	const prefill = pickPrefillMatch(data.matches);
 	if (!prefill) return data;
 	const matchIndex = data.matches.indexOf(prefill);
-	const hit = { id: artist.id, name: artist.name, pieces: 0 };
+	const hit = { id: artist.id, name: artist.name, pieces: 0, ...(otherAccount ? { otherAccount: true as const } : {}) };
 	// A row that names several credited accounts: the artist belongs to the one
 	// whose handle seeded the dialog, so its pick turns from "add" to the artist.
 	if (creditsSeveral(prefill)) {
@@ -933,6 +972,51 @@ export function withCreatedArtist(
 			h.matchIndex === matchIndex ? { ...h, artists: [...h.artists, hit] } : h
 		)
 	};
+}
+
+/**
+ * The post to ask about, or null when the result needs no answer. Only the post
+ * the form fills from, and only when it is a confident match whose artist the
+ * site doesn't have. Not asked about:
+ *
+ * - a post that is already another piece's source: that piece has its artist
+ * - a post that credits several accounts: the operator says which one
+ * - a poster whose name matches a saved artist: the panel asks about that artist
+ */
+export function identityRequest(data: LookupResponse): IdentityRequest | null {
+	const match = pickPrefillMatch(data.matches);
+	if (!match || data.sourceClash || creditsSeveral(match)) return null;
+	if (candidateArtists(data).length > 0) return null;
+	if (resolveOutcome(data) === 'new' && nameMatchArtists(data).length > 0) return null;
+	return {
+		site: match.site,
+		siteId: match.siteId,
+		handles: match.handles,
+		// Exactly one, or none: several were ruled out above, and the endpoint
+		// refuses an empty list.
+		...(isCredited(match) ? { creditedDids: match.creditedDids } : {})
+	};
+}
+
+/** Whether the registry tied the artist it offers to the account behind the post.
+ * Anybody else an answer offers was found some other way. */
+export function answeredByAccount(data: LookupResponse): boolean {
+	const finding = data.identity?.finding;
+	return finding?.kind === 'registry' && finding.via === 'post';
+}
+
+/**
+ * Who drew the post a result found, from a request of its own: the matches are on
+ * the page before this answers, and the image isn't sent. Null when there is
+ * nothing to ask or no usable answer came back. The caller checks that the result
+ * it asked about is still on the page.
+ */
+export async function askIdentity(
+	data: LookupResponse,
+	options: { signal?: AbortSignal; fetchFn?: typeof fetch } = {}
+): Promise<IdentityAnswer | null> {
+	const post = identityRequest(data);
+	return post && fetchIdentity(post, options);
 }
 
 /** True when the ambiguity spans sites, which the copy names differently. */
@@ -1005,7 +1089,11 @@ function possibleNames(match: LookupMatch): string[] {
 export function differingAccounts(data: LookupResponse): { a: LookupMatch; b: LookupMatch } | null {
 	const candidates = candidateArtists(data);
 	const hasHit = (x: LookupMatch) =>
-		Boolean(data.localArtists.find((h) => h.matchIndex === data.matches.indexOf(x))?.artists.length);
+		Boolean(
+			data.localArtists
+				.find((h) => h.matchIndex === data.matches.indexOf(x))
+				?.artists.some((a) => !a.otherAccount)
+		);
 	// Not a row that names several credited accounts: it claims none of them as
 	// the artist, so there is no account of its own to set against another site's.
 	const named = data.matches.filter(

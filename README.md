@@ -26,8 +26,11 @@ original deployment it grew out of). The project home is
   emoji search. *(Telegram import gated by `TELEGRAM_BOT_TOKEN`.)*
 - **Artist lookup** — reverse image search an upload against FuzzySearch and
   Skyseek (Bluesky posts) to find who drew it, then credit them without leaving
-  the form. *(Optional; keyed off a `FUZZYSEARCH_API_KEY` secret or a key saved
-  in Settings → Connections. Nothing is sent until you click.)*
+  the form. If the artist isn't in your list, Sona checks the shared registry,
+  then [ReFurrer](https://refurrer.com). *(Optional; keyed off a
+  `FUZZYSEARCH_API_KEY` secret or a key saved in Settings → Connections.
+  ReFurrer needs its own key, saved in the same place. Nothing is sent until you
+  click.)*
 - **Conventions** — track the cons you're attending (picked from the
   [cons.fyi](https://cons.fyi) feed, synced from your Bluesky "going" labels, or
   entered manually); upcoming ones show on the About page.

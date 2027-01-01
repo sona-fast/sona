@@ -30,7 +30,7 @@ function makeDb() {
 		twitter_url TEXT, bluesky_url TEXT, telegram_url TEXT, furaffinity_url TEXT,
 		deviantart_url TEXT, patreon_url TEXT, instagram_url TEXT,
 		global_id TEXT UNIQUE, registry_version INTEGER, registry_synced_at TEXT,
-		aliases TEXT, avatar_resolved_at TEXT, ledger_private INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+		aliases TEXT, avatar_resolved_at TEXT, ledger_private INTEGER NOT NULL DEFAULT 0, refurrer_person_id TEXT, created_at TEXT NOT NULL
 	);
 	CREATE TABLE images (id INTEGER PRIMARY KEY AUTOINCREMENT, artist_id INTEGER NOT NULL, published INTEGER NOT NULL DEFAULT 1, parent_image_id INTEGER);
 	CREATE TABLE stickers (id INTEGER PRIMARY KEY AUTOINCREMENT, artist_id INTEGER NOT NULL, pack_id INTEGER);
@@ -595,6 +595,20 @@ describe('submitToRegistry action — surfaces the registry outcome', () => {
 		expect(result).toEqual({ success: true, submitted: true });
 	});
 
+	// SONA-244: the moderator is told only about an artist who is new to the registry.
+	it.each([
+		['a new artist ReFurrer suggested', { refurrerPersonId: 'p1' }, { suggestedBy: 'refurrer', suggestedRef: 'p1' }],
+		['a new artist the owner typed', {}, {}],
+		['an artist already in the registry', { refurrerPersonId: 'p1', globalId: 'g-9', registryVersion: 3 }, {}]
+	])('says who suggested %s', async (_, columns, expected) => {
+		const { db, platform } = makeDb();
+		const id = await seedEnabledArtist(db, columns);
+		mockRegistrySubmit.mockResolvedValue({ id: 1, status: 'pending', matchedGlobalId: null });
+		await actions.submitToRegistry(submitEvent(platform, id));
+		const { suggestedBy, suggestedRef } = mockRegistrySubmit.mock.calls[0][1];
+		expect({ suggestedBy, suggestedRef }).toEqual({ suggestedBy: undefined, suggestedRef: undefined, ...expected });
+	});
+
 	it('submits an update with the stored registryVersion as baseVersion (unchanged path)', async () => {
 		const { db, platform } = makeDb();
 		const id = await seedEnabledArtist(db, { globalId: 'g-9', registryVersion: 3 });
@@ -838,6 +852,141 @@ describe('update action — Keep private artists stay on the site (SONA-236)', (
 		await actions.update(updateEvent(platform, { id: String(id), name: 'Quill', bluesky: 'quill.bsky.social' }));
 		const after = await db.select().from(schema.artists).where(eq(schema.artists.id, id)).get();
 		expect(after!.avatarUrl).toBe(resolvedAvatar);
+	});
+});
+
+// The ID says who ReFurrer thinks the artist is, so it can't outlive an edit that
+// makes the row somebody else: a later lookup would match them, and Share would
+// tell the registry so.
+describe('update action — the ReFurrer person of an artist who becomes somebody else', () => {
+	const links = {
+		furAffinityUrl: 'https://www.furaffinity.net/user/inkfox',
+		blueskyUrl: 'https://bsky.app/profile/inkfox.example',
+		twitterUrl: 'https://twitter.com/inkfox'
+	};
+	const typed = { furaffinity: links.furAffinityUrl, bluesky: links.blueskyUrl, twitter: links.twitterUrl };
+
+	/** Save the edit, then share the artist: the stored ID, and what Share sent. */
+	async function edit(stored: Partial<typeof schema.artists.$inferInsert>, fields: Record<string, string>) {
+		const { db, platform } = makeDb();
+		stubRegistryFetch({});
+		await db.insert(siteSettings).values({ key: REGISTRY_API_KEY_SETTING, value: 'stored-key' });
+		await db.insert(schema.artists).values({ name: 'Inkfox', refurrerPersonId: 'p1', ...stored });
+		expect(await actions.update(updateEvent(platform, { id: '1', name: 'Inkfox', ...fields }))).toEqual({ success: true });
+		mockRegistrySubmit.mockReset().mockResolvedValue({ id: 1, status: 'pending', matchedGlobalId: null });
+		expect(await actions.submitToRegistry(updateEvent(platform, { id: '1' }))).toMatchObject({ submitted: true });
+		const row = await db.select().from(schema.artists).get();
+		const { suggestedBy, suggestedRef } = mockRegistrySubmit.mock.calls[0][1];
+		return { id: row!.refurrerPersonId, suggestedBy, suggestedRef };
+	}
+	const kept = { id: 'p1', suggestedBy: 'refurrer', suggestedRef: 'p1' };
+	const cleared = { id: null, suggestedBy: undefined, suggestedRef: undefined };
+
+	it.each(['furaffinity', 'bluesky', 'twitter'] as const)('forgets it when the %s link changes or goes', async (field) => {
+		expect(await edit(links, { ...typed, [field]: 'someone.else' })).toEqual(cleared);
+		expect(await edit(links, { ...typed, [field]: '' })).toEqual(cleared);
+	});
+
+	it('forgets it when a link is one the save throws away', async () => {
+		for (const twitter of ['javascript://twitter.com/inkfox', 'ftp://twitter.com/inkfox']) {
+			expect(await edit(links, { ...typed, twitter })).toEqual(cleared);
+		}
+	});
+
+	const sfw = (user: string) => `https://sfw.furaffinity.net/user/${user}/`;
+	it.each([
+		['one sfw. link to another', sfw('inkfox'), sfw('thistle')],
+		['an sfw. link to a www. one', sfw('inkfox'), 'https://www.furaffinity.net/user/thistle'],
+		['a www. link to an sfw. one', links.furAffinityUrl, sfw('thistle')]
+	])("forgets it when FurAffinity goes from %s of somebody else's", async (_, stored, furaffinity) => {
+		expect(await edit({ ...links, furAffinityUrl: stored }, { ...typed, furaffinity })).toEqual(cleared);
+	});
+
+	it.each([
+		['sfw. to www.', sfw('inkfox'), links.furAffinityUrl],
+		['www. to sfw.', links.furAffinityUrl, sfw('InkFox')],
+		['sfw. to sfw. in other letters', sfw('inkfox'), sfw('Ink_Fox')]
+	])('keeps it when the FurAffinity link of the same person goes from %s', async (_, stored, furaffinity) => {
+		expect(await edit({ ...links, furAffinityUrl: stored }, { ...typed, furaffinity })).toEqual(kept);
+	});
+
+	it('reads "www." as part of a Bluesky handle', async () => {
+		const www = { ...links, blueskyUrl: 'https://bsky.app/profile/www.inkfox.example' };
+		expect(await edit(www, { ...typed, bluesky: 'WWW.inkfox.example' })).toEqual(kept);
+		expect(await edit(www, { ...typed, bluesky: 'inkfox.example' })).toEqual(cleared);
+		expect(await edit(links, { ...typed, bluesky: 'www.inkfox.example' })).toEqual(cleared);
+	});
+
+	it('keeps it when a Bluesky link by DID is saved again', async () => {
+		const did = 'https://bsky.app/profile/did:plc:inkfox2222222222222222ab';
+		expect(await edit({ ...links, blueskyUrl: did }, { ...typed, bluesky: `${did}/` })).toEqual(kept);
+	});
+
+	// An artist whose only link is on one of these sites is known by it as much as by
+	// the three above.
+	const others = {
+		deviantart: ['deviantArtUrl', 'https://www.deviantart.com/inkfox'],
+		patreon: ['patreonUrl', 'https://www.patreon.com/inkfox'],
+		instagram: ['instagramUrl', 'https://www.instagram.com/inkfox']
+	} as const;
+	it.each(Object.keys(others) as (keyof typeof others)[])(
+		'forgets it when the %s link goes to somebody else or goes',
+		async (field) => {
+			const [key, url] = others[field];
+			expect(await edit({ [key]: url }, { [field]: 'thistle' })).toEqual(cleared);
+			expect(await edit({ [key]: url }, { [field]: '' })).toEqual(cleared);
+			expect(await edit({ ...links, [key]: url }, { ...typed, [field]: 'thistle' })).toEqual(cleared);
+		}
+	);
+
+	it.each([
+		['DeviantArt, as a subdomain', { deviantArtUrl: others.deviantart[1] }, { deviantart: 'https://InkFox.deviantart.com/' }],
+		['DeviantArt, from a subdomain', { deviantArtUrl: 'https://inkfox.deviantart.com/' }, { deviantart: '@inkfox' }],
+		['Patreon, as a /c/ link', { patreonUrl: others.patreon[1] }, { patreon: 'https://patreon.com/c/InkFox' }],
+		['Patreon, by number', { patreonUrl: 'https://www.patreon.com/user?u=1' }, { patreon: 'https://www.patreon.com/user?u=1' }],
+		['Instagram, with an @', { instagramUrl: others.instagram[1] }, { instagram: '@InkFox' }]
+	])('keeps it when the link of the same account on %s is written another way', async (_, stored, fields) => {
+		expect(await edit(stored, fields)).toEqual(kept);
+	});
+
+	it.each([
+		['a Patreon link by number', { patreonUrl: 'https://www.patreon.com/user?u=1' }, { patreon: 'https://www.patreon.com/user?u=2' }],
+		['a Patreon join link by number', { patreonUrl: 'https://www.patreon.com/bePatron?u=1' }, { patreon: 'https://www.patreon.com/bePatron?u=2' }],
+		['a link to a Patreon post', { patreonUrl: 'https://www.patreon.com/posts/inkfox-sketch-1' }, { patreon: 'https://www.patreon.com/posts/thistle-sketch-2' }],
+		['a DeviantArt subdomain link', { deviantArtUrl: 'https://inkfox.deviantart.com/' }, { deviantart: 'https://thistle.deviantart.com/' }],
+		['an Instagram link with an underscore', { instagramUrl: others.instagram[1] }, { instagram: 'ink_fox' }]
+	])('forgets it when %s goes to another account', async (_, stored, fields) => {
+		expect(await edit(stored, fields)).toEqual(cleared);
+	});
+
+	it('forgets it when a Twitter link gains an underscore, which is another account there', async () => {
+		expect(await edit(links, { ...typed, twitter: 'ink_fox' })).toEqual(cleared);
+	});
+
+	it('forgets it when an artist with none of those links is renamed', async () => {
+		expect(await edit({}, { name: 'Thistle' })).toEqual(cleared);
+		expect(await edit({ telegramUrl: 'https://t.me/inkfox' }, { name: 'Thistle', telegram: 'inkfox' })).toEqual(cleared);
+	});
+
+	it.each([
+		['nothing changes', links, typed],
+		['nothing changes on an artist without links', {}, {}],
+		['an artist who keeps their links is renamed', links, { ...typed, name: 'Inkfox Art' }],
+		['an empty link is filled in', { furAffinityUrl: links.furAffinityUrl }, typed],
+		['the first link is filled in', {}, typed],
+		['another link changes', { ...links, telegramUrl: 'https://t.me/inkfox' }, { ...typed, telegram: 'elsewhere' }],
+		[
+			'the same links are written another way',
+			{ furAffinityUrl: 'inkfox', blueskyUrl: '@inkfox.example', twitterUrl: 'https://x.com/inkfox' },
+			{ furaffinity: 'https://www.furaffinity.net/user/InkFox', bluesky: 'Inkfox.example', twitter: '@InkFox' }
+		],
+		[
+			'the FurAffinity link is written with the underscore the site shows',
+			{ ...links, furAffinityUrl: 'https://www.furaffinity.net/user/inkfox' },
+			{ ...typed, furaffinity: 'https://www.furaffinity.net/user/Ink_Fox' }
+		]
+	])('keeps it when %s', async (_, stored, fields) => {
+		expect(await edit(stored, fields)).toEqual(kept);
 	});
 });
 

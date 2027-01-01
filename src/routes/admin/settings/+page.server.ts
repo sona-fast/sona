@@ -67,6 +67,12 @@ import {
 	parseFuzzysearchRefusedMarker
 } from '$lib/server/fuzzysearch';
 import {
+	REFURRER_API_KEY_SETTING,
+	REFURRER_KEY_REFUSED_SETTING,
+	isRefurrerKeyShape,
+	refurrerKeyDisplayRecord
+} from '$lib/server/refurrer';
+import {
 	BLUESKY_OTHER_ACCOUNTS_MAX,
 	BLUESKY_OTHER_ACCOUNTS_SETTING,
 	parseOtherBlueskyAccounts
@@ -324,17 +330,21 @@ export const load: PageServerLoad = async ({ platform, url, locals }) => {
 	// own field rather than folded into a status object, so a later spread
 	// cannot pick the raw key up by accident (the supporter-key precedent).
 	const fuzzysearchKeyFromEnv = !!platform?.env?.FUZZYSEARCH_API_KEY?.trim();
-	// Both rows in one query: load already spends its subrequest budget on the
-	// D1 reads above, and these two keys are always read together.
+	// All the lookup's rows in one query: load already spends its subrequest budget on the
+	// D1 reads above, and these keys are always read together.
 	const fuzzysearchRaw = await getRawSettings(db, [
 		FUZZYSEARCH_API_KEY_SETTING,
 		FUZZYSEARCH_KEY_REFUSED_SETTING,
-		BLUESKY_OTHER_ACCOUNTS_SETTING
+		BLUESKY_OTHER_ACCOUNTS_SETTING,
+		REFURRER_API_KEY_SETTING,
+		REFURRER_KEY_REFUSED_SETTING
 	]);
 	const fuzzysearchStoredKey = fuzzysearchRaw[FUZZYSEARCH_API_KEY_SETTING]?.trim() ?? '';
 	const fuzzysearchRefused = parseFuzzysearchRefusedMarker(
 		fuzzysearchRaw[FUZZYSEARCH_KEY_REFUSED_SETTING]
 	);
+	const refurrerStoredKey = fuzzysearchRaw[REFURRER_API_KEY_SETTING]?.trim() ?? '';
+	const refurrerRefusedAt = fuzzysearchRaw[REFURRER_KEY_REFUSED_SETTING]?.trim() ?? '';
 
 	// Per-content-type usage (SONA-192) — R2 only: derived from listing the
 	// bucket, so it also counts files D1 never tracked. Reduced to counts and
@@ -402,6 +412,9 @@ export const load: PageServerLoad = async ({ platform, url, locals }) => {
 			!fuzzysearchKeyFromEnv && fuzzysearchStoredKey && fuzzysearchRefused?.source === 'stored'
 				? formatDate(fuzzysearchRefused.at)
 				: null,
+		// ReFurrer key (SONA-244): the mask and the refusal date, never the key.
+		refurrerKeyRecord: refurrerStoredKey ? refurrerKeyDisplayRecord(refurrerStoredKey) : null,
+		refurrerKeyRefusedAt: refurrerStoredKey && refurrerRefusedAt ? formatDate(refurrerRefusedAt) : null,
 		// Presence-only flags for the password-reset setup guide. The secret VALUES
 		// are deploy-time env and must never reach the client — only whether they exist.
 		resendKeySet: !!platform?.env?.RESEND_API_KEY,
@@ -846,6 +859,31 @@ export const actions = {
 		await setRawSetting(db, FUZZYSEARCH_API_KEY_SETTING, '');
 		await setRawSetting(db, FUZZYSEARCH_KEY_REFUSED_SETTING, '');
 		return { fuzzysearchKeyRemoved: true };
+	},
+
+	// ReFurrer key (SONA-244). A raw setting with no deploy-secret form. The first
+	// lookup that needs it answers whether it works.
+	saveRefurrerKey: async ({ request, platform }) => {
+		const db = getDb(platform!.env.DB);
+		const raw = (await request.formData()).get('refurrerApiKey');
+		const key = typeof raw === 'string' ? raw.trim() : '';
+		if (!isRefurrerKeyShape(key)) return fail(400, { refurrerKeyError: 'invalid' });
+		// One batch, so a failed write never leaves the new key with the old refusal.
+		await db.batch([
+			upsertSetting(db, REFURRER_API_KEY_SETTING, key),
+			upsertSetting(db, REFURRER_KEY_REFUSED_SETTING, '')
+		]);
+		// The mask, so the page can show the key without reloading every setting.
+		return { refurrerKeySaved: true, refurrerKeyRecord: refurrerKeyDisplayRecord(key) };
+	},
+
+	removeRefurrerKey: async ({ platform }) => {
+		const db = getDb(platform!.env.DB);
+		await db.batch([
+			upsertSetting(db, REFURRER_API_KEY_SETTING, ''),
+			upsertSetting(db, REFURRER_KEY_REFUSED_SETTING, '')
+		]);
+		return { refurrerKeyRemoved: true };
 	},
 
 	// The operator's other Bluesky accounts, for the lookup's own-post check

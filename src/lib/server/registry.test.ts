@@ -120,6 +120,25 @@ describe('isLocalNameAliasOf', () => {
 	});
 });
 
+describe('registrySubmit', () => {
+	afterEach(() => vi.unstubAllGlobals());
+
+	// The registry reads both beside the payload, and drops them anywhere else.
+	it('sends who suggested the artist at the top level of the body', async () => {
+		const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 201 }));
+		vi.stubGlobal('fetch', fetchMock);
+		const payload = { displayName: 'Inkfox', socials: {} };
+		const env = { REGISTRY_API_KEY: 'fork-key' } as App.Platform['env'];
+		await registrySubmit(env, { kind: 'create', suggestedBy: 'refurrer', suggestedRef: 'p1', payload });
+		expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+			kind: 'create',
+			suggestedBy: 'refurrer',
+			suggestedRef: 'p1',
+			payload
+		});
+	});
+});
+
 describe('registryRegisterFork', () => {
 	afterEach(() => vi.unstubAllGlobals());
 

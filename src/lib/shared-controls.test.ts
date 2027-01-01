@@ -26,6 +26,12 @@ describe('control styling lives in app.css (SONA-209)', () => {
 	// that no second page shares.
 	const ALLOWED = new Map<string, string[]>([
 		[
+			'/lib/components/ArtistLookupPanel.svelte',
+			[
+				'.lookup-actions .btn — grows with its label, since most of the row names an artist; a variant would have to sit on every button here'
+			]
+		],
+		[
 			'/routes/(public)/gallery/+page.svelte',
 			[
 				"select.filter-select — under forced colors, hands the native caret back where the page's own appearance:none outranks app.css's forced-colors rule; not expressible as a variant (SONA-209 #446)"

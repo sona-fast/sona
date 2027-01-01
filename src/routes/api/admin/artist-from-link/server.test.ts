@@ -70,6 +70,19 @@ describe('POST /api/admin/artist-from-link', () => {
 		}
 	});
 
+	it('finds a FurAffinity artist from the spelling their link leaves out', async () => {
+		const { sqlite, platform } = ledgerDb();
+		sqlite.prepare("UPDATE artists SET furaffinity_url = 'https://www.furaffinity.net/user/thistlewren' WHERE id = 1").run();
+		sqlite.prepare("UPDATE artists SET furaffinity_url = 'https://www.furaffinity.net/user/After_Dark' WHERE id = 2").run();
+		for (const [user, artist] of [
+			['Thistle_Wren', { id: 1, name: 'Artist A' }],
+			['afterdark', { id: 2, name: 'Artist B' }]
+		] as const) {
+			const { body } = await post(platform, { url: `https://www.furaffinity.net/user/${user}/` });
+			expect(body, user).toMatchObject({ ok: true, handle: user, matches: [artist] });
+		}
+	});
+
 	it('finds nobody for a handle no artist holds', async () => {
 		const { sqlite, platform } = ledgerDb();
 		withSocials(sqlite);

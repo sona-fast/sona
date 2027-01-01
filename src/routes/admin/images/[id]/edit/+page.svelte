@@ -35,8 +35,16 @@
 		type LookupSite,
 		type LookupState,
 		type NewArtistSeed,
-		type SourceClash
+		type SourceClash,
+		withCreatedArtist,
+		answeredByAccount,
+		askIdentity,
+		identityRequest
 	} from '$lib/artist-lookup';
+	import { importRegistryArtist } from '$lib/artist-identity-actions';
+	import { refurrerGuessLine, savedOverLine, stillThatPerson } from '$lib/artist-identity-view';
+	import { toast } from '$lib/toast.svelte';
+	import type { RefurrerPerson, RegistryCandidate } from '$lib/artist-identity';
 
 	let { data, form } = $props();
 
@@ -127,6 +135,14 @@
 	// Number, not a string: the option values are numbers and the select binding
 	// compares with Object.is.
 	let selectedArtistId = $state<string | number>(untrack(() => data.image.artistId ?? ''));
+	// Each change to the artist, so an import that saved meanwhile can tell the page
+	// moved on, even when it came back to the same one.
+	let artistChanges = 0;
+	$effect.pre(() => {
+		void selectedArtistId;
+		void artistMode;
+		artistChanges++;
+	});
 	// An artist the lookup names can be one created in another tab since this
 	// page loaded, with no option in the select. They are appended here so "Use
 	// {name}" has something to select — `data.artists` is left untouched, the
@@ -189,7 +205,39 @@
 		profileUrl:
 			lookupSeeded.profileUrl !== undefined && !twitterTagged && !furaffinityTagged && !blueskyTagged
 	});
+	// Whom ReFurrer named, once their name and links went into the inline form
+	// (SONA-244). Their ID is saved with the new artist while the form still
+	// describes them.
+	let formPerson = $state<RefurrerPerson | null>(null);
+	const refurrerPersonId = $derived(
+		formPerson &&
+			stillThatPerson(formPerson, {
+				name: artistName,
+				twitter: newTwitter,
+				bluesky: newBluesky,
+				furaffinity: newFuraffinity
+			})
+			? formPerson.id
+			: null
+	);
+	// What the form still holds from them, for the panel's status line.
+	const personLine = $derived.by(() => {
+		if (!formPerson) return '';
+		const { name, prefill } = formPerson;
+		const held = (tagged: boolean, value: string, filled?: string) =>
+			tagged && value === filled ? filled : undefined;
+		return refurrerGuessLine({
+			name: nameTagged && artistName === name,
+			twitter: held(twitterTagged, newTwitter, prefill.twitter),
+			bluesky: held(blueskyTagged, newBluesky, prefill.bluesky),
+			furaffinity: held(furaffinityTagged, newFuraffinity, prefill.furaffinity)
+		});
+	});
 	let lookupAbort: AbortController | null = null;
+	// The request that asks who drew the post, and whether the panel is holding
+	// back its artist part until the first answer to it (SONA-244).
+	let identityAbort: AbortController | null = null;
+	let identityWaiting = $state(false);
 	// The artist select sits above the panel and the panel's own status region
 	// does not change when an artist is applied, so this is the only thing that
 	// reports it (4.1.3).
@@ -227,9 +275,11 @@
 		asks.cancel({ focus: false });
 		lookupAbort?.abort();
 		lookupAbort = null;
+		stopIdentity();
 		lookup = { kind: 'idle' };
 		lookupFilled = {};
 		lookupSeeded = {};
+		formPerson = null;
 		sourcePostUrl = data.image.sourcePostUrl || '';
 		commissionedAt = data.image.commissionedAt || '';
 		selectedArtistId = data.image.artistId ?? '';
@@ -314,21 +364,13 @@
 	 * also when the status line can say so. The upload page's resetSharedResult,
 	 * plus the inline new-artist fields this page owns. */
 	function resetLookupPrefill() {
-		if (nameTagged) artistName = '';
-		if (twitterTagged) newTwitter = '';
-		if (furaffinityTagged) newFuraffinity = '';
-		if (blueskyTagged) newBluesky = '';
+		clearFilledArtist();
 		// The mode is left alone. Flipping back to the artist select unmounts the
 		// inline form, and four of its inputs (Telegram, DeviantArt, Patreon,
 		// Instagram) are uncontrolled — anything typed there goes with
 		// the form. An empty required form is a smaller cost than lost typing,
 		// and the clearing announcement in startLookup says what happened.
-		nameTagged = false;
-		twitterTagged = false;
-		furaffinityTagged = false;
-		blueskyTagged = false;
 		lookupFilled = {};
-		lookupSeeded = {};
 		lookupCleared = {};
 		sourceTypedIn = false;
 		dateTypedIn = false;
@@ -340,6 +382,21 @@
 		extraParents = extraParents.filter((c) => String(c.id) === selectedParentId);
 	}
 
+	/** Empty what a lookup filled in the inline new-artist form and nobody has
+	 * edited since. */
+	function clearFilledArtist() {
+		if (nameTagged) artistName = '';
+		if (twitterTagged) newTwitter = '';
+		if (furaffinityTagged) newFuraffinity = '';
+		if (blueskyTagged) newBluesky = '';
+		nameTagged = false;
+		twitterTagged = false;
+		furaffinityTagged = false;
+		blueskyTagged = false;
+		lookupSeeded = {};
+		formPerson = null;
+	}
+
 	function startLookup() {
 		if (lookup.kind === 'searching') return;
 		// The reset empties inline new-artist fields the last lookup filled while
@@ -349,6 +406,7 @@
 			artistMode === 'new' && (nameTagged || twitterTagged || furaffinityTagged || blueskyTagged);
 		resetLookupPrefill();
 		lookupAbort?.abort();
+		stopIdentity();
 		const controller = new AbortController();
 		lookupAbort = controller;
 		lookup = { kind: 'searching' };
@@ -370,6 +428,11 @@
 				if (lookupAbort !== controller) return;
 				lookup = next;
 				applied = true;
+				// Part of the same click.
+				if (next.kind === 'results' && identityRequest(next.data)) {
+					identityWaiting = true;
+					void askWhoDrewIt();
+				}
 				applyPrefill(next);
 				// Cleared last, so a throw in applyPrefill still reads as this
 				// lookup's in the catch below rather than as a cancelled one.
@@ -467,6 +530,8 @@
 	 * a lookup is a suggestion, so it fills only what is empty, tags what it
 	 * filled, and the tag clears the moment the operator edits that field. */
 	function seedNewArtist(handle: string, site: LookupSite, linkable: boolean): NewArtistSeed {
+		// A poster is somebody else than a person the form was filled from.
+		if (formPerson) clearFilledArtist();
 		const url = site === 'Twitter' ? newTwitter : site === 'Bluesky' ? newBluesky : newFuraffinity;
 		const seed = newArtistSeed(handle, site, linkable, {
 			artistName: artistName.trim() === '',
@@ -502,6 +567,85 @@
 		// merged record, which survives a click that wrote nothing and would
 		// therefore report the first click's work as this one's.
 		return seed;
+	}
+
+	/** The inline form with what ReFurrer has on the person it named (SONA-244).
+	 * The same rule: only what is empty, once what a lookup filled and nobody has
+	 * edited since is gone. That was about whoever was picked before, and a link of
+	 * theirs that this person has none of must not stay beside this one's. */
+	function addPerson(person: RefurrerPerson) {
+		artistMode = 'new';
+		const { twitter, bluesky, furaffinity } = person.prefill;
+		clearFilledArtist();
+		const free = (value: string) => value.trim() === '';
+		let wrote = false;
+		if (free(artistName)) {
+			artistName = person.name;
+			nameTagged = wrote = true;
+		}
+		if (twitter && free(newTwitter)) {
+			newTwitter = twitter;
+			twitterTagged = wrote = true;
+		}
+		if (bluesky && free(newBluesky)) {
+			newBluesky = bluesky;
+			blueskyTagged = wrote = true;
+		}
+		if (furaffinity && free(newFuraffinity)) {
+			newFuraffinity = furaffinity;
+			furaffinityTagged = wrote = true;
+		}
+		formPerson = person;
+		// The panel's status line reports what was filled.
+		if (!wrote) announcer.say(m.admin_lookup_announce_seed_kept());
+	}
+
+	/** Put a saved artist in the select's options. One who was already there takes the
+	 * name they were saved with: an import can rename them. */
+	function listArtist({ id, name }: { id: number; name: string }) {
+		artistList = [...artistList.filter((a) => a.id !== id), { id, name }].sort((a, b) => a.name.localeCompare(b.name));
+	}
+
+	/** Save the registry artist to this site and use them for the piece, unless the
+	 * page has moved on to another result, artist, or image while it saved. */
+	async function importArtist(candidate: RegistryCandidate): Promise<boolean> {
+		const result = lookup;
+		if (result.kind !== 'results') return false;
+		const changes = artistChanges;
+		const artist = await importRegistryArtist(candidate);
+		if (!artist) return false;
+		listArtist(artist);
+		const changed = savedOverLine(artist);
+		if (changed) toast.success(changed);
+		// By its matches: an answer to Try again replaces the result, not the lookup.
+		const now = lookup.kind === 'results' ? lookup.data : null;
+		const current = now?.matches === result.data.matches;
+		if (now && current) lookup = { ...result, data: withCreatedArtist(now, artist, '', !answeredByAccount(result.data)) };
+		if (current && artistChanges === changes) {
+			useLookupArtist({ id: artist.id, name: artist.name });
+		}
+		return true;
+	}
+
+	/** Ask who drew the post the result found: after a lookup, and again from the
+	 * panel's Try again. Whatever replaces the result stops it, so an answer that
+	 * arrives belongs to the one on screen. The form isn't touched. */
+	async function askWhoDrewIt() {
+		if (lookup.kind !== 'results') return;
+		identityAbort?.abort();
+		const controller = new AbortController();
+		identityAbort = controller;
+		const identity = await askIdentity(lookup.data, { signal: controller.signal });
+		if (identityAbort !== controller) return;
+		identityAbort = null;
+		identityWaiting = false;
+		if (identity && lookup.kind === 'results') lookup = { ...lookup, data: { ...lookup.data, identity } };
+	}
+
+	function stopIdentity() {
+		identityAbort?.abort();
+		identityAbort = null;
+		identityWaiting = false;
 	}
 
 	/** "Use {name}" or "Add {handle} as a new artist" on a possible match is the
@@ -556,6 +700,7 @@
 		selectedParentId = String(clash.imageId);
 		// Idle, and without the cleared record, for the same reason closeLookup
 		// drops it: the idle arm draws whatever stands there.
+		stopIdentity();
 		lookup = { kind: 'idle' };
 		lookupCleared = {};
 		// The click unmounted its own button; land on the select it just set.
@@ -590,6 +735,7 @@
 	/** Close and Cancel destroy the button the operator is on, so focus goes
 	 * back to the control the lookup started from. */
 	function closeLookup() {
+		stopIdentity();
 		lookup = { kind: 'idle' };
 		// And the record of what that lookup emptied: the panel's idle arm draws
 		// it, so a record left standing kept the panel open as a bordered card
@@ -797,6 +943,11 @@
 							}
 						}}
 						onaddvariant={addAsVariant}
+						personLine={artistMode === 'new' ? personLine : ''}
+						onimport={importArtist}
+						onaddperson={addPerson}
+						{identityWaiting}
+						onaskagain={askWhoDrewIt}
 					/>
 				{/if}
 
@@ -812,11 +963,15 @@
 					</label>
 				{:else}
 					<input type="hidden" name="artistId" value="new" />
+					{#if refurrerPersonId}
+						<input type="hidden" name="refurrerPersonId" value={refurrerPersonId} />
+					{/if}
 					<!-- Same shape as the commissioned-date and source-URL fields: the
 					     label wraps its own text, the "From lookup" tag is a sibling
 					     reached through aria-describedby (SONA-220), and typing in the
-					     field drops the tag. -->
-					<div class="field">
+					     field drops the tag. Typing in any of these is a change to the
+					     artist, so an import that lands after it only joins the list. -->
+					<div class="field" oninput={() => artistChanges++}>
 						<div class="label-row">
 							<label class="field-label" for="artistName">{m.admin_field_artist_name()}</label>
 							{#if nameTagged}
@@ -836,7 +991,7 @@
 							required
 						/>
 					</div>
-					<div class="social-grid">
+					<div class="social-grid" oninput={() => artistChanges++}>
 						<div class="field">
 							<div class="label-row">
 								<label class="field-label" for="new-artist-twitter">Twitter/X</label>
