@@ -218,9 +218,10 @@
 	const storedBlueskyAccounts = (stored: unknown) =>
 		typeof stored === 'string' ? stored.split(/\s+/).filter((entry) => entry !== '') : null;
 	let removingFuzzysearchKey = $state(false);
-	// Purely client state: the Remove key button swaps the action row for a
-	// confirmation block rather than opening a dialog over the section.
-	let confirmingFuzzysearchRemove = $state(false);
+	// The Remove key button swaps the action row for a confirmation block rather
+	// than opening a dialog over the section. Client state, except that it starts
+	// from ?confirm= (removeQuestionIn below).
+	let confirmingFuzzysearchRemove = $state(untrack(() => removeQuestionIn($page.url).fuzzysearch));
 	// When and where the panel opened, and how long and how near confirm Remove
 	// ignores a pointer click. Not reactive: only the confirm button's onclick
 	// below reads them.
@@ -285,7 +286,7 @@
 	// The ReFurrer key (SONA-244), in the same states less the deploy secret.
 	let savingRefurrerKey = $state(false);
 	let removingRefurrerKey = $state(false);
-	let confirmingRefurrerRemove = $state(false);
+	let confirmingRefurrerRemove = $state(untrack(() => removeQuestionIn($page.url).refurrer));
 	let refurrerKeepButton = $state<HTMLButtonElement | null>(null);
 	let refurrerRemoveButton = $state<HTMLButtonElement | null>(null);
 	let refurrerKeyInput = $state<HTMLInputElement | null>(null);
@@ -296,6 +297,33 @@
 	// Shown with the lookup on, which is the only thing that uses the key. A key
 	// saved before the lookup was turned off can still be removed.
 	const refurrerShown = $derived(data.fuzzysearchKeySet || !!refurrerKey.record);
+
+	// Without script, Remove key and Keep are GET forms: Remove key reloads the
+	// page with ?confirm=, and the question renders from it (SONA-261). Only a
+	// question about a key that is stored and editable here opens, so a typed
+	// address can't ask about nothing. With script both keep their client path;
+	// a page that loads with the param moves it into state and drops it from the
+	// address, so Keep closes the question for good.
+	function removeQuestionIn(url: URL) {
+		const asked = url.searchParams.get('confirm');
+		return {
+			fuzzysearch:
+				asked === 'fuzzysearch-remove' && !data.fuzzysearchKeyFromEnv && data.fuzzysearchKeySet,
+			refurrer: asked === 'refurrer-remove' && !!data.refurrerKeyRecord
+		};
+	}
+	afterNavigate(async () => {
+		if (!$page.url.searchParams.has('confirm')) return;
+		const asked = removeQuestionIn($page.url);
+		confirmingFuzzysearchRemove = asked.fuzzysearch;
+		confirmingRefurrerRemove = asked.refurrer;
+		// The first afterNavigate runs before the router counts as started, and
+		// replaceState refuses until then.
+		await tick();
+		const url = new URL($page.url);
+		url.searchParams.delete('confirm');
+		replaceState(url, {});
+	});
 
 	// Localized "in early access right now" list, joined for the status line. Empty
 	// until a pilot feature is registered, in which case the "nothing" line shows.
@@ -1508,7 +1536,8 @@
 
 <!-- Artist lookup (SONA-156): the FuzzySearch connection. Four states — not
      connected, connected, confirming removal, and key refused — all driven by
-     load data except the confirmation, which is client-only. The key itself
+     load data except the confirmation, which is client state that a ?confirm=
+     address can open (removeQuestionIn). The key itself
      never reaches this component: only the mask built in load. -->
 <section class="security-section lookup-section" data-tab="connections">
 	<h2>{m.admin_settings_lookup_heading()}</h2>
@@ -1561,7 +1590,7 @@
 	{/if}
 
 	{#if fuzzysearchKeyEditable && (!data.fuzzysearchKeySet || fuzzysearchKeyRefusedAt)}
-		<form class="save-form" method="POST" action="?/saveFuzzysearchKey" use:enhance={({ cancel }) => {
+		<form class="save-form" method="POST" action="?tab=connections&/saveFuzzysearchKey" use:enhance={({ cancel }) => {
 			// aria-busy replaced `disabled`, so a second activation while the first
 			// request is in flight would otherwise run a second handler.
 			if (savingFuzzysearchKey) return cancel();
@@ -1570,6 +1599,8 @@
 				await update({ reset: false });
 				savingFuzzysearchKey = false;
 				if (result.type === 'success') {
+					// A removal question opened on the refused key would now be about this one.
+					confirmingFuzzysearchRemove = false;
 					toast.success(m.admin_settings_lookup_saved());
 					// The form unmounts on a successful save, taking the focused Save
 					// button with it — hand focus to the button that replaces it.
@@ -1619,7 +1650,7 @@
 			<div class="remove-confirm">
 				<p id="fuzzysearch-remove-confirm">{m.admin_settings_lookup_confirm()}</p>
 				<div class="confirm-actions">
-					<form method="POST" action="?/removeFuzzysearchKey" use:enhance={({ cancel }) => {
+					<form method="POST" action="?tab=connections&/removeFuzzysearchKey" use:enhance={({ cancel }) => {
 						if (removingFuzzysearchKey) return cancel();
 						removingFuzzysearchKey = true;
 						return async ({ result, update }) => {
@@ -1654,34 +1685,41 @@
 								: m.admin_settings_lookup_confirm_remove()}
 						</button>
 					</form>
-					<button
-						type="button"
-						class="btn btn-outline"
-						aria-describedby="fuzzysearch-remove-confirm"
-						bind:this={fuzzysearchKeepButton}
-						onclick={async () => {
-							confirmingFuzzysearchRemove = false;
-							await tick();
-							fuzzysearchRemoveButton?.focus();
-						}}
-					>{m.admin_settings_lookup_confirm_keep()}</button>
+					<form method="GET">
+						<input type="hidden" name="tab" value="connections" />
+						<button
+							type="submit"
+							class="btn btn-outline"
+							aria-describedby="fuzzysearch-remove-confirm"
+							bind:this={fuzzysearchKeepButton}
+							onclick={async (event) => {
+								event.preventDefault();
+								confirmingFuzzysearchRemove = false;
+								await tick();
+								fuzzysearchRemoveButton?.focus();
+							}}
+						>{m.admin_settings_lookup_confirm_keep()}</button>
+					</form>
 				</div>
 			</div>
 		{:else}
-			<div class="key-actions">
+			<form class="key-actions" method="GET">
+				<input type="hidden" name="tab" value="connections" />
+				<input type="hidden" name="confirm" value="fuzzysearch-remove" />
 				<button
-					type="button"
+					type="submit"
 					class="btn btn-outline btn-remove"
 					aria-label={m.admin_settings_refurrer_remove_fuzzysearch_label()}
 					bind:this={fuzzysearchRemoveButton}
 					onclick={(event) => {
+						event.preventDefault();
 						noteRemoveOpened(event);
 						confirmingFuzzysearchRemove = true;
 					}}
 				>
 					{m.admin_settings_lookup_remove()}
 				</button>
-			</div>
+			</form>
 		{/if}
 	{/if}
 
@@ -1924,27 +1962,34 @@
 									{removingRefurrerKey ? m.admin_settings_lookup_removing() : m.admin_settings_lookup_confirm_remove()}
 								</button>
 							</form>
-							<button
-								type="button"
-								class="btn btn-outline"
-								aria-describedby="refurrer-remove-confirm"
-								bind:this={refurrerKeepButton}
-								onclick={async () => {
-									confirmingRefurrerRemove = false;
-									await tick();
-									refurrerRemoveButton?.focus();
-								}}
-							>{m.admin_settings_lookup_confirm_keep()}</button>
+							<form method="GET">
+								<input type="hidden" name="tab" value="connections" />
+								<button
+									type="submit"
+									class="btn btn-outline"
+									aria-describedby="refurrer-remove-confirm"
+									bind:this={refurrerKeepButton}
+									onclick={async (event) => {
+										event.preventDefault();
+										confirmingRefurrerRemove = false;
+										await tick();
+										refurrerRemoveButton?.focus();
+									}}
+								>{m.admin_settings_lookup_confirm_keep()}</button>
+							</form>
 						</div>
 					</div>
 				{:else}
-					<div class="key-actions">
+					<form class="key-actions" method="GET">
+						<input type="hidden" name="tab" value="connections" />
+						<input type="hidden" name="confirm" value="refurrer-remove" />
 						<button
-							type="button"
+							type="submit"
 							class="btn btn-outline btn-remove"
 							aria-label={m.admin_settings_refurrer_remove_label()}
 							bind:this={refurrerRemoveButton}
 							onclick={async (event) => {
+								event.preventDefault();
 								noteRemoveOpened(event);
 								confirmingRefurrerRemove = true;
 								await tick();
@@ -1953,7 +1998,7 @@
 						>
 							{m.admin_settings_lookup_remove()}
 						</button>
-					</div>
+					</form>
 				{/if}
 			{/if}
 		</div>

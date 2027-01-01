@@ -389,7 +389,7 @@ async function saveLookupKey(page: Page) {
 			.locator('input[name="fuzzysearchApiKey"]')
 			.fill(FAKE_KEY, { timeout: 2_500 });
 		await section(page)
-			.locator('form[action="?/saveFuzzysearchKey"] button[type="submit"]')
+			.locator('form[action="?tab=connections&/saveFuzzysearchKey"] button[type="submit"]')
 			.click({ timeout: 2_500 });
 		await expect(section(page).locator('.key-eyebrow.connected')).toBeVisible({ timeout: 5_000 });
 	}).toPass({ timeout: SAVE_KEY_BUDGET });

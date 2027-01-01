@@ -2354,6 +2354,26 @@ describe('settings — FuzzySearch key', () => {
 		expect(await getRawSetting(db, FUZZYSEARCH_KEY_REFUSED_SETTING)).toBe('');
 	});
 
+	it('keeps the old key and its refusal when saving the new one fails part way', async () => {
+		const { db, platform } = makeLoadDb();
+		await setRawSetting(db, FUZZYSEARCH_API_KEY_SETTING, 'fs-old-key-kept');
+		await setRawSetting(db, FUZZYSEARCH_KEY_REFUSED_SETTING, '2026-09-01T00:00:00.000Z');
+		failingWriteOf(platform, FUZZYSEARCH_KEY_REFUSED_SETTING);
+		await expect(
+			actions.saveFuzzysearchKey(keyEvent(platform, { fuzzysearchApiKey: 'fs-live-abcdef3k9q' }))
+		).rejects.toThrow();
+		expect(await getRawSetting(db, FUZZYSEARCH_API_KEY_SETTING)).toBe('fs-old-key-kept');
+		expect(await getRawSetting(db, FUZZYSEARCH_KEY_REFUSED_SETTING)).toBe('2026-09-01T00:00:00.000Z');
+	});
+
+	it('keeps the key when removing it fails part way', async () => {
+		const { db, platform } = makeLoadDb();
+		await setRawSetting(db, FUZZYSEARCH_API_KEY_SETTING, 'fs-old-key-kept');
+		failingWriteOf(platform, FUZZYSEARCH_KEY_REFUSED_SETTING);
+		await expect(actions.removeFuzzysearchKey({ platform } as never)).rejects.toThrow();
+		expect(await getRawSetting(db, FUZZYSEARCH_API_KEY_SETTING)).toBe('fs-old-key-kept');
+	});
+
 	it('exposes a mask and presence, never the key itself', async () => {
 		const { db, platform } = makeLoadDb();
 		await setRawSetting(db, FUZZYSEARCH_API_KEY_SETTING, 'fs-live-abcdef3k9q');
@@ -2498,6 +2518,28 @@ describe('artist lookup section markup (SONA-156)', () => {
 	});
 });
 
+// A key and its refusal marker are one change: when the marker write fails,
+// the key write is undone with it. Fails every write of `setting`.
+const failingWriteOf = (platform: App.Platform, setting: string) => {
+	const d1 = platform.env!.DB;
+	const realPrepare = d1.prepare.bind(d1);
+	d1.prepare = ((query: string) => {
+		const stmt = realPrepare(query);
+		return {
+			...stmt,
+			bind: (...params: unknown[]) => {
+				const bound = stmt.bind(...params) as unknown as Record<string, unknown>;
+				if (params[0] !== setting) return bound;
+				const fail = () => {
+					throw new Error('D1_ERROR: write failed');
+				};
+				return { ...bound, run: fail, _run: fail };
+			}
+		};
+	}) as typeof d1.prepare;
+};
+
+
 // The ReFurrer key (SONA-244): a raw setting too, with no deploy-secret form.
 describe('settings — ReFurrer key', () => {
 	const KEY = 'rfr_test0000invented7m2x';
@@ -2544,32 +2586,11 @@ describe('settings — ReFurrer key', () => {
 		expect(JSON.stringify(data)).not.toContain('invented');
 	});
 
-	// The key and its refusal marker are one change: when the marker write fails,
-	// the key write is undone with it.
-	const failingRefusalWrite = (platform: App.Platform) => {
-		const d1 = platform.env!.DB;
-		const realPrepare = d1.prepare.bind(d1);
-		d1.prepare = ((query: string) => {
-			const stmt = realPrepare(query);
-			return {
-				...stmt,
-				bind: (...params: unknown[]) => {
-					const bound = stmt.bind(...params) as unknown as Record<string, unknown>;
-					if (params[0] !== REFURRER_KEY_REFUSED_SETTING) return bound;
-					const fail = () => {
-						throw new Error('D1_ERROR: write failed');
-					};
-					return { ...bound, run: fail, _run: fail };
-				}
-			};
-		}) as typeof d1.prepare;
-	};
-
 	it('keeps the old key and its refusal when saving the new one fails part way', async () => {
 		const { db, platform } = makeLoadDb();
 		await setRawSetting(db, REFURRER_API_KEY_SETTING, 'rf-old-key-kept');
 		await setRawSetting(db, REFURRER_KEY_REFUSED_SETTING, '2026-12-01T00:00:00.000Z');
-		failingRefusalWrite(platform);
+		failingWriteOf(platform, REFURRER_KEY_REFUSED_SETTING);
 		await expect(save(platform, KEY)).rejects.toThrow();
 		expect(await getRawSetting(db, REFURRER_API_KEY_SETTING)).toBe('rf-old-key-kept');
 		expect(await getRawSetting(db, REFURRER_KEY_REFUSED_SETTING)).toBe('2026-12-01T00:00:00.000Z');
@@ -2578,7 +2599,7 @@ describe('settings — ReFurrer key', () => {
 	it('keeps the key when removing it fails part way', async () => {
 		const { db, platform } = makeLoadDb();
 		await setRawSetting(db, REFURRER_API_KEY_SETTING, 'rf-old-key-kept');
-		failingRefusalWrite(platform);
+		failingWriteOf(platform, REFURRER_KEY_REFUSED_SETTING);
 		await expect(actions.removeRefurrerKey({ platform } as never)).rejects.toThrow();
 		expect(await getRawSetting(db, REFURRER_API_KEY_SETTING)).toBe('rf-old-key-kept');
 	});
