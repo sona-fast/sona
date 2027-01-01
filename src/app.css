@@ -431,9 +431,9 @@ select.input {
 	-moz-appearance: none;
 	/* A stroked chevron, matching the icons around it. Gradient half-tiles drew
 	   the same shape filled, and stepped at 1x. */
-	/* The fallback only fires for a theme whose --input the generator could not
-	   bake into a caret (anything that is not a six-digit hex); without it that
-	   theme's selects would draw no caret at all. */
+	/* The fallback only fires when no block declares --select-caret (the
+	   generator bakes it from any hex or rgba() --input); without it the selects
+	   would draw no caret at all. */
 	background-image: var(--select-caret, url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='%236B6B6B'%20stroke-width='2'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Cpath%20d='m6%209%206%206%206-6'/%3E%3C/svg%3E"));
 	background-repeat: no-repeat;
 	background-position: right 14px center;
@@ -465,7 +465,9 @@ select.input {
 }
 
 select.input.input-active {
-	background-image: var(--select-caret-active, var(--select-caret));
+	/* Each fallback steps down one caret, ending at the plain grey one above,
+	   so a set select never loses its caret. */
+	background-image: var(--select-caret-active, var(--select-caret, url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='%236B6B6B'%20stroke-width='2'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Cpath%20d='m6%209%206%206%206-6'/%3E%3C/svg%3E")));
 }
 
 @media (forced-colors: active) {

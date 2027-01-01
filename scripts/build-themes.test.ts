@@ -76,6 +76,30 @@ describe('renderThemesCss', () => {
 		expect(active).toContain("d='m6%209%206%206%206-6'");
 	});
 
+	// cssValue accepts rgba() as well as hex, so a theme may set --input or
+	// --primary-text that way. Its blocks must still bake both carets in their
+	// own colour: without them they would inherit another block's caret.
+	it('bakes both carets from an rgba() --input and --primary-text', () => {
+		const rgbaThemes: ThemeDefinition[] = [
+			fixture[0],
+			{
+				id: 'rgba',
+				label: 'Fixture rgba',
+				dark: { input: 'rgba(120, 130, 140, 0.9)', primaryText: 'rgba(255, 136, 0, 1)' },
+				light: {}
+			}
+		];
+		const rgbaDark = renderThemesCss(rgbaThemes).match(/^\[data-theme-id='rgba'\] \{([^}]*)\}/m)?.[1] ?? '';
+		const carets = Object.fromEntries(
+			[...rgbaDark.matchAll(/(--select-caret(?:-active)?): url\("data:image\/svg\+xml,([^"]*)"\)/g)].map((m) => [
+				m[1],
+				decodeURIComponent(m[2])
+			])
+		);
+		expect(carets['--select-caret']).toContain("stroke='rgba(120, 130, 140, 0.9)'");
+		expect(carets['--select-caret-active']).toContain("stroke='rgba(255, 136, 0, 1)'");
+	});
+
 	it('bakes the caret colour a block INHERITS, not only one it declares', () => {
 		const altLight =
 			css.match(/\[data-theme-id='alt'\]\[data-theme='light'\] \{([^}]*)\}/)?.[1] ?? '';

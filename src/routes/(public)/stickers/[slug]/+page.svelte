@@ -19,6 +19,7 @@
 	import { cdnImage } from '$lib';
 	import * as m from '$lib/paraglide/messages';
 	import { packStatus } from '$lib/result-status';
+	import { focusFirstVisible } from '$lib/focus-first-visible';
 
 	let { data } = $props();
 
@@ -103,10 +104,10 @@
 	async function clearFilters() {
 		await goto(`/stickers/${data.pack.slug}`, { replaceState: true, noScroll: true, keepFocus: true });
 		await tick();
-		const chip =
-			gridSection?.querySelector<HTMLButtonElement>('.emoji-chip') ??
-			contribRow?.querySelector<HTMLButtonElement>('.contrib-chip');
-		chip?.focus();
+		focusFirstVisible(
+			gridSection?.querySelector<HTMLButtonElement>('.emoji-chip'),
+			contribRow?.querySelector<HTMLButtonElement>('.contrib-chip')
+		);
 	}
 
 	const activeEmoji = $derived(data.filters.emoji || data.filters.q);

@@ -499,6 +499,28 @@ test.describe('populated passport', () => {
 		expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('BODY');
 	});
 
+	// A phone hides the Photographer and Event selects, so Clear filters can't
+	// hand focus to one of them: it goes to the count line, which is on screen
+	// and takes focus without becoming a tab stop.
+	test('moves focus to a visible element when a phone clears a fursuit filter', async ({ page }) => {
+		await page.setViewportSize({ width: 390, height: 844 });
+		const clear = page.getByRole('link', { name: 'Clear filters' });
+		await page.goto('/gallery?view=fursuit&event=E2E%20Past%20Con%202025');
+		await waitForHydration(page);
+		await expect(page.getByRole('combobox', { name: 'Photographer', exact: true })).toBeHidden();
+		await expect(clear).toBeVisible();
+
+		await clear.click();
+		await expect(page).not.toHaveURL(/[?&]event=/);
+		await expect(clear).toHaveCount(0);
+		const focused = page.locator(':focus');
+		await expect(focused).toBeVisible();
+		await expect(focused).toBeInViewport();
+		await expect(focused).toHaveClass(/\bcount\b/);
+		expect(await focused.evaluate((e) => (e as HTMLElement).tabIndex)).toBe(-1);
+		expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('BODY');
+	});
+
 	// The Artwork/Fursuit switch stays on /gallery, so it updates in place like
 	// a filter change (#515): no scroll to the top, focus stays on the tab, and
 	// no new history entry. Leaving for /vr is a new page.

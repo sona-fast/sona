@@ -11,6 +11,7 @@
 	import Meta from '$lib/components/Meta.svelte';
 	import { formatDate, cdnImage, rawFallback } from '$lib';
 	import { clearFiltersHref, galleryContextQuery, galleryPageHref, showAllContentHref } from '$lib/gallery';
+	import { focusFirstVisible } from '$lib/focus-first-visible';
 	import * as m from '$lib/paraglide/messages';
 	import { galleryStatus } from '$lib/result-status';
 
@@ -77,17 +78,19 @@
 
 	// Clear filters unmounts itself, and SvelteKit then sends focus to the
 	// body (WCAG 2.4.3). With JS, clear in place and move focus to the first
-	// control, which stays mounted. The href still works without JS, and a
-	// modified click still opens a new tab.
+	// control, which stays mounted. A phone hides the Fursuit selects, so focus
+	// then goes to the count line instead. The href still works without JS, and
+	// a modified click still opens a new tab.
 	let searchInput = $state<HTMLInputElement>();
 	let photographerSelect = $state<HTMLSelectElement>();
+	let countLine = $state<HTMLParagraphElement>();
 	async function clearFilters(e: MouseEvent) {
 		if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
 		e.preventDefault();
 		const target = isFursuit ? photographerSelect : searchInput;
 		await goto(clearHref, { replaceState: true, noScroll: true, keepFocus: true });
 		await tick();
-		target?.focus();
+		focusFirstVisible(target, countLine);
 	}
 
 	const siteName = data.settings?.siteName ?? APP_NAME;
@@ -217,7 +220,7 @@
 	<!-- Under the bar, not in the header: the header is the h1 alone on all
 	     three pages, so a second line that wraps cannot move the bar. -->
 	<div class="count-row">
-		<p class="count">
+		<p class="count" tabindex="-1" bind:this={countLine}>
 			{isFursuit ? m.gallery_count_fursuit({ count: data.fursuitPhotos.length }) : m.gallery_count_artwork({ count: data.total })}
 		</p>
 		{#if showClear}

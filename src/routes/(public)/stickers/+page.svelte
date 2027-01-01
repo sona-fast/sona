@@ -12,6 +12,7 @@
 	import { cdnImage } from '$lib';
 	import * as m from '$lib/paraglide/messages';
 	import { stickersStatus } from '$lib/result-status';
+	import { focusFirstVisible } from '$lib/focus-first-visible';
 
 	let { data } = $props();
 
@@ -39,7 +40,7 @@
 	async function clearFilters() {
 		await goto('/stickers', { replaceState: true, noScroll: true, keepFocus: true });
 		await tick();
-		searchInput?.focus();
+		focusFirstVisible(searchInput);
 	}
 
 	// Derive active emoji label for display in summary.

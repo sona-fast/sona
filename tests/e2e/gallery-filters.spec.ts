@@ -472,7 +472,10 @@ test.describe('a set gallery filter on a phone', () => {
 		expect(urlParams(page.url())).toEqual({ sort: 'oldest' });
 		await expect(cardLinks(page)).toHaveCount(5);
 		await expect(clearFilters(page)).toHaveCount(0);
+		// The search box is one of the two controls a phone shows, so the focus
+		// it takes is on screen.
 		await expect(page.locator('.filters input[type="search"]')).toBeFocused();
+		await expect(page.locator('.filters input[type="search"]')).toBeVisible();
 		await expect(page.locator('[role="status"].sr-only')).not.toContainText('Content:');
 	});
 });

@@ -151,6 +151,11 @@ const RGBA = new RegExp(
 	`^rgba\\(\\s*${CHANNEL}\\s*,\\s*${CHANNEL}\\s*,\\s*${CHANNEL}\\s*,\\s*(?:0|1|0?\\.\\d+|1\\.0+)\\s*\\)$`
 );
 
+/** A colour written out (hex or rgba()), as opposed to an alias: the forms cssValue emits as written. */
+export function isColourLiteral(value: string): boolean {
+	return HEX.test(value) || RGBA.test(value);
+}
+
 export function isAlias(value: TokenValue): value is TokenAlias {
 	return typeof value === 'object' && value !== null && 'ref' in value;
 }
