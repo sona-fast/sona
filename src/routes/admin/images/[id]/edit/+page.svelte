@@ -969,8 +969,9 @@
 					<!-- Same shape as the commissioned-date and source-URL fields: the
 					     label wraps its own text, the "From lookup" tag is a sibling
 					     reached through aria-describedby (SONA-220), and typing in the
-					     field drops the tag. -->
-					<div class="field">
+					     field drops the tag. Typing in any of these is a change to the
+					     artist, so an import that lands after it only joins the list. -->
+					<div class="field" oninput={() => artistChanges++}>
 						<div class="label-row">
 							<label class="field-label" for="artistName">{m.admin_field_artist_name()}</label>
 							{#if nameTagged}
@@ -990,7 +991,7 @@
 							required
 						/>
 					</div>
-					<div class="social-grid">
+					<div class="social-grid" oninput={() => artistChanges++}>
 						<div class="field">
 							<div class="label-row">
 								<label class="field-label" for="new-artist-twitter">Twitter/X</label>

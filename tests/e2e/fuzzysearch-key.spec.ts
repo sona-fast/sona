@@ -404,12 +404,12 @@ test.describe('admin settings artist lookup key', () => {
 			const held = first === 'save' ? '?/saveRefurrerKey' : '?/removeRefurrerKey';
 			let answer!: () => void;
 			const holding = new Promise<void>((resolve) => (answer = resolve));
-			let out = 0;
+			let reached = false;
 			await page.route(
 				(url) => url.search === held,
 				async (route) => {
-					out++;
 					const res = await route.fetch();
+					reached = true;
 					await holding;
 					await route.fulfill({ response: res });
 				}
@@ -424,15 +424,22 @@ test.describe('admin settings artist lookup key', () => {
 				await refurrer.getByRole('button', { name: 'Remove', exact: true }).click();
 			};
 			await (first === 'save' ? submitSave : submitRemoval)();
-			await expect.poll(() => out).toBe(1);
+			await expect.poll(() => reached).toBe(true);
+			// The other is refused in the page while the first is out: it sends nothing.
 			const other = first === 'save' ? '?/removeRefurrerKey' : '?/saveRefurrerKey';
-			const second = page
-				.waitForResponse((res) => res.url().includes(other), { timeout: 3000 })
-				.catch(() => null);
+			const sent = page
+				.waitForRequest((req) => new URL(req.url()).search === other, { timeout: 3000 })
+				.then(() => true, () => false);
 			await (first === 'save' ? submitRemoval : submitSave)();
-			await second;
+			expect(await sent).toBe(false);
 			answer();
 			await expect(refurrer.locator('[aria-busy="true"]')).toHaveCount(0);
+			// A save that lands with the removal question open closes it: the question
+			// was about the key the save replaced.
+			if (first === 'save') {
+				await expect(refurrer.locator('.remove-confirm')).toHaveCount(0);
+				await expect(refurrer.getByRole('button', { name: 'Remove key for ReFurrer' })).toBeFocused();
+			}
 			const shown = (await record.count()) ? await record.innerText() : null;
 
 			await page.unroute('**/admin/settings', refused);

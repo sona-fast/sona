@@ -1850,6 +1850,8 @@
 						savingRefurrerKey = false;
 						if (result.type === 'success') {
 							refurrerKey = { record: (result.data?.refurrerKeyRecord as string | undefined) ?? null, refusedAt: null };
+							// A removal question opened on the refused key would now be about this one.
+							confirmingRefurrerRemove = false;
 						}
 						await tick();
 						if (result.type === 'success') {

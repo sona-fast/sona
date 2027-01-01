@@ -8432,6 +8432,28 @@ test.describe('with a key saved', () => {
 			return release;
 		}
 
+		// The name and a link sit in separate blocks of the form; each one counts alone.
+		for (const [field, typed] of [
+			['#artistName', 'Rowan'],
+			['input[name="telegram"]', 't.me/rowan_draws']
+		] as const) {
+			test(`edit page: ${field} typed into the new-artist form while an import saves is kept`, async ({ page }) => {
+				await stubLookup(page, byAfterdark);
+				await stubIdentity(page, importStates[0].body);
+				const release = await holdSave(page);
+				await gotoEditHydrated(page);
+				// New-artist mode before the import starts, so the mode switch is not what it sees.
+				await page.locator('.artist-toggle').getByRole('button', { name: 'Add New Artist' }).click();
+				await lookUp(page);
+				await save(page);
+				await expect(button(page, 'Importing…')).toBeVisible();
+				await page.locator(field).fill(typed);
+				release();
+				await expect(button(page, 'Importing…')).toHaveCount(0);
+				await expect(page.locator(field)).toHaveValue(typed);
+			});
+		}
+
 		test('an import that outlasts its panel only adds the artist to the list', async ({ page }) => {
 			await stubLookup(page, byAfterdark);
 			await stubIdentity(page, importStates[0].body);
