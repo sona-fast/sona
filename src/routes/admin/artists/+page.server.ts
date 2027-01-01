@@ -9,7 +9,7 @@ import {
 	shouldWriteAvatar
 } from '$lib/server/avatar';
 import { sanitizeText, parsePageParam } from '$lib/server/validate';
-import { SOCIAL_KEY_TO_PLATFORM, findLocalArtistsByHandle, normalizeSocialUrl } from '$lib/server/handle-normalize';
+import { becomesSomebodyElse, normalizeSocialUrl } from '$lib/server/handle-normalize';
 import {
 	isRegistryEnabled,
 	isRegistryRefusal,
@@ -29,7 +29,6 @@ import { cleanMessage } from '$lib/server/metrics';
 import { artistIsLedgerOnly, artistShownPublicly } from '$lib/server/artist-visibility';
 import { artistDeleteBlockerCounts, artistDeleteBlockedError } from '$lib/server/artist-delete-blockers';
 import { parseDismissed, addDismissed } from '$lib/server/registry-dismissals';
-import { socialHandle } from '$lib/social-label';
 import type { Actions, PageServerLoad } from './$types';
 
 // site_settings key: JSON array of registry submission ids the contributor has
@@ -325,20 +324,9 @@ export const actions = {
 		// The links that say who the artist is: each profile site but Telegram. A row
 		// whose stored one now goes to another account, or is gone, is somebody else.
 		// Without any, the name is all there was. Filling an empty one changes nothing.
-		const links = { furAffinityUrl, blueskyUrl, twitterUrl, deviantArtUrl, patreonUrl, instagramUrl };
-		const held = (Object.keys(links) as (keyof typeof links)[]).filter((key) => existing?.[key]);
-		const sameAccount = (key: (typeof held)[number]) => {
-			if (links[key] === existing![key]) return true;
-			const platform = SOCIAL_KEY_TO_PLATFORM[key];
-			// The handle, not the link: a link on sfw.furaffinity.net would be read as its host.
-			// Each way round, because only a stored link is read on a DeviantArt subdomain.
-			const holds = (link: string | null, other: string | null) =>
-				findLocalArtistsByHandle([{ [key]: link }], platform, [socialHandle(platform, other) ?? '']).length > 0;
-			return holds(existing![key], links[key]) || holds(links[key], existing![key]);
-		};
-		const personChanged = held.length
-			? !held.every(sameAccount)
-			: name !== existing?.name;
+		const personChanged = becomesSomebodyElse(existing ?? {}, {
+			name, furAffinityUrl, blueskyUrl, twitterUrl, deviantArtUrl, patreonUrl, instagramUrl
+		});
 		let avatarUrl = existing?.avatarUrl ?? null;
 		let writeResolved = false;
 		if (!avatarSocialsPosted) {

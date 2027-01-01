@@ -354,6 +354,48 @@ describe('syncArtists delta feed — Patreon links are stored flat', () => {
 	});
 });
 
+// SONA-244: with "keep updated" on, the registry's copy replaces the artist's
+// links. One that now goes to another account is somebody else, so ReFurrer's id
+// for the old artist goes with it.
+describe('syncArtists delta feed — the ReFurrer id', () => {
+	async function syncOver(stored: Record<string, string>, socials: Record<string, string>, displayName = 'Thistle') {
+		const db = makeDb();
+		const now = new Date().toISOString();
+		await db
+			.insert(artists)
+			.values({ name: 'Thistle', globalId: 'g-thistle', refurrerPersonId: 'p1abc', createdAt: now, ...stored });
+		stubDeltaResponse(200, {
+			artists: [{ ...deltaArtist('g-thistle', 3, now), displayName, socials }],
+			nextCursor: null
+		});
+		await syncArtists(db, ENV, { registryOverridesLocal: true } as unknown as SiteSettings);
+		return (await db.select().from(artists).get())!.refurrerPersonId;
+	}
+	const FA = (user: string) => `https://www.furaffinity.net/user/${user}/`;
+
+	it('is kept for the same account, and when the copy adds a link', async () => {
+		expect(await syncOver({ furAffinityUrl: FA('thistle') }, { furAffinityUrl: FA('Thistle') })).toBe('p1abc');
+		expect(
+			await syncOver(
+				{ furAffinityUrl: FA('thistle') },
+				{ furAffinityUrl: FA('thistle'), twitterUrl: 'https://twitter.com/thistle' }
+			)
+		).toBe('p1abc');
+	});
+
+	it('is dropped when a link goes to another account, or is gone', async () => {
+		expect(await syncOver({ furAffinityUrl: FA('thistle') }, { furAffinityUrl: FA('thorn') })).toBeNull();
+		expect(
+			await syncOver({ furAffinityUrl: FA('thistle'), twitterUrl: 'https://twitter.com/thistle' }, { furAffinityUrl: FA('thistle') })
+		).toBeNull();
+	});
+
+	it('goes by the name when the artist had no link that says who they are', async () => {
+		expect(await syncOver({}, {})).toBe('p1abc');
+		expect(await syncOver({}, {}, 'Thorn')).toBeNull();
+	});
+});
+
 describe('syncArtists backfill — identity verification', () => {
 	const now = new Date().toISOString();
 

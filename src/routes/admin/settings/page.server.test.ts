@@ -2549,6 +2549,8 @@ describe('settings — ReFurrer key', () => {
 		await setRawSetting(db, REFURRER_API_KEY_SETTING, KEY);
 		await setRawSetting(db, REFURRER_KEY_REFUSED_SETTING, '2026-12-01T00:00:00.000Z');
 		expect(await actions.removeRefurrerKey({ platform } as never)).toEqual({ refurrerKeyRemoved: true });
+		expect(await getRawSetting(db, REFURRER_API_KEY_SETTING)).toBe('');
+		expect(await getRawSetting(db, REFURRER_KEY_REFUSED_SETTING)).toBe('');
 		expect(await loaded(platform)).toMatchObject({ refurrerKeyRecord: null, refurrerKeyRefusedAt: null });
 	});
 });

@@ -928,6 +928,24 @@ describe('personLinks', () => {
 		});
 	});
 
+	// The registry stores and matches a Bluesky link written with the DID.
+	it('searches by the DID for an open Bluesky account whose handle did not resolve', () => {
+		const unresolved = acct({ site: 'bluesky', handle: '', stableId: DID });
+		expect(personLinks(human([acct({ handle: 'wren' }), unresolved]), e621Post, [])).toEqual([
+			FA('wren').replace(/\/$/, ''),
+			BSKY(DID)
+		]);
+		// A resolved handle is still the one searched for.
+		expect(personLinks(human([acct({ site: 'bluesky', handle: 'wren.example', stableId: DID })]), e621Post, [])).toEqual([
+			BSKY('wren.example')
+		]);
+		// Not twice, when the first search sent the post's DID.
+		expect(personLinks(human([unresolved]), { ...bskyPost, handles: [] }, [])).toEqual([]);
+		// The dialog isn't filled with it: the owner sees no handle to check it by.
+		const offered = decide({ people: [human([unresolved])] });
+		expect(offered.kind === 'new' && offered.person.prefill).toEqual({});
+	});
+
 	it('searches for nobody the site already has', () => {
 		const person = human([
 			acct(),

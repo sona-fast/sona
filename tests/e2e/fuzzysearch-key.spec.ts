@@ -1,4 +1,4 @@
-import { test, expect, type Page, type Request } from '@playwright/test';
+import { test, expect, type Page, type Request, type Route } from '@playwright/test';
 import { adminLogin, openConnectionsTab } from './admin-login';
 import { waitForNavHeight } from './site-chrome-helpers';
 
@@ -360,6 +360,96 @@ test.describe('admin settings artist lookup key', () => {
 		await confirmRemoval(page);
 		await expect(refurrer).toHaveCount(0);
 	});
+
+	// A refused key shows the save form and the removal together. With one out,
+	// the other waits, so the page shows what a reload shows once both settle.
+	for (const first of ['save', 'removal'] as const) {
+		test(`a refused ReFurrer key shows what is stored after a ${first} and then the other`, async ({ page }) => {
+			const refurrer = section(page).locator('.refurrer-key');
+			const field = refurrer.locator('#refurrer-key');
+			const save = refurrer.getByRole('button', { name: 'Save key' });
+			const record = refurrer.locator('.key-record');
+			await expect(async () => {
+				await page.goto('/admin/settings');
+				await openConnectionsTab(page, section(page));
+				if ((await removeButton(page).count()) === 0) {
+					await keyInput(page).fill(FAKE_KEY);
+					await saveButton(page).click();
+				}
+				await expect(removeButton(page)).toBeVisible({ timeout: 1500 });
+			}).toPass();
+			await field.fill('rfr_e2e0000invented7m2x');
+			await save.click();
+			await expect(record).toContainText('7m2x');
+
+			// Refused, without asking ReFurrer: the page's own data says so.
+			const refused = async (route: Route) => {
+				if (route.request().method() !== 'GET') return route.fallback();
+				const res = await route.fetch();
+				const html = await res.text();
+				expect(html).toContain('refurrerKeyRefusedAt:null');
+				const { 'content-security-policy': _, ...headers } = res.headers();
+				await route.fulfill({
+					status: res.status(),
+					headers,
+					body: html.replace('refurrerKeyRefusedAt:null', 'refurrerKeyRefusedAt:"Dec 1, 2026"')
+				});
+			};
+			await page.route('**/admin/settings', refused);
+			await page.reload();
+			await openConnectionsTab(page, section(page));
+			await expect(refurrer.locator('.lapsed-line')).toBeVisible();
+
+			// The first reaches the server, and its answer is held until the other is sent.
+			const held = first === 'save' ? '?/saveRefurrerKey' : '?/removeRefurrerKey';
+			let answer!: () => void;
+			const holding = new Promise<void>((resolve) => (answer = resolve));
+			let out = 0;
+			await page.route(
+				(url) => url.search === held,
+				async (route) => {
+					out++;
+					const res = await route.fetch();
+					await holding;
+					await route.fulfill({ response: res });
+				}
+			);
+			const submitSave = async () => {
+				await field.fill('rfr_e2e0000invented9q4z');
+				await save.click();
+			};
+			const submitRemoval = async () => {
+				await refurrer.getByRole('button', { name: 'Remove key for ReFurrer' }).click();
+				await page.waitForTimeout(REFLEX_GUARD_MS);
+				await refurrer.getByRole('button', { name: 'Remove', exact: true }).click();
+			};
+			await (first === 'save' ? submitSave : submitRemoval)();
+			await expect.poll(() => out).toBe(1);
+			const other = first === 'save' ? '?/removeRefurrerKey' : '?/saveRefurrerKey';
+			const second = page
+				.waitForResponse((res) => res.url().includes(other), { timeout: 3000 })
+				.catch(() => null);
+			await (first === 'save' ? submitRemoval : submitSave)();
+			await second;
+			answer();
+			await expect(refurrer.locator('[aria-busy="true"]')).toHaveCount(0);
+			const shown = (await record.count()) ? await record.innerText() : null;
+
+			await page.unroute('**/admin/settings', refused);
+			await page.reload();
+			await openConnectionsTab(page, section(page));
+			await expect(field.or(record).first()).toBeVisible();
+			expect((await record.count()) ? await record.innerText() : null).toBe(shown);
+			// The first one sent is the one that stands.
+			if (first === 'save') expect(shown).toContain('9q4z');
+			else expect(shown).toBeNull();
+
+			await removeSavedRefurrerKey(page);
+			await removeButton(page).click();
+			await confirmRemoval(page);
+			await expect(refurrer).toHaveCount(0);
+		});
+	}
 });
 
 // The save above writes to the SHARED seeded DB. If anything between it and the

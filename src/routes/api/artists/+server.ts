@@ -5,7 +5,7 @@ import { artists } from '$lib/server/db/schema';
 import { resolveOrCreateArtist } from '$lib/server/sticker-import';
 import { getSettings } from '$lib/server/settings';
 import { sanitizeText, sanitizeUrl } from '$lib/server/validate';
-import { normalizeSocialUrl, socialsToHandles } from '$lib/server/handle-normalize';
+import { becomesSomebodyElse, normalizeSocialUrl, socialsToHandles } from '$lib/server/handle-normalize';
 import { isRefurrerPersonId } from '$lib/artist-identity';
 import type { RequestHandler } from './$types';
 
@@ -75,15 +75,33 @@ export const POST: RequestHandler = async ({ request, platform, url }) => {
 		// Guard registryVersion like socials/avatar: a missing/non-finite version must
 		// not blank an existing local registry_version (the block's never-blank rule).
 		if (registryVersion !== null) registryFields.registryVersion = registryVersion;
+		// ReFurrer named whoever the local row was (SONA-244). A copy that puts
+		// another account where the row had one is somebody else, so the id goes.
+		// A link the copy doesn't have never blanks one, so it changes nothing.
+		const sent = { name, ...Object.fromEntries(Object.entries(socials).filter(([, v]) => v)) };
+		const refurrerFields = (row: Parameters<typeof becomesSomebodyElse>[0]) =>
+			becomesSomebodyElse(row, sent) ? { refurrerPersonId: null } : {};
 
 		// 1. Already linked locally → refresh it from the registry copy.
 		const byGid = await db
-			.select({ id: artists.id })
+			.select({
+				id: artists.id,
+				name: artists.name,
+				twitterUrl: artists.twitterUrl,
+				blueskyUrl: artists.blueskyUrl,
+				furAffinityUrl: artists.furAffinityUrl,
+				deviantArtUrl: artists.deviantArtUrl,
+				patreonUrl: artists.patreonUrl,
+				instagramUrl: artists.instagramUrl
+			})
 			.from(artists)
 			.where(eq(artists.globalId, globalId))
 			.get();
 		if (byGid) {
-			await db.update(artists).set(registryFields).where(eq(artists.id, byGid.id));
+			await db
+				.update(artists)
+				.set({ ...registryFields, ...refurrerFields(byGid) })
+				.where(eq(artists.id, byGid.id));
 			return json({ id: byGid.id, name, status: 'reused', hasTelegram: await storedHasTelegram(byGid.id) });
 		}
 
@@ -99,7 +117,7 @@ export const POST: RequestHandler = async ({ request, platform, url }) => {
 				if (socialsToHandles(a).some((h) => want.has(`${h.platform} ${h.handleNorm}`))) {
 					await db
 						.update(artists)
-						.set({ ...registryFields, globalId, ledgerPrivate: false })
+						.set({ ...registryFields, ...refurrerFields(a), globalId, ledgerPrivate: false })
 						.where(eq(artists.id, a.id));
 					return json({ id: a.id, name, status: 'linked', hasTelegram: await storedHasTelegram(a.id) });
 				}

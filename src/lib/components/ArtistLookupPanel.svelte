@@ -383,15 +383,18 @@
 		panelEl?.querySelector<HTMLButtonElement>('[data-lookup-close]')?.focus();
 	});
 
-	// The result each request is out for, not a flag: the panel can move on to
-	// another file's result, which has nothing running.
-	let asking = $state.raw<LookupResponse | null>(null);
-	// An import by the matches of the result it is for: the answer to Try again
-	// replaces the result, and the save it sent is still running.
-	let importing = $state.raw<LookupResponse['matches'] | null>(null);
-	let importFailed = $state.raw<LookupResponse['matches'] | null>(null);
-	const isAsking = $derived(!!data && asking === data);
-	const isImporting = $derived(!!data && importing === data.matches);
+	// Each request by the matches of the result it is for, not a flag: the panel
+	// can move on to another file's result and start one there, then come back.
+	// The answer to Try again replaces the result, and the save it sent is still
+	// running. Only a request's own entry goes when it ends.
+	type Matches = LookupResponse['matches'];
+	let asking = $state.raw(new Set<Matches>());
+	let importing = $state.raw(new Set<Matches>());
+	let importFailed = $state.raw(new Set<Matches>());
+	const isAsking = $derived(!!data && asking.has(data.matches));
+	const isImporting = $derived(!!data && importing.has(data.matches));
+	const adding = (set: Set<Matches>, matches: Matches) => new Set(set).add(matches);
+	const without = (set: Set<Matches>, matches: Matches) => new Set([...set].filter((m) => m !== matches));
 
 	// The answer to who drew the post swaps buttons in where Close or Try again
 	// stood, so a click already on its way there could save an artist. For this long
@@ -439,22 +442,22 @@
 	}
 
 	async function askAgain() {
-		const asked = data;
-		if (!asked || asking === asked) return;
-		asking = asked;
+		const asked = data?.matches;
+		if (!asked || asking.has(asked)) return;
+		asking = adding(asking, asked);
 		await onaskagain();
-		if (asking === asked) asking = null;
+		asking = without(asking, asked);
 		await keepFocus();
 	}
 
 	async function importArtist(artist: RegistryCandidate) {
 		const from = data?.matches;
-		if (!from || importing === from) return;
-		importing = from;
-		importFailed = null;
+		if (!from || importing.has(from)) return;
+		importing = adding(importing, from);
+		importFailed = without(importFailed, from);
 		const saved = await onimport(artist);
-		if (importing === from) importing = null;
-		if (!saved) importFailed = from;
+		importing = without(importing, from);
+		if (!saved) importFailed = adding(importFailed, from);
 		await keepFocus();
 	}
 
@@ -928,7 +931,7 @@
 								>
 							</p>
 						{/each}
-						{#if importFailed === data?.matches}
+						{#if data && importFailed.has(data.matches)}
 							<p class="lookup-status lookup-warn">{m.admin_lookup_identity_import_failed()}</p>
 						{/if}
 					{:else if outcome === 'existing'}

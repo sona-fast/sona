@@ -85,6 +85,44 @@ export function findLocalArtistsByHandle<T extends Record<string, unknown>>(
 	);
 }
 
+/** The profile links that say who an artist is: each site but Telegram. */
+const IDENTITY_SOCIAL_KEYS = [
+	'furAffinityUrl',
+	'blueskyUrl',
+	'twitterUrl',
+	'deviantArtUrl',
+	'patreonUrl',
+	'instagramUrl'
+] as const;
+
+/**
+ * Whether a stored link and a new one in the same socials field (`twitterUrl`, …)
+ * go to the same account. Compares the handle, not the link: a link on
+ * sfw.furaffinity.net would be read as its host. Each way round, because only a
+ * stored link is read on a DeviantArt subdomain.
+ */
+function sameSocialAccount(key: string, stored: string | null, next: string | null): boolean {
+	if (next === stored) return true;
+	const platform = SOCIAL_KEY_TO_PLATFORM[key];
+	const holds = (link: string | null, other: string | null) =>
+		findLocalArtistsByHandle([{ [key]: link }], platform, [socialHandle(platform, other) ?? '']).length > 0;
+	return holds(stored, next) || holds(next, stored);
+}
+
+type IdentityFields = Partial<Record<(typeof IDENTITY_SOCIAL_KEYS)[number] | 'name', string | null>>;
+
+/**
+ * Whether what is written over a stored artist makes them somebody else: a link
+ * they had now goes to another account, or is blanked (null). Without any such
+ * link, the name is all there was. A field left out of `next` (undefined), or one
+ * the artist didn't have, changes nothing.
+ */
+export function becomesSomebodyElse(stored: IdentityFields, next: IdentityFields): boolean {
+	const held = IDENTITY_SOCIAL_KEYS.filter((key) => stored[key]);
+	if (!held.length) return next.name !== undefined && next.name !== stored.name;
+	return held.some((key) => next[key] !== undefined && !sameSocialAccount(key, stored[key]!, next[key] ?? null));
+}
+
 /**
  * The handles in a row's stored `platform` links, read the way the pasted link
  * is (socialHandle), so a profile on the platform's own subdomain matches:

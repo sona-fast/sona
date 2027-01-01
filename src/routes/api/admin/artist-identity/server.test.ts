@@ -344,6 +344,22 @@ describe('POST /api/admin/artist-identity', () => {
 			await ctx.db.insert(artists).values({ name: 'Ink', blueskyUrl, createdAt: '2026-01-01' });
 			expect((await answer(faPost)).finding).toMatchObject({ kind: 'local', artist: { name: 'Ink' } });
 		});
+
+		// The registry stores and matches a Bluesky link written with the DID.
+		it('is searched for in the registry by its DID', async () => {
+			registry = () => ok({ artists: [] });
+			await answer(weasylPost, withRegistry);
+			const sent = asked(REGISTRY).flatMap((c) => c.url.searchParams.getAll('handle'));
+			expect(sent).toContain(`https://bsky.app/profile/${DID}`);
+		});
+
+		it('is the registry artist saved under that DID, not somebody new', async () => {
+			const blueskyUrl = `https://bsky.app/profile/${DID}`;
+			registry = (url) =>
+				ok({ artists: url.searchParams.getAll('handle').includes(blueskyUrl) ? [regArtist('g1', 'Inkfox', { blueskyUrl })] : [] });
+			const { finding } = await answer(weasylPost, withRegistry);
+			expect(finding).toMatchObject({ kind: 'registry', artist: { globalId: 'g1' } });
+		});
 	});
 
 	describe('when ReFurrer fails', () => {

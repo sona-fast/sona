@@ -228,6 +228,15 @@ function profileLinks(account: RefurrerAccount): string[] {
 	);
 }
 
+/** An open account's links to search the registry for. A Bluesky account whose
+ * handle didn't resolve is searched by its DID, the way `registryQueries` sends a
+ * post's. Only here: the owner has no handle to check a prefilled one by. */
+function searchLinks(account: RefurrerAccount): string[] {
+	const links = profileLinks(account);
+	if (links.length || platformOf(account.site) !== 'bluesky' || !account.stableId.startsWith('did:')) return links;
+	return [blueskyHandleLink(account.stableId)];
+}
+
 /** Registry searches for the person's own accounts, less the links the first search
  * sent. The limit is on accounts that search didn't cover, and each brings every
  * spelling of its link, so a second spelling never takes the place of another site.
@@ -238,7 +247,7 @@ export function personLinks(person: RefurrerPersonRecord, post: IdentityRequest,
 	const open = person.accounts.filter((a) => isOpen(a, person));
 	if (rows.some((row) => row.refurrerPersonId === person.id) || rowsWith(rows, open).length) return [];
 	const sent = new Set(registryQueries(post).links.map(linkKey));
-	const accounts = open.map(profileLinks).filter((links) => links.length);
+	const accounts = open.map(searchLinks).filter((links) => links.length);
 	const isCovered = (links: string[]) => links.some((link) => sent.has(linkKey(link)));
 	const others = accounts.filter((links) => !isCovered(links)).slice(0, MAX_PERSON_ACCOUNTS);
 	const links = [...accounts.filter(isCovered), ...others].flat();

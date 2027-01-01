@@ -8472,6 +8472,102 @@ test.describe('with a key saved', () => {
 			await testInfo.attach('variant-different-artist', { path, contentType: 'image/png' });
 		});
 
+		// The panel moves between files' results. Each keeps its own request out, so
+		// going back to one can't send it twice, and one landing doesn't end another.
+		const pickParent = (page: Page, nth: number) => page.locator('input[name="parentPick"]').nth(nth).check();
+
+		test('Try again out on two files stays out on each until its own answer', async ({ page }) => {
+			await stubLookup(page, strangerBody('thistle'));
+			const down = identityBody(NOBODY, { refurrer: 'unavailable' });
+			const held: (() => void)[] = [];
+			let asked = 0;
+			await page.route('**/api/admin/artist-identity', async (route) => {
+				// Each file's lookup answers at once, and each Try again is held open.
+				if (++asked % 2 === 0) await new Promise<void>((resolve) => held.push(resolve));
+				return route.fulfill({ json: down });
+			});
+			const tryAgain = (page: Page) => button(page, 'Try again');
+			await twoDoneTiles(page);
+			await tileLookup(page).nth(0).click();
+			await act(page, 'Try again');
+			await expect.poll(() => held.length).toBe(1);
+			await pickParent(page, 1);
+			await tileLookup(page).nth(1).click();
+			await expect(tryAgain(page)).toHaveAttribute('aria-disabled', 'false');
+			await act(page, 'Try again');
+			await expect.poll(() => held.length).toBe(2);
+
+			await pickParent(page, 0);
+			await expect(tryAgain(page)).toHaveAttribute('aria-disabled', 'true');
+			await act(page, 'Try again');
+			held[0]();
+			await expect(tryAgain(page)).toHaveAttribute('aria-disabled', 'false');
+			await pickParent(page, 1);
+			await expect(tryAgain(page)).toHaveAttribute('aria-disabled', 'true');
+			held[1]();
+			await expect(tryAgain(page)).toHaveAttribute('aria-disabled', 'false');
+			expect(asked).toBe(4);
+		});
+
+		test('an import out on two files stays out on each until its own save', async ({ page }) => {
+			await stubLookup(page, byAfterdark);
+			await stubIdentity(page, importStates[0].body);
+			const held: (() => void)[] = [];
+			await page.route('**/api/artists', async (route) => {
+				const body = route.request().postDataJSON();
+				await new Promise<void>((resolve) => held.push(resolve));
+				return route.fulfill({ json: { id: 9001, name: body.name, status: 'created', hasTelegram: false } });
+			});
+			await twoDoneTiles(page);
+			await tileLookup(page).nth(0).click();
+			await save(page);
+			await expect.poll(() => held.length).toBe(1);
+			await pickParent(page, 1);
+			await tileLookup(page).nth(1).click();
+			await save(page);
+			await expect.poll(() => held.length).toBe(2);
+
+			await pickParent(page, 0);
+			await expect(button(page, 'Importing…')).toBeVisible();
+			await act(page, 'Importing…');
+			held[0]();
+			await expect(button(page, 'Importing…')).toHaveCount(0);
+			await pickParent(page, 1);
+			await expect(button(page, 'Importing…')).toBeVisible();
+			held[1]();
+			await expect(button(page, 'Importing…')).toHaveCount(0);
+			expect(held).toHaveLength(2);
+		});
+
+		test("a failed import still says so after another file's import starts", async ({ page }) => {
+			await stubLookup(page, byAfterdark);
+			await stubIdentity(page, importStates[0].body);
+			const failed = "Sona couldn't import this artist. Try again.";
+			let saves = 0;
+			let release!: () => void;
+			const held = new Promise<void>((resolve) => (release = resolve));
+			await page.route('**/api/artists', async (route) => {
+				if (++saves === 1) return route.fulfill({ status: 500, json: { error: 'down' } });
+				await held;
+				return route.fulfill({ json: { id: 9001, name: 'Maincat', status: 'created', hasTelegram: false } });
+			});
+			await twoDoneTiles(page);
+			await tileLookup(page).nth(0).click();
+			await save(page);
+			await expect(panel(page).getByText(failed)).toBeVisible();
+			await pickParent(page, 1);
+			await tileLookup(page).nth(1).click();
+			await save(page);
+			await expect(button(page, 'Importing…')).toBeVisible();
+			await expect(panel(page).getByText(failed)).toHaveCount(0);
+
+			await pickParent(page, 0);
+			await expect(panel(page).getByText(failed)).toBeVisible();
+			release();
+			await pickParent(page, 1);
+			await expect(button(page, 'Importing…')).toHaveCount(0);
+		});
+
 		test('v: says so when neither service names an artist', async ({ page }, testInfo) => {
 			await stubLookup(page, strangerBody('thistle'));
 			await stubIdentity(page, identityBody(NOBODY));

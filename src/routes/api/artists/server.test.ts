@@ -203,6 +203,77 @@ describe('POST /api/artists — ReFurrer id', () => {
 			expect(await saved({ refurrerPersonId: bad })).toBeNull();
 		}
 	});
+
+	// A registry import that swaps one of the artist's accounts for another is
+	// somebody else, so ReFurrer's id for the old artist goes. The same account
+	// written another way, or a link the artist didn't have, keeps it.
+	describe('on a local artist the registry import refreshes', () => {
+		const stored = {
+			twitterUrl: 'https://x.com/Thistle',
+			furAffinityUrl: 'https://www.furaffinity.net/user/thistle/'
+		};
+		const imported = async (linked: boolean, body: Record<string, unknown>) => {
+			const { db, platform } = makeDb();
+			await db.insert(artists).values({
+				name: 'Thistle',
+				refurrerPersonId: 'p1abc',
+				createdAt: '2026-07-01',
+				...(linked ? { globalId: GID } : {}),
+				...stored
+			});
+			const res = await post(platform, { name: 'Thistle', globalId: GID, registryVersion: 2, ...body });
+			expect(((await res.json()) as { status: string }).status).toBe(linked ? 'reused' : 'linked');
+			return (await db.select().from(artists).get())!.refurrerPersonId;
+		};
+
+		for (const linked of [true, false]) {
+			const path = linked ? 'reused' : 'linked';
+			it(`${path}: is dropped when an account goes to someone else`, async () => {
+				expect(
+					await imported(linked, {
+						twitter: 'https://x.com/Thistle',
+						furaffinity: 'https://www.furaffinity.net/user/thorn/'
+					})
+				).toBeNull();
+			});
+
+			it(`${path}: is kept for the same accounts written another way`, async () => {
+				expect(
+					await imported(linked, {
+						twitter: 'https://twitter.com/thistle',
+						furaffinity: 'https://sfw.furaffinity.net/user/Thistle'
+					})
+				).toBe('p1abc');
+			});
+
+			it(`${path}: is kept when the import fills a link the artist didn't have`, async () => {
+				expect(
+					await imported(linked, {
+						twitter: 'https://x.com/Thistle',
+						instagram: 'https://instagram.com/thistle'
+					})
+				).toBe('p1abc');
+			});
+		}
+
+		// Matched by Telegram alone, which doesn't say who the artist is.
+		it('goes by the name when the artist has no link that says who they are', async () => {
+			const named = async (name: string) => {
+				const { db, platform } = makeDb();
+				await db.insert(artists).values({
+					name: 'Thistle',
+					telegramUrl: 'https://t.me/thistle',
+					refurrerPersonId: 'p1abc',
+					createdAt: '2026-07-01'
+				});
+				const res = await post(platform, { name, globalId: GID, telegram: 'https://t.me/thistle' });
+				expect(((await res.json()) as { status: string }).status).toBe('linked');
+				return (await db.select().from(artists).get())!.refurrerPersonId;
+			};
+			expect(await named('Thistle')).toBe('p1abc');
+			expect(await named('Thorn')).toBeNull();
+		});
+	});
 });
 
 // Q26: the "keep private" checkbox on the new-artist dialog. It keeps the
