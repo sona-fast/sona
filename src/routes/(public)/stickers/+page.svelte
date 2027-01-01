@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { APP_NAME } from '$lib/config';
 	import { goto } from '$app/navigation';
+	import { tick } from 'svelte';
 	import { page } from '$app/stores';
 	import { page as pageState } from '$app/state';
 	import { Search, Send, Server, Sticker, X, RotateCcw, ChevronDown } from 'lucide-svelte';
@@ -32,8 +33,13 @@
 		goto(`?${params.toString()}`, { replaceState: true, noScroll: true, keepFocus: true });
 	}
 
-	function clearFilters() {
-		goto('/stickers', { replaceState: true, noScroll: true, keepFocus: true });
+	// Both clear buttons unmount with the filtered view, and focus would fall
+	// to the body (WCAG 2.4.3). The search box stays mounted, so it takes focus.
+	let searchInput = $state<HTMLInputElement>();
+	async function clearFilters() {
+		await goto('/stickers', { replaceState: true, noScroll: true, keepFocus: true });
+		await tick();
+		searchInput?.focus();
 	}
 
 	// Derive active emoji label for display in summary.
@@ -107,6 +113,7 @@
 			<div class="search-wrapper">
 				<Search size={16} class="search-icon" />
 				<input
+					bind:this={searchInput}
 					type="search"
 					class="input search"
 					placeholder={m.stickers_search_placeholder()}

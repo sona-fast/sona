@@ -4,11 +4,12 @@ import { readdirSync, readFileSync } from 'node:fs';
 // @ts-expect-error - no declaration file for 'better-sqlite3'
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/d1';
-import { and, asc, eq, or } from 'drizzle-orm';
+import { and } from 'drizzle-orm';
 import * as schema from '$lib/server/db/schema';
 import { images } from '$lib/server/db/schema';
 import { makeD1 } from '$lib/server/test/d1';
 import { cardVariants, galleryConditions } from './gallery-order';
+import { load as detailLoad } from '../../routes/(public)/gallery/[slug]/+page.server';
 
 // The NSFW only Content filter (SONA-257) looks up SFW pieces' published NSFW
 // variants twice: once in the grid's WHERE, once in cardVariants. Without
@@ -54,7 +55,7 @@ function recording(sqlite: Database.Database) {
 			};
 		}
 	} as typeof d1;
-	return { db: drizzle(spy, { schema }), statements };
+	return { db: drizzle(spy, { schema }), d1: spy, statements };
 }
 
 function plan(sqlite: Database.Database, sql: string, params: unknown[]): string[] {
@@ -90,17 +91,20 @@ describe('lookups by parent read the plain parent index', () => {
 
 	it("reads the detail page's variant strip through the index", async () => {
 		const sqlite = migrated();
-		const { db, statements } = recording(sqlite);
-		// The strip's WHERE from the /gallery/[slug] load: the group's parent
-		// and its published variants.
-		const rows = await db
-			.select({ id: images.id })
-			.from(images)
-			.where(and(or(eq(images.id, 1), eq(images.parentImageId, 1)), eq(images.published, true)))
-			.orderBy(asc(images.id));
-		expect(rows.map((r) => r.id)).toEqual([1, 2]);
+		const { d1, statements } = recording(sqlite);
+		// The real /gallery/[slug] load, so the plan is the strip query it sends:
+		// the group's parent and its published variants.
+		const platform = { env: { DB: d1 } } as unknown as App.Platform;
+		const data = (await detailLoad({
+			platform,
+			params: { slug: 'sfw-piece' },
+			url: new URL('https://e2e.test/gallery/sfw-piece')
+		} as never)) as { variants: { slug: string }[] };
+		expect(data.variants.map((v) => v.slug)).toEqual(['sfw-piece', 'nsfw-alt']);
 
-		const steps = plan(sqlite, statements[0].sql, statements[0].params);
+		const strip = statements.filter((st) => /"images"\."id" = \? or "images"\."parent_image_id" = \?/.test(st.sql));
+		expect(strip).toHaveLength(1);
+		const steps = plan(sqlite, strip[0].sql, strip[0].params);
 		expect(steps.some((s) => s.includes(PARENT_INDEX))).toBe(true);
 		expect(steps).not.toContain('SCAN images');
 	});

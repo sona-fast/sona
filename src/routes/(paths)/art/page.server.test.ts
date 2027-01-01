@@ -411,16 +411,35 @@ describe('art load — featured selection (#58)', () => {
 		expect(data.featuredArt.map((r) => r.slug)).toEqual(['art-1']);
 	});
 
-	it('excludes a featured variant', async () => {
+	// The owner picks Featured by hand, so a variant marked Featured keeps its
+	// card there; an unfeatured variant never shows, and recent never lists one.
+	it('shows a featured variant in Featured but never in recent art', async () => {
 		const { db, platform } = makeDb();
 		await db.insert(artists).values({ id: 1, name: 'Artist' });
 		await db.insert(images).values([
 			{ id: 1, title: 'Parent', slug: 'art-1', imageUrl: 'https://cdn.example.com/1.png', artistId: 1, published: true, featured: true, createdAt: '2026-01-01T00:00:00.000Z' },
-			{ id: 2, title: 'Variant', slug: 'art-2', imageUrl: 'https://cdn.example.com/2.png', artistId: 1, published: true, featured: true, parentImageId: 1, createdAt: '2026-01-02T00:00:00.000Z' }
+			{ id: 2, title: 'Variant', slug: 'art-2', imageUrl: 'https://cdn.example.com/2.png', artistId: 1, published: true, featured: true, parentImageId: 1, createdAt: '2026-01-02T00:00:00.000Z' },
+			{ id: 3, title: 'Unfeatured variant', slug: 'art-3', imageUrl: 'https://cdn.example.com/3.png', artistId: 1, published: true, parentImageId: 1, createdAt: '2026-01-03T00:00:00.000Z' }
 		]);
 
-		const data = await loadFeatured(platform);
-		expect(data.featuredArt.map((r) => r.slug)).toEqual(['art-1']);
+		const data = (await load({ platform } as never)) as { featuredArt: FeaturedRow[]; recentArt: { slug: string }[] };
+		expect(data.featuredArt.map((r) => r.slug)).toEqual(['art-2', 'art-1']);
+		expect(data.recentArt.map((r) => r.slug)).toEqual(['art-1']);
+	});
+
+	// A fork whose only SFW art is a featured SFW edit of an NSFW piece keeps
+	// /art: the featured card is content the page renders.
+	it('loads when the only SFW art is a featured variant', async () => {
+		const { db, platform } = makeDb();
+		await db.insert(artists).values({ id: 1, name: 'Artist' });
+		await db.insert(images).values([
+			{ id: 1, title: 'Parent', slug: 'art-1', imageUrl: 'https://cdn.example.com/1.png', artistId: 1, published: true, nsfw: true, createdAt: '2026-01-01T00:00:00.000Z' },
+			{ id: 2, title: 'SFW edit', slug: 'art-2', imageUrl: 'https://cdn.example.com/2.png', artistId: 1, published: true, featured: true, parentImageId: 1, createdAt: '2026-06-01T00:00:00.000Z' }
+		]);
+
+		const data = (await load({ platform } as never)) as { featuredArt: FeaturedRow[]; recentArt: unknown[] };
+		expect(data.featuredArt.map((r) => r.slug)).toEqual(['art-2']);
+		expect(data.recentArt).toHaveLength(0);
 	});
 
 	it('joins the artist name for the caption (null when no artist row)', async () => {

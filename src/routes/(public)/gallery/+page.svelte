@@ -75,6 +75,21 @@
 		clearFiltersHref(pageState.url.pathname, pageState.url.searchParams, isFursuit ? 'fursuit' : 'artwork')
 	);
 
+	// Clear filters unmounts itself, and SvelteKit then sends focus to the
+	// body (WCAG 2.4.3). With JS, clear in place and move focus to the first
+	// control, which stays mounted. The href still works without JS, and a
+	// modified click still opens a new tab.
+	let searchInput = $state<HTMLInputElement>();
+	let photographerSelect = $state<HTMLSelectElement>();
+	async function clearFilters(e: MouseEvent) {
+		if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+		e.preventDefault();
+		const target = isFursuit ? photographerSelect : searchInput;
+		await goto(clearHref, { replaceState: true, noScroll: true, keepFocus: true });
+		await tick();
+		target?.focus();
+	}
+
 	const siteName = data.settings?.siteName ?? APP_NAME;
 	const metaTitle = m.gallery_meta_title({ siteName });
 	const metaDescription = m.gallery_meta_description({ count: data.total, siteName });
@@ -209,7 +224,7 @@
 			<!-- The stickers page's "Clear filters" control, as a link: it keeps
 			     the sort and the view and drops the filters, the same way with or
 			     without JS. -->
-			<a class="ghost-btn" href={clearHref} data-sveltekit-noscroll data-sveltekit-replacestate>
+			<a class="ghost-btn" href={clearHref} data-sveltekit-noscroll data-sveltekit-replacestate onclick={clearFilters}>
 				<X size={16} aria-hidden="true" />
 				{m.gallery_clear_filters()}
 			</a>
@@ -221,6 +236,7 @@
 			<div class="filters">
 				<div class="select-wrapper">
 					<select
+						bind:this={photographerSelect}
 						class="input filter-select"
 						class:input-active={fursuitSet.photographer}
 						aria-label={m.gallery_filter_photographer()}
@@ -299,6 +315,7 @@
 			<div class="search-wrapper">
 				<Search size={16} class="search-icon" aria-hidden="true" />
 				<input
+					bind:this={searchInput}
 					type="search"
 					class="input search input-no-zoom-mobile"
 					placeholder={m.gallery_search_placeholder()}

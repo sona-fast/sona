@@ -611,6 +611,9 @@ test.describe('sticker filters', () => {
 		await expect(page).not.toHaveURL(/[?&]emoji=/);
 		await expect(page.locator('.sticker-grid .card')).toHaveCount(2);
 		await expect(status).toHaveText('2 stickers');
+		// The button unmounts, so focus moves to the first emoji chip, not the body.
+		await expect(page.locator('button.emoji-chip').first()).toBeFocused();
+		expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('BODY');
 	});
 
 	test('the /stickers emoji filter keeps scroll and focus', async ({ page }) => {
@@ -625,5 +628,9 @@ test.describe('sticker filters', () => {
 		await expect(page).not.toHaveURL(/[?&]emoji=/);
 		await expect(page.locator('.pack-grid .pack-card')).toHaveCount(1);
 		await expect(status).toHaveText('1 sticker pack');
+		// The button unmounts with the filtered view, so focus moves to the
+		// search box, not the body.
+		await expect(page.locator('.filter-controls input[type="search"]')).toBeFocused();
+		expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('BODY');
 	});
 });

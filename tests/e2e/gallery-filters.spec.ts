@@ -396,11 +396,37 @@ test.describe('a set gallery filter', () => {
 		await expect(page.locator('.filters select[aria-label="Sort by"]')).toHaveValue('oldest');
 		await expect(clearFilters(page)).toHaveCount(0);
 		for (const field of [tag, content]) await expect(field).not.toHaveClass(/\binput-active\b/);
+		// The link unmounts, so focus moves to the search box, not the body
+		// (WCAG 2.4.3), and the status no longer names the cleared filters.
+		await expect(page.locator('.filters input[type="search"]')).toBeFocused();
+		expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('BODY');
+		const status = page.locator('[role="status"].sr-only');
+		await expect(status).toHaveText('5 artworks, Sort by: Oldest upload');
+		await expect(status).not.toContainText('Tag:');
+		await expect(status).not.toContainText('Content:');
 	});
 
 	test('marks a set artist and counts a search as a filter', async ({ page }) => {
+		const artist = page.locator('.filters input[aria-label="Artist"]');
+		const chevronColor = () =>
+			artist.locator('xpath=..').locator('.select-chevron').evaluate((e) => getComputedStyle(e).color);
+		await page.goto('/gallery');
+		const plainChevron = await chevronColor();
+
 		await page.goto('/gallery?artist=Test%20Artist');
-		await expect(page.locator('.filters input[aria-label="Artist"]')).toHaveClass(/\binput-active\b/);
+		await expect(artist).toHaveClass(/\binput-active\b/);
+		expect(await weight(artist)).toBe('600');
+		// The accent caret: --primary-text, not the plain caret's colour.
+		const accent = await page.evaluate(() => {
+			const probe = document.createElement('span');
+			probe.style.color = 'var(--primary-text)';
+			document.body.append(probe);
+			const color = getComputedStyle(probe).color;
+			probe.remove();
+			return color;
+		});
+		expect(await chevronColor()).not.toBe(plainChevron);
+		expect(await chevronColor()).toBe(accent);
 		await expect(clearFilters(page)).toBeVisible();
 
 		await page.goto('/gallery?q=Piece');
@@ -433,6 +459,8 @@ test.describe('a set gallery filter on a phone', () => {
 		expect(urlParams(page.url())).toEqual({ sort: 'oldest' });
 		await expect(cardLinks(page)).toHaveCount(5);
 		await expect(clearFilters(page)).toHaveCount(0);
+		await expect(page.locator('.filters input[type="search"]')).toBeFocused();
+		await expect(page.locator('[role="status"].sr-only')).not.toContainText('Content:');
 	});
 });
 

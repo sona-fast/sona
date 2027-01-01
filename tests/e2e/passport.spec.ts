@@ -464,6 +464,41 @@ test.describe('populated passport', () => {
 		await expect(page).not.toHaveURL(/\/gallery/);
 	});
 
+	// The Fursuit view marks a set filter like the Artwork view (SONA-257): a
+	// semibold value with the accent caret, and Clear filters on the count line,
+	// which drops the filter, keeps the view, and moves focus to the first
+	// select, since the link itself unmounts.
+	test('marks a set fursuit filter and clears it, keeping the view', async ({ page }, testInfo) => {
+		const weight = (el: ReturnType<Page['locator']>) => el.evaluate((e) => getComputedStyle(e).fontWeight);
+		const caret = (el: ReturnType<Page['locator']>) => el.evaluate((e) => getComputedStyle(e).backgroundImage);
+		const clear = page.getByRole('link', { name: 'Clear filters' });
+		const photographer = page.getByRole('combobox', { name: 'Photographer', exact: true });
+		const event = page.getByRole('combobox', { name: 'Event', exact: true });
+		const cards = page.locator('.grid a.card');
+
+		await page.goto('/gallery?view=fursuit');
+		await expect(cards).toHaveCount(2);
+		await expect(clear).toHaveCount(0);
+
+		await page.goto('/gallery?view=fursuit&event=E2E%20Past%20Con%202025');
+		await waitForHydration(page);
+		await expect(cards).toHaveCount(1);
+		expect(await weight(event)).toBe('600');
+		expect(await weight(photographer)).not.toBe('600');
+		expect(await caret(event)).not.toBe(await caret(photographer));
+		await expect(clear).toBeVisible();
+		await page.screenshot({ path: testInfo.outputPath('fursuit-filter-set.png') });
+
+		await clear.click();
+		await expect(page).not.toHaveURL(/[?&]event=/);
+		expect(Object.fromEntries(new URL(page.url()).searchParams)).toEqual({ view: 'fursuit' });
+		await expect(cards).toHaveCount(2);
+		await expect(event).toHaveValue('');
+		await expect(clear).toHaveCount(0);
+		await expect(photographer).toBeFocused();
+		expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('BODY');
+	});
+
 	// The Artwork/Fursuit switch stays on /gallery, so it updates in place like
 	// a filter change (#515): no scroll to the top, focus stays on the tab, and
 	// no new history entry. Leaving for /vr is a new page.
