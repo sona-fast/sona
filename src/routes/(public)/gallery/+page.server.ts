@@ -118,15 +118,8 @@ export const load: PageServerLoad = async ({ platform, url }) => {
 
 		// The grid's filters and order live in $lib/server/gallery-order, shared
 		// with the detail page's previous/next links (SONA-179).
-		const whereClause = and(
-			...galleryConditions({
-				search,
-				tag: tagFilter,
-				artist: effectiveArtist,
-				character: characterFilter,
-				rating
-			})
-		);
+		const gridFilters = { search, tag: tagFilter, artist: effectiveArtist, character: characterFilter };
+		const whereClause = and(...galleryConditions({ ...gridFilters, rating }));
 
 		const allImages = await db
 			.select({
@@ -156,6 +149,20 @@ export const load: PageServerLoad = async ({ platform, url }) => {
 			.leftJoin(artists, eq(images.artistId, artists.id))
 			.get();
 		const total = totalResult?.count || 0;
+
+		// The empty grid's "Show all content" link (SONA-257) only shows when
+		// dropping the rating brings pieces back, so a grid the rating emptied
+		// gets one more count without it. Other loads skip the read.
+		let totalWithoutRating = 0;
+		if (total === 0 && rating) {
+			const unrated = await db
+				.select({ count: sql<number>`COUNT(*)` })
+				.from(images)
+				.where(and(...galleryConditions({ ...gridFilters, rating: '' })))
+				.leftJoin(artists, eq(images.artistId, artists.id))
+				.get();
+			totalWithoutRating = unrated?.count || 0;
+		}
 
 		// Get first tag per image
 		let firstTagByImage: Record<number, string> = {};
@@ -247,6 +254,7 @@ export const load: PageServerLoad = async ({ platform, url }) => {
 			fursuitFilters,
 			images: imagesWithTags,
 			total,
+			totalWithoutRating,
 			page,
 			totalPages: Math.ceil(total / perPage),
 			tags: allTags,
@@ -277,6 +285,7 @@ export const load: PageServerLoad = async ({ platform, url }) => {
 		fursuitFilters,
 		images: [],
 		total: 0,
+		totalWithoutRating: 0,
 		page,
 		totalPages: 0,
 		tags: [],

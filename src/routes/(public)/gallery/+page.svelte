@@ -51,7 +51,7 @@
 	const pageHref = (p: number) => galleryPageHref(pageState.url.pathname, pageState.url.searchParams, p);
 
 	// The empty grid's way back when the Content filter emptied it.
-	const showAllHref = $derived(showAllContentHref(pageState.url.pathname, pageState.url.searchParams, data.degraded, data.total));
+	const showAllHref = $derived(showAllContentHref(pageState.url.pathname, pageState.url.searchParams, data.degraded, data.total, data.totalWithoutRating));
 
 	// A set filter reads as set (SONA-257): its control goes semibold with an
 	// accent caret, and "Clear filters" shows on the count line while any

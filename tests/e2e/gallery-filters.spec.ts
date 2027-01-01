@@ -3,6 +3,7 @@ import { failOnPageErrors } from './page-errors';
 import { countViewTransitions, inPlaceState, markWindow } from './in-place';
 import { waitForHydration } from './admin-login';
 import { contrastRatio, overlayColors } from './contrast';
+import { expectBlurred, expectUnblurred } from './blur';
 
 // A gallery filter change has to feel like the page updating in place, not a
 // reload. A visitor reported "the page refreshes on many of the dropdowns".
@@ -130,10 +131,11 @@ test.describe('gallery filter change', () => {
 		expect((await hrefs())[0]).toBe('/gallery/mature-ref-sheet');
 		const nsfwBefore = await blurredHrefs();
 		expect(nsfwBefore).toContain('/gallery/mature-ref-sheet');
+		await expectBlurred(mature.locator('img'));
 
 		await mature.locator('.nsfw-overlay').click();
 		await expect(page).toHaveURL(/\/gallery(\?|$)/);
-		await expect(mature.locator('img')).not.toHaveClass(/\bblurred\b/);
+		await expectUnblurred(mature.locator('img'));
 
 		await sortSelect(page).selectOption('oldest');
 		await expect(page).toHaveURL(/[?&]sort=oldest(&|$)/);
@@ -141,12 +143,12 @@ test.describe('gallery filter change', () => {
 
 		// The revealed card moved, and is still revealed.
 		expect((await hrefs()).indexOf('/gallery/mature-ref-sheet')).toBeGreaterThan(0);
-		await expect(mature.locator('img')).not.toHaveClass(/\bblurred\b/);
+		await expectUnblurred(mature.locator('img'));
 		await expect(mature.locator('.nsfw-overlay')).toHaveCount(0);
 		// And no other NSFW card took the reveal: every one still blurred.
-		expect((await blurredHrefs()).sort()).toEqual(
-			nsfwBefore.filter((h) => h !== '/gallery/mature-ref-sheet').sort()
-		);
+		const stillBlurred = nsfwBefore.filter((h) => h !== '/gallery/mature-ref-sheet');
+		expect((await blurredHrefs()).sort()).toEqual(stillBlurred.sort());
+		for (const href of stillBlurred) await expectBlurred(page.locator(`.grid a.card[href^="${href}"] img`));
 
 		await page.screenshot({ path: test.info().outputPath('gallery-reveal-after-sort.png') });
 	});
@@ -224,7 +226,7 @@ test.describe('gallery Content filter', () => {
 		await expect(status).toHaveText(/^4 artworks, Content: NSFW only, Sort by: /);
 		// Choosing NSFW only reveals nothing: every card stays blurred, the
 		// variant cards included, and each shows its variant's own thumbnail.
-		for (const img of await cardLinks(page).locator('img').all()) await expect(img).toHaveClass(/\bblurred\b/);
+		for (const img of await cardLinks(page).locator('img').all()) await expectBlurred(img);
 		await expect(page.locator('.grid a.card[href^="/gallery/variant-piece"] img')).toHaveAttribute(
 			'src',
 			/variantpiece/
@@ -256,6 +258,17 @@ test.describe('gallery Content filter', () => {
 		await expect(page).toHaveURL(/\/gallery\?tag=reference$/);
 		await expect(cardLinks(page)).toHaveCount(1);
 		await expect(contentSelect(page)).toHaveValue('');
+	});
+
+	test('an empty grid the other filters empty too gets no Show all content link', async ({ page }) => {
+		// No 'reference' piece's title matches the search, so dropping the
+		// rating would land on another empty grid.
+		await page.goto('/gallery?tag=reference&q=zzznomatch&rating=nsfw');
+		await expect(cardLinks(page)).toHaveCount(0);
+		const empty = page.locator('p.empty');
+		await expect(empty).toHaveText('No artwork found.');
+		await expect(empty.getByRole('link')).toHaveCount(0);
+		await page.screenshot({ path: test.info().outputPath('gallery-content-empty-no-link.png') });
 	});
 
 	test("the piece page's Gallery breadcrumb goes back to the grid it came from", async ({ page }) => {

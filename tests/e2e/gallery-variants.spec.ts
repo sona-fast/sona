@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { expectBlurred, expectUnblurred } from './blur';
 
 // Regression coverage for the gallery variant strip (shipped in #73). The strip
 // swaps the shown image client-side (SvelteKit nav, View Transition), and an
@@ -72,7 +73,7 @@ test.describe('gallery variant strip', () => {
 		await expect(currentTile(page)).toHaveAttribute('href', VARIANT);
 		await expect(page).toHaveTitle(/Variant Piece NSFW/);
 		await expect(overlay(page)).toHaveCount(1);
-		await expect(mainImg(page)).toHaveClass(/blurred/);
+		await expectBlurred(mainImg(page));
 	});
 
 	test('reveal clears the blur, and returning to the variant re-blurs it', async ({ page }) => {
@@ -86,11 +87,11 @@ test.describe('gallery variant strip', () => {
 		await expect(async () => {
 			await page.goto(VARIANT);
 			await expect(overlay(page)).toHaveCount(1);
-			await expect(mainImg(page)).toHaveClass(/blurred/);
+			await expectBlurred(mainImg(page));
 			await page.locator('.reveal-btn').click();
 			await expect(overlay(page)).toHaveCount(0, { timeout: 1500 });
 		}).toPass({ timeout: 45_000 });
-		await expect(mainImg(page)).not.toHaveClass(/blurred/);
+		await expectUnblurred(mainImg(page));
 
 		// Strip back to the parent, then back to the variant: the reveal must reset.
 		await page.locator(tileFor(PARENT)).click();
@@ -101,7 +102,7 @@ test.describe('gallery variant strip', () => {
 		await page.locator(tileFor(VARIANT)).click();
 		await expect(h1(page)).toHaveText('Variant Piece NSFW');
 		await expect(overlay(page)).toHaveCount(1);
-		await expect(mainImg(page)).toHaveClass(/blurred/);
+		await expectBlurred(mainImg(page));
 	});
 
 	test('browser back/forward follow the URL and re-blur the NSFW variant', async ({ page }) => {
@@ -118,7 +119,7 @@ test.describe('gallery variant strip', () => {
 		await expect(h1(page)).toHaveText('Variant Piece NSFW');
 		await expect(mainImg(page)).toHaveAttribute('src', /variantpiece/);
 		await expect(overlay(page)).toHaveCount(1);
-		await expect(mainImg(page)).toHaveClass(/blurred/);
+		await expectBlurred(mainImg(page));
 		await expect(page).toHaveTitle(/Variant Piece NSFW/);
 		expect(await stayedClientSide(page)).toBe(true);
 

@@ -104,6 +104,7 @@ type GalleryData = {
 	filters: { search: string; tag: string; artist: string; character: string; rating: string };
 	images: unknown[];
 	total: number;
+	totalWithoutRating: number;
 	view: 'artwork' | 'fursuit';
 	degraded: boolean;
 	fursuitEnabled: boolean;
@@ -254,6 +255,81 @@ describe('gallery load — Content filter (?rating=)', () => {
 		const data = await loadData(platform, '?rating=nsfw&tag=x');
 		expect(data.degraded).toBe(true);
 		expect(data.filters).toMatchObject({ rating: 'nsfw', tag: 'x' });
+	});
+});
+
+// SONA-257: "Show all content" only shows when dropping the rating brings
+// pieces back, so a rating-emptied grid gets one more count without it.
+describe('gallery load — count without the Content filter', () => {
+	// Counts the COUNT(*) statements the load sends, so a test can tell the
+	// extra count ran from it not running.
+	function countingPlatform(platform: App.Platform) {
+		const d1 = platform.env.DB as unknown as { prepare: (sql: string) => unknown; batch: unknown };
+		const counts: string[] = [];
+		const DB = {
+			prepare: (sql: string) => {
+				if (sql.includes('COUNT(*)')) counts.push(sql);
+				return d1.prepare(sql);
+			},
+			batch: d1.batch
+		};
+		return { platform: { env: { ...platform.env, DB } } as unknown as App.Platform, counts };
+	}
+
+	async function seed() {
+		const { db, platform } = makeDb();
+		const [{ id }] = await addArtist(db, 'Kestrel', JSON.stringify([{ displayName: 'KesForge' }]));
+		await addImage(db, { artistId: id, title: 'fox one' });
+		await addImage(db, { artistId: id, title: 'fox two' });
+		return { db, ...countingPlatform(platform) };
+	}
+
+	it('counts the pieces the other filters match when the rating empties the grid', async () => {
+		const { platform, counts } = await seed();
+		const data = await loadData(platform, '?rating=nsfw&q=fox');
+		expect(data.total).toBe(0);
+		expect(data.totalWithoutRating).toBe(2);
+		expect(counts).toHaveLength(2);
+	});
+
+	it('counts 0 when the other filters match nothing either', async () => {
+		const { platform, counts } = await seed();
+		const data = await loadData(platform, '?rating=nsfw&artist=Nobody');
+		expect(data.total).toBe(0);
+		expect(data.totalWithoutRating).toBe(0);
+		expect(counts).toHaveLength(2);
+	});
+
+	it('counts through a former artist name, like the grid', async () => {
+		const { platform } = await seed();
+		const data = await loadData(platform, '?rating=nsfw&artist=KesForge');
+		expect(data.formerName).toEqual({ searched: 'KesForge', current: 'Kestrel' });
+		expect(data.total).toBe(0);
+		expect(data.totalWithoutRating).toBe(2);
+	});
+
+	it('skips the count when the filtered grid has pieces', async () => {
+		const { platform, counts } = await seed();
+		const data = await loadData(platform, '?rating=sfw');
+		expect(data.total).toBe(2);
+		expect(data.totalWithoutRating).toBe(0);
+		expect(counts).toHaveLength(1);
+	});
+
+	it('skips the count when no rating is set', async () => {
+		const { platform, counts } = await seed();
+		const data = await loadData(platform, '?q=nothing-matches');
+		expect(data.total).toBe(0);
+		expect(data.totalWithoutRating).toBe(0);
+		expect(counts).toHaveLength(1);
+	});
+
+	it('reports 0 on a degraded load', async () => {
+		const { db, platform } = await seed();
+		await db.run(sqlq`DROP TABLE artists`);
+		const data = await loadData(platform, '?rating=nsfw&q=fox');
+		expect(data.degraded).toBe(true);
+		expect(data.totalWithoutRating).toBe(0);
 	});
 });
 
