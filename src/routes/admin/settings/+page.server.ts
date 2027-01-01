@@ -868,16 +868,21 @@ export const actions = {
 		const raw = (await request.formData()).get('refurrerApiKey');
 		const key = typeof raw === 'string' ? raw.trim() : '';
 		if (!isRefurrerKeyShape(key)) return fail(400, { refurrerKeyError: 'invalid' });
-		await setRawSetting(db, REFURRER_API_KEY_SETTING, key);
-		await setRawSetting(db, REFURRER_KEY_REFUSED_SETTING, '');
+		// One batch, so a failed write never leaves the new key with the old refusal.
+		await db.batch([
+			upsertSetting(db, REFURRER_API_KEY_SETTING, key),
+			upsertSetting(db, REFURRER_KEY_REFUSED_SETTING, '')
+		]);
 		// The mask, so the page can show the key without reloading every setting.
 		return { refurrerKeySaved: true, refurrerKeyRecord: refurrerKeyDisplayRecord(key) };
 	},
 
 	removeRefurrerKey: async ({ platform }) => {
 		const db = getDb(platform!.env.DB);
-		await setRawSetting(db, REFURRER_API_KEY_SETTING, '');
-		await setRawSetting(db, REFURRER_KEY_REFUSED_SETTING, '');
+		await db.batch([
+			upsertSetting(db, REFURRER_API_KEY_SETTING, ''),
+			upsertSetting(db, REFURRER_KEY_REFUSED_SETTING, '')
+		]);
 		return { refurrerKeyRemoved: true };
 	},
 

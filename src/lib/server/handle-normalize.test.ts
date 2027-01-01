@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { handlesOverlap, normalizeHandle, normalizeSocialUrl, findLocalArtistsByHandle } from './handle-normalize';
+import {
+	handlesOverlap,
+	normalizeHandle,
+	normalizeSocialUrl,
+	findLocalArtistsByHandle,
+	becomesSomebodyElse
+} from './handle-normalize';
 import { parseArtistLink } from './artist-from-link';
 
 describe('normalizeSocialUrl', () => {
@@ -407,5 +413,23 @@ describe('findLocalArtistsByHandle: a FurAffinity name with and without its unde
 	it('leaves the shared normalizer as registry matching knows it', () => {
 		expect(normalizeHandle('furaffinity', 'https://www.furaffinity.net/user/Thistle_Wren')).toBe('thistle_wren');
 		expect(handlesOverlap({ furAffinityUrl: rows[0].furAffinityUrl }, { furAffinityUrl: rows[1].furAffinityUrl })).toBe(false);
+	});
+});
+
+describe('becomesSomebodyElse: a legacy DeviantArt link (SONA-244)', () => {
+	const stored = { name: 'Inkfox', deviantArtUrl: 'https://inkfox.deviantart.com' };
+
+	it('keeps the person when the same user subdomain is written another way', () => {
+		for (const next of ['https://inkfox.deviantart.com/', 'https://InkFox.deviantart.com', 'inkfox.deviantart.com']) {
+			expect(becomesSomebodyElse(stored, { deviantArtUrl: next }), next).toBe(false);
+		}
+	});
+
+	it('keeps the person when the link moves to the same user on deviantart.com', () => {
+		expect(becomesSomebodyElse(stored, { deviantArtUrl: 'https://www.deviantart.com/inkfox' })).toBe(false);
+	});
+
+	it('drops the person when the subdomain names another user', () => {
+		expect(becomesSomebodyElse(stored, { deviantArtUrl: 'https://thistle.deviantart.com/' })).toBe(true);
 	});
 });

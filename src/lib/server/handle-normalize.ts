@@ -103,6 +103,11 @@ const IDENTITY_SOCIAL_KEYS = [
  */
 function sameSocialAccount(key: string, stored: string | null, next: string | null): boolean {
 	if (next === stored) return true;
+	// Two <user>.deviantart.com links have no handle to compare, so compare their user.
+	if (key === 'deviantArtUrl') {
+		const user = legacyDeviantArtHandle(stored);
+		if (user && user === legacyDeviantArtHandle(next)) return true;
+	}
 	const platform = SOCIAL_KEY_TO_PLATFORM[key];
 	const holds = (link: string | null, other: string | null) =>
 		findLocalArtistsByHandle([{ [key]: link }], platform, [socialHandle(platform, other) ?? '']).length > 0;
