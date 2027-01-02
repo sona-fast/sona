@@ -6,9 +6,9 @@ import { countViewTransitions, inPlaceState, markWindow } from './in-place';
 // The passport homepage (landingLayout = 'passport'), end to end. This file runs
 // under two projects, each on its own seeded server (see playwright.config.ts):
 //
-//   passport        the shared fixture plus fixtures/passport.sql: four
+//   passport        the shared fixture plus fixtures/passport.sql: six
 //                   published pieces by one artist, only one of them in the
-//                   picture pool (one NSFW, two tagged with a character who
+//                   picture pool (two NSFW, three tagged with a character who
 //                   is not the owner), six published VR avatars, two
 //                   socials, a confirmed convention running today and one
 //                   upcoming, one fursuit photo from a past event, and one
@@ -198,7 +198,7 @@ test.describe('populated passport', () => {
 
 		const site = stamps.getByRole('list', { name: 'On this site' });
 		await expect(site.getByRole('link')).toHaveCount(4);
-		await expect(site.getByRole('link', { name: 'Gallery, 4 pieces by 1 artist' })).toHaveAttribute('href', '/gallery');
+		await expect(site.getByRole('link', { name: 'Gallery, 6 pieces by 1 artist' })).toHaveAttribute('href', '/gallery');
 		const fursuit = site.getByRole('link', { name: 'Fursuit photos, 2 photos by 1 photographer' });
 		await expect(fursuit).toHaveAttribute('href', '/gallery?view=fursuit');
 		await expect(fursuit).toHaveClass(/stamp--rect/);
@@ -247,7 +247,7 @@ test.describe('populated passport', () => {
 
 		const stamps = page.getByRole('region', { name: '査証', exact: true });
 		await expect(
-			stamps.getByRole('link', { name: 'ギャラリー、作品 4点、アーティスト 1人', exact: true })
+			stamps.getByRole('link', { name: 'ギャラリー、作品 6点、アーティスト 1人', exact: true })
 		).toHaveAttribute('href', '/gallery');
 		const next = stamps.locator('a.stamp--next');
 		await expect(next).toHaveAccessibleName(/^次回：E2E Next Con、\d{4}年\d{1,2}月$/);
@@ -462,6 +462,63 @@ test.describe('populated passport', () => {
 		expect(await page.evaluate(() => history.length)).toBe(historyBefore);
 		await page.goBack();
 		await expect(page).not.toHaveURL(/\/gallery/);
+	});
+
+	// The Fursuit view marks a set filter like the Artwork view (SONA-257): a
+	// semibold value with the accent caret, and Clear filters on the count line,
+	// which drops the filter, keeps the view, and moves focus to the first
+	// select, since the link itself unmounts.
+	test('marks a set fursuit filter and clears it, keeping the view', async ({ page }, testInfo) => {
+		const weight = (el: ReturnType<Page['locator']>) => el.evaluate((e) => getComputedStyle(e).fontWeight);
+		const caret = (el: ReturnType<Page['locator']>) => el.evaluate((e) => getComputedStyle(e).backgroundImage);
+		const clear = page.getByRole('link', { name: 'Clear filters' });
+		const photographer = page.getByRole('combobox', { name: 'Photographer', exact: true });
+		const event = page.getByRole('combobox', { name: 'Event', exact: true });
+		const cards = page.locator('.grid a.card');
+
+		await page.goto('/gallery?view=fursuit');
+		await expect(cards).toHaveCount(2);
+		await expect(clear).toHaveCount(0);
+
+		await page.goto('/gallery?view=fursuit&event=E2E%20Past%20Con%202025');
+		await waitForHydration(page);
+		await expect(cards).toHaveCount(1);
+		expect(await weight(event)).toBe('600');
+		expect(await weight(photographer)).not.toBe('600');
+		expect(await caret(event)).not.toBe(await caret(photographer));
+		await expect(clear).toBeVisible();
+		await page.screenshot({ path: testInfo.outputPath('fursuit-filter-set.png') });
+
+		await clear.click();
+		await expect(page).not.toHaveURL(/[?&]event=/);
+		expect(Object.fromEntries(new URL(page.url()).searchParams)).toEqual({ view: 'fursuit' });
+		await expect(cards).toHaveCount(2);
+		await expect(event).toHaveValue('');
+		await expect(clear).toHaveCount(0);
+		await expect(photographer).toBeFocused();
+		expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('BODY');
+	});
+
+	// A phone hides the Photographer and Event selects, so Clear filters can't
+	// hand focus to one of them: it goes to the count line, which is on screen
+	// and takes focus without becoming a tab stop.
+	test('moves focus to a visible element when a phone clears a fursuit filter', async ({ page }) => {
+		await page.setViewportSize({ width: 390, height: 844 });
+		const clear = page.getByRole('link', { name: 'Clear filters' });
+		await page.goto('/gallery?view=fursuit&event=E2E%20Past%20Con%202025');
+		await waitForHydration(page);
+		await expect(page.getByRole('combobox', { name: 'Photographer', exact: true })).toBeHidden();
+		await expect(clear).toBeVisible();
+
+		await clear.click();
+		await expect(page).not.toHaveURL(/[?&]event=/);
+		await expect(clear).toHaveCount(0);
+		const focused = page.locator(':focus');
+		await expect(focused).toBeVisible();
+		await expect(focused).toBeInViewport();
+		await expect(focused).toHaveClass(/\bcount\b/);
+		expect(await focused.evaluate((e) => (e as HTMLElement).tabIndex)).toBe(-1);
+		expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('BODY');
 	});
 
 	// The Artwork/Fursuit switch stays on /gallery, so it updates in place like

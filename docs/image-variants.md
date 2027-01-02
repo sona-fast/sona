@@ -36,6 +36,7 @@ Every list query needs to exclude variants so they don't appear as standalone ca
 - `(public)/collections/+page.server.ts` — `artworkCount` + `latestImageUrl` subqueries
 - `(public)/collections/[slug]/+page.server.ts` — image list
 - `(public)/about/+page.server.ts` — artworks stat
+- `(paths)/art/+page.server.ts` — recent art, and `probeArtContent`'s recent-art probe in `$lib/server/presence.ts`. Featured art is the one exception: a variant the owner marks Featured keeps its card in /art's Featured section, and `probeArtContent` counts a featured SFW variant as content. An unfeatured variant never shows on /art, and recent art never lists a variant.
 
 Single image view (`/gallery/[slug]`) and `oembed` stay open to either parent or variant — direct links to a specific variant should still resolve, otherwise share links break.
 

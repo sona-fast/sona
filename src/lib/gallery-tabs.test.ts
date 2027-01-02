@@ -66,6 +66,22 @@ describe('galleryTabs: links', () => {
 		expect(href(onArtwork, 'fursuit')).toBe('/gallery?view=fursuit');
 	});
 
+	// SONA-257: the Content filter is an Artwork filter; the Fursuit view has none.
+	it('keeps the Content filter on the Artwork link and drops it from the Fursuit link', () => {
+		const galleryParams = new URLSearchParams('tag=sketch&rating=sfw&sort=oldest&page=2');
+		const onArtwork = galleryTabs({ current: 'artwork', ...all, galleryParams });
+		expect(href(onArtwork, 'artwork')).toBe('/gallery?tag=sketch&rating=sfw&sort=oldest');
+		expect(href(onArtwork, 'fursuit')).toBe('/gallery?view=fursuit');
+
+		const onFursuit = galleryTabs({
+			current: 'fursuit',
+			...all,
+			galleryParams: new URLSearchParams('view=fursuit&rating=nsfw&photographer=Lens')
+		});
+		expect(href(onFursuit, 'fursuit')).toBe('/gallery?view=fursuit&photographer=Lens');
+		expect(href(onFursuit, 'artwork')).toBe('/gallery?rating=nsfw');
+	});
+
 	it('drops the Fursuit filters from the Artwork link: they do nothing there', () => {
 		const galleryParams = new URLSearchParams('view=fursuit&photographer=Lens&event=Con');
 		const onFursuit = galleryTabs({ current: 'fursuit', ...all, galleryParams });

@@ -15,7 +15,7 @@ const fixture: ThemeDefinition[] = [
 	{
 		id: 'default',
 		label: 'Fixture default',
-		dark: { background: '#111111', primary: '#FF8400', link: { ref: 'primary' }, input: '#333333' },
+		dark: { background: '#111111', primary: '#FF8400', link: { ref: 'primary' }, primaryText: { ref: 'primary' }, input: '#333333' },
 		light: { background: '#FFFFFF', primary: '#AA4400', link: '#883300', input: '#CCCCCC' },
 		fonts: { primary: "'A', monospace", secondary: "'B', sans-serif" }
 	},
@@ -65,6 +65,39 @@ describe('renderThemesCss', () => {
 		expect(root).toContain('--select-caret: url("data:image/svg+xml,');
 		// The stroked chevron, not a filled shape.
 		expect(root).toContain("d='m6%209%206%206%206-6'");
+	});
+
+	it('emits a --select-caret-active carrying the block\'s own resolved --primary-text', () => {
+		const root = css.match(/^:root \{([^}]*)\}/m)?.[1] ?? '';
+		const active = root.match(/--select-caret-active: url\("data:image\/svg\+xml,([^"]*)"\)/)?.[1];
+		expect(active, 'no --select-caret-active in :root').toBeDefined();
+		// --primary-text is an alias of --primary here: the resolved colour.
+		expect(active).toContain("stroke='%23FF8400'");
+		expect(active).toContain("d='m6%209%206%206%206-6'");
+	});
+
+	// cssValue accepts rgba() as well as hex, so a theme may set --input or
+	// --primary-text that way. Its blocks must still bake both carets in their
+	// own colour: without them they would inherit another block's caret.
+	it('bakes both carets from an rgba() --input and --primary-text', () => {
+		const rgbaThemes: ThemeDefinition[] = [
+			fixture[0],
+			{
+				id: 'rgba',
+				label: 'Fixture rgba',
+				dark: { input: 'rgba(120, 130, 140, 0.9)', primaryText: 'rgba(255, 136, 0, 1)' },
+				light: {}
+			}
+		];
+		const rgbaDark = renderThemesCss(rgbaThemes).match(/^\[data-theme-id='rgba'\] \{([^}]*)\}/m)?.[1] ?? '';
+		const carets = Object.fromEntries(
+			[...rgbaDark.matchAll(/(--select-caret(?:-active)?): url\("data:image\/svg\+xml,([^"]*)"\)/g)].map((m) => [
+				m[1],
+				decodeURIComponent(m[2])
+			])
+		);
+		expect(carets['--select-caret']).toContain("stroke='rgba(120, 130, 140, 0.9)'");
+		expect(carets['--select-caret-active']).toContain("stroke='rgba(255, 136, 0, 1)'");
 	});
 
 	it('bakes the caret colour a block INHERITS, not only one it declares', () => {

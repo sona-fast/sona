@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { ALL_THEMES } from '../src/lib/themes/all.ts';
 import { assertNoAliasCycles, resolveToken } from '../src/lib/themes/cascade.ts';
 import { DEFAULT_THEME_ID } from '../src/lib/themes/index.ts';
-import { TOKEN_CSS_NAMES, cssName, cssValue, type FontFace, type ThemeDefinition, type TokenKey } from '../src/lib/themes/types.ts';
+import { TOKEN_CSS_NAMES, cssName, cssValue, isColourLiteral, type FontFace, type ThemeDefinition, type TokenKey } from '../src/lib/themes/types.ts';
 
 export const OUTPUT_PATH = fileURLToPath(new URL('../src/lib/themes/generated.css', import.meta.url));
 
@@ -83,7 +83,8 @@ function selectCaret(stroke: string): string {
 
 /**
  * One CSS rule for a theme in one mode: its selector, its token declarations,
- * the caret baked from its resolved --input, and (dark block only) its fonts.
+ * the carets baked from its resolved --input and --primary-text, and (dark
+ * block only) its fonts.
  */
 function block(
 	themes: ThemeDefinition[],
@@ -97,10 +98,18 @@ function block(
 	// cascade still needs a caret in that block's own colour.
 	// Real data always resolves it, because the default theme's token set is
 	// complete by type. A hand-built partial set (the generator's own fixtures)
-	// gets no caret rather than failing the render.
+	// gets no caret rather than failing the render. Hex and rgba() both work as
+	// an SVG stroke; selectCaret encodes the '#' and the spaces.
 	const input = resolveToken(themes, theme.id, mode, 'input');
-	if (input !== undefined && /^#[0-9A-Fa-f]{6}$/.test(input)) {
+	if (input !== undefined && isColourLiteral(input)) {
 		declarations.push(`--select-caret: ${selectCaret(input)};`);
+	}
+	// A set gallery filter (SONA-257) draws its caret in the accent, from
+	// --primary-text: the accent as this block makes it readable on the page,
+	// so it clears the same 3:1 the plain caret does.
+	const accent = resolveToken(themes, theme.id, mode, 'primaryText');
+	if (accent !== undefined && isColourLiteral(accent)) {
+		declarations.push(`--select-caret-active: ${selectCaret(accent)};`);
 	}
 	// Fonts ride the dark block: its selector matches in BOTH modes (the light
 	// selector is the same one plus [data-theme='light']), so one declaration

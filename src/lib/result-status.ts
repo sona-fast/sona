@@ -5,7 +5,7 @@
  * filter, so a change that keeps the count still changes the text.
  */
 import * as m from '$lib/paraglide/messages';
-import type { GallerySort } from '$lib/gallery';
+import type { GalleryRating, GallerySort } from '$lib/gallery';
 
 type Options = { locale?: 'en' | 'ja' };
 
@@ -26,6 +26,11 @@ const sortLabels: Record<GallerySort, (inputs: object, options: Options) => stri
 	'commissioned-oldest': m.gallery_sort_commissioned_oldest
 };
 
+const ratingLabels: Record<Exclude<GalleryRating, ''>, (inputs: object, options: Options) => string> = {
+	sfw: m.gallery_rating_sfw,
+	nsfw: m.gallery_rating_nsfw
+};
+
 export type GalleryStatusInput = (
 	| { view: 'fursuit'; count: number; photographer: string; event: string }
 	| {
@@ -35,6 +40,7 @@ export type GalleryStatusInput = (
 			tag: string;
 			artist: string;
 			character: string;
+			rating: GalleryRating;
 			sort: GallerySort;
 	  }
 ) & { degraded?: boolean };
@@ -63,6 +69,11 @@ export function galleryStatus(input: GalleryStatusInput, options: Options = {}):
 			...pair(m.gallery_filter_tag({}, options), input.tag, options),
 			...pair(m.gallery_filter_artist({}, options), input.artist, options),
 			...pair(m.gallery_filter_character({}, options), input.character, options),
+			...pair(
+				m.gallery_filter_rating({}, options),
+				input.rating ? ratingLabels[input.rating]({}, options) : '',
+				options
+			),
 			m.gallery_status_filter(
 				{ label: m.gallery_filter_sort({}, options), value: sortLabels[input.sort]({}, options) },
 				options

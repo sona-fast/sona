@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { APP_NAME } from '$lib/config';
 	import { goto } from '$app/navigation';
+	import { tick } from 'svelte';
 	import { page } from '$app/stores';
 	import { page as pageState } from '$app/state';
 	import { Search, Send, Server, Sticker, X, RotateCcw, ChevronDown } from 'lucide-svelte';
@@ -11,6 +12,7 @@
 	import { cdnImage } from '$lib';
 	import * as m from '$lib/paraglide/messages';
 	import { stickersStatus } from '$lib/result-status';
+	import { focusFirstVisible } from '$lib/focus-first-visible';
 
 	let { data } = $props();
 
@@ -32,12 +34,20 @@
 		goto(`?${params.toString()}`, { replaceState: true, noScroll: true, keepFocus: true });
 	}
 
-	function clearFilters() {
-		goto('/stickers', { replaceState: true, noScroll: true, keepFocus: true });
+	// Both clear buttons unmount with the filtered view, and focus would fall
+	// to the body (WCAG 2.4.3). The search box stays mounted, so it takes focus.
+	let searchInput = $state<HTMLInputElement>();
+	async function clearFilters() {
+		await goto('/stickers', { replaceState: true, noScroll: true, keepFocus: true });
+		await tick();
+		focusFirstVisible(searchInput);
 	}
 
 	// Derive active emoji label for display in summary.
 	const activeEmoji = $derived(data.filters.emoji || data.filters.q);
+
+	// A set Artist filter gets the gallery's set marker (SONA-257).
+	const artistSet = $derived(data.filters.artist !== '');
 
 	// What the status region reads out; see $lib/result-status.
 	const resultStatus = $derived(
@@ -107,6 +117,7 @@
 			<div class="search-wrapper">
 				<Search size={16} class="search-icon" />
 				<input
+					bind:this={searchInput}
 					type="search"
 					class="input search"
 					placeholder={m.stickers_search_placeholder()}
@@ -117,9 +128,10 @@
 
 			<!-- Artist filter -->
 			{#if data.artists.length > 0}
-				<div class="select-wrapper">
+				<div class="select-wrapper" class:is-active={artistSet}>
 					<select
 						class="input filter-select"
+						class:input-active={artistSet}
 						value={data.filters.artist}
 						onchange={(e) => updateFilter('artist', e.currentTarget.value)}
 					>
@@ -349,6 +361,12 @@
 		transform: translateY(-50%);
 		color: var(--muted-foreground);
 		pointer-events: none;
+	}
+
+	/* A set artist filter: the overlaid chevron covers the select's caret, so
+	   it takes the accent the --select-caret-active caret draws with. */
+	.select-wrapper.is-active :global(.select-chevron) {
+		color: var(--primary-text);
 	}
 
 	.filter-select {

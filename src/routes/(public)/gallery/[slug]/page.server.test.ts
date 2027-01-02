@@ -168,7 +168,7 @@ describe('/gallery/[slug] load', () => {
 	// The "4 of 7 in <collection>" line and the pager's name in a collection.
 	describe('the collection pager', () => {
 		type Pager = { name: string; slug: string; position: number; total: number } | null;
-		type Data = { collectionPager: Pager; neighbors: { prev: unknown; next: unknown } };
+		type Data = { collectionPager: Pager; neighbors: { prev: unknown; next: unknown }; galleryQuery: string };
 
 		/**
 		 * Collection "Badges" (1) lists five originals, newest first: c5, c4,
@@ -255,6 +255,27 @@ describe('/gallery/[slug] load', () => {
 			const data = await pending;
 			expect(data.neighbors).toEqual({ prev: null, next: null });
 			expect(data.collectionPager).toBeNull();
+		});
+
+		// The collection has its own crumb, so "Gallery" goes to the plain
+		// grid: no ?collection= there, which the grid doesn't read.
+		it.each([
+			['a confirmed collection', 'c3', '?collection=badges'],
+			['an unconfirmed collection', 'c3', '?collection=other']
+		])('links the Gallery breadcrumb to the plain grid from %s', async (_label, slug, query) => {
+			const platform = seedCollection();
+			expect((await at(platform, slug, query)).galleryQuery).toBe('');
+		});
+
+		it('keeps the Gallery breadcrumb on its grid when the walk never answers', async () => {
+			const platform = seedCollection();
+			stall.neighbors = true;
+			vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+			const gallery = at(platform, 'c3', '?sort=oldest');
+			const collection = at(platform, 'c3');
+			await vi.advanceTimersByTimeAsync(10_000);
+			expect((await gallery).galleryQuery).toBe('?sort=oldest');
+			expect((await collection).galleryQuery).toBe('');
 		});
 
 		it('drops the pager with the position line when the position read fails', async () => {

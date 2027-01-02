@@ -11,7 +11,7 @@ import {
 	type CollectionPosition,
 	type GalleryNeighbors
 } from '$lib/server/gallery-order';
-import { galleryContextFromParams, resolveGallerySort } from '$lib/gallery';
+import { galleryContextFromParams, galleryContextQuery, resolveGallerySort } from '$lib/gallery';
 import { withTimeout } from '$lib/server/timeout';
 import type { PageServerLoad } from './$types';
 
@@ -138,7 +138,7 @@ export const load: PageServerLoad = async ({ params, platform, url }) => {
 	// variant, its parent). Anything else, a forged or stale slug included,
 	// falls back to the unfiltered gallery and drops the param from the links,
 	// the same way whether the slug names no collection or another one.
-	const context = galleryContextFromParams(url.searchParams);
+	const linkContext = galleryContextFromParams(url.searchParams);
 	const siblingsAndNeighbors = (async () => {
 		const siblings = await siblingsQuery;
 		// The grid piece this page pages from: the image itself, or for a
@@ -147,6 +147,22 @@ export const load: PageServerLoad = async ({ params, platform, url }) => {
 		// collection.
 		const parent = image.parentImageId === null ? undefined : siblings.find((s) => s.id === image.parentImageId);
 		const anchorIsCard = image.parentImageId === null || parent !== undefined;
+		// The Content filter (SONA-257) holds only when a card in that grid
+		// would open this piece: under SFW only an SFW parent, or an SFW
+		// variant of one; under NSFW only an NSFW parent, or an NSFW variant
+		// of any published parent. Otherwise (a stale or hand-edited link) the
+		// piece shows unfiltered, and its links drop the filter.
+		const rating = linkContext.filters.rating;
+		const inRating =
+			rating === '' ||
+			(anchorIsCard && (rating === 'nsfw' ? image.nsfw : !image.nsfw && !(parent?.nsfw ?? false)));
+		const context = inRating
+			? linkContext
+			: {
+					...linkContext,
+					filters: { ...linkContext.filters, rating: '' as const },
+					query: galleryContextQuery({ ...linkContext.filters, rating: '' }, linkContext.sort)
+				};
 		const { id, createdAt, commissionedAt, collectionId, collectionName, collectionSlug } = parent ?? image;
 		const anchor = { id, createdAt, commissionedAt };
 		// The anchor's collection came back with its row, so membership needs
@@ -156,6 +172,10 @@ export const load: PageServerLoad = async ({ params, platform, url }) => {
 		// The links keep a gallery context, or a confirmed collection, and
 		// drop an unconfirmed collection slug.
 		const keptQuery = context.collection === null || inCollection ? context.query : '';
+		// The "Gallery" breadcrumb's way back to the grid: the gallery
+		// context as it holds (without a dropped filter), and none from a
+		// collection, which has its own crumb.
+		const galleryQuery = context.collection === null ? context.query : '';
 		const paging = await withTimeout(
 			(async (): Promise<{
 				neighbors: GalleryNeighbors;
@@ -190,10 +210,24 @@ export const load: PageServerLoad = async ({ params, platform, url }) => {
 			// context that held.
 			{ neighbors: { prev: null, next: null }, contextQuery: keptQuery, collectionPager: null }
 		);
-		return { siblings, parent, ...paging };
+		// Each variant's place among the group's published variants, in strip
+		// order, for the "Variant N" caption of an unlabelled one. Counted
+		// before the filter below, so a version keeps its number when others
+		// are hidden. The parent is the original, not a variant: null.
+		let variantCount = 0;
+		const numbered = siblings.map((s) => ({
+			...s,
+			variantNumber: s.parentImageId === null ? null : ++variantCount
+		}));
+		// The strip lists the versions that match the filter still in force.
+		const shownSiblings =
+			context.filters.rating === ''
+				? numbered
+				: numbered.filter((s) => s.nsfw === (context.filters.rating === 'nsfw'));
+		return { siblings: shownSiblings, parent, galleryQuery, ...paging };
 	})();
 
-	const [imageTags_, imageChars, { siblings, parent, neighbors, contextQuery, collectionPager }] = await Promise.all([
+	const [imageTags_, imageChars, { siblings, parent, neighbors, contextQuery, galleryQuery, collectionPager }] = await Promise.all([
 		tagsQuery,
 		charactersQuery,
 		siblingsAndNeighbors
@@ -214,8 +248,8 @@ export const load: PageServerLoad = async ({ params, platform, url }) => {
 		tags: imageTags_.map((t) => t.name),
 		characters: imageChars,
 		formerNames,
-		// Only meaningful when the group has more than one member.
-		// The sort dates and collection were only for the anchor and the image above; the strip doesn't use them.
+		// Only meaningful when the group (as the Content filter leaves it) has
+		// more than one member. The sort dates and collection were only for the anchor and the image above; the strip doesn't use them.
 		variants:
 			siblings.length > 1
 				? siblings.map(
@@ -227,6 +261,9 @@ export const load: PageServerLoad = async ({ params, platform, url }) => {
 		// survives every hop. Empty when the visitor came from no grid, or from
 		// a collection this piece isn't in.
 		contextQuery,
+		// Appended to the "Gallery" breadcrumb: the grid's filters and sort,
+		// never a page number or a collection.
+		galleryQuery,
 		// The collection the pager walks, and the anchor's place in it. Null
 		// in a gallery context, and when the walk fell back.
 		collectionPager

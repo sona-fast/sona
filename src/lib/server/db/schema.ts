@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import { sqliteTable, text, integer, index, uniqueIndex, primaryKey, type AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
 
 export const artists = sqliteTable('artists', {
@@ -87,7 +88,25 @@ export const images = sqliteTable('images', {
 }, (table) => [
 	// Public gallery filters and admin views join/filter on artist_id constantly;
 	// without this every lookup scans the whole images table.
-	index('images_artist_id_idx').on(table.artistId)
+	index('images_artist_id_idx').on(table.artistId),
+	// Every variant lookup by parent: the ON DELETE CASCADE child lookup on
+	// each image delete, and the detail page's variant strip. Declared before
+	// the partial index below, so 0035 creates it first: SQLite then still
+	// picks the partial one for the NSFW only lookups.
+	index('images_parent_image_id_idx').on(table.parentImageId),
+	// The NSFW only Content filter (SONA-257) looks up each SFW piece's
+	// published NSFW variants. Partial: it holds only published NSFW variants
+	// (rows with a parent), never top-level pieces or drafts.
+	index('images_nsfw_variant_parent_idx')
+		.on(table.parentImageId)
+		.where(sql`${table.published} = 1 AND ${table.nsfw} = 1 AND ${table.parentImageId} IS NOT NULL`),
+	// /art's Featured section and the probe that decides whether /art exists
+	// read only featured, published SFW rows. Partial, so both read the few
+	// featured rows instead of scanning every image. Keyed on featured_order,
+	// the column the section sorts by first.
+	index('images_featured_sfw_idx')
+		.on(table.featuredOrder)
+		.where(sql`${table.featured} = 1 AND ${table.published} = 1 AND ${table.nsfw} = 0`)
 ]);
 
 export const siteSettings = sqliteTable('site_settings', {

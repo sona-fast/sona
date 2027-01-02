@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { expectBlurred, expectUnblurred } from './blur';
 
 // /art's NSFW reference sheet (SONA-18). The seed designates a published,
 // non-variant NSFW image on the owner character, so the operator's designation
@@ -24,7 +25,7 @@ test.describe('/art NSFW reference sheet', () => {
 		page
 	}) => {
 		await expect(frame(page)).toHaveCount(1);
-		await expect(sheetImg(page)).toHaveClass(/blurred/);
+		await expectBlurred(sheetImg(page));
 		await expect(revealBtn(page)).toBeVisible();
 		// Shielded, the frame must NOT be the link — a link under the overlay
 		// would give one image two competing targets.
@@ -52,9 +53,21 @@ test.describe('/art NSFW reference sheet', () => {
 		}).toPass({ timeout: 45_000 });
 
 		await expect(frame(page)).toHaveCount(0);
-		await expect(sheetImg(page)).not.toHaveClass(/blurred/);
+		await expectUnblurred(sheetImg(page));
 		// Focus has to follow the button that just unmounted itself.
 		await expect(sheetLink(page)).toBeFocused();
 		await expect(page.locator('[role="status"]')).not.toBeEmpty();
 	});
+});
+
+// /art's recent strip lists pieces, never a variant as a card of its own. The
+// seed's newest SFW rows include caption-nsfw-clean-edit, an SFW variant that
+// is newer than caption-piece-sfw, so it would take the third tile.
+test('/art recent art lists no variant', async ({ page }) => {
+	await page.goto('/art');
+	const tiles = page.locator('a.art-thumb');
+	await expect(tiles).toHaveCount(3);
+	const paths = await tiles.evaluateAll((as) => as.map((a) => new URL((a as HTMLAnchorElement).href).pathname));
+	expect(paths).toEqual(['/gallery/ref-sheet', '/gallery/parent-piece', '/gallery/caption-piece-sfw']);
+	await page.screenshot({ path: test.info().outputPath('art-recent-no-variants.png'), fullPage: true });
 });

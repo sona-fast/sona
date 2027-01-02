@@ -38,8 +38,25 @@ const CONTEXT_PARAMS = {
 	search: 'q',
 	tag: 'tag',
 	artist: 'artist',
-	character: 'character'
+	character: 'character',
+	rating: 'rating'
 } as const;
+
+// The content filter (SONA-257): '' shows every piece, 'sfw' only the pieces
+// whose own NSFW flag is SFW, and 'nsfw' the NSFW pieces plus the SFW pieces
+// that have a published NSFW variant, each shown through its first one. On a
+// detail page the variant strip keeps only the versions that match. See
+// galleryConditions and cardVariants ($lib/server/gallery-order).
+export const GALLERY_RATINGS = ['sfw', 'nsfw'] as const;
+export type GalleryRating = '' | (typeof GALLERY_RATINGS)[number];
+
+/** The rating a URL value names, or '' for none. Anything else, a different
+ *  case included, is ignored rather than handed on to the query or the links. */
+export function parseGalleryRating(value: string | null | undefined): GalleryRating {
+	return (GALLERY_RATINGS as readonly (string | null | undefined)[]).includes(value)
+		? (value as GalleryRating)
+		: '';
+}
 
 // Each /gallery view's own filter params: the Artwork grid reads the context
 // params above plus `sort`, and the Fursuit Photos view reads `photographer`
@@ -70,6 +87,7 @@ export interface GalleryFilters {
 	tag: string;
 	artist: string;
 	character: string;
+	rating: GalleryRating;
 }
 
 export interface GalleryContext {
@@ -132,7 +150,7 @@ export function galleryContextFromParams(params: URLSearchParams): GalleryContex
 	const collection = params.get(COLLECTION_PARAM);
 	if (collection && isValidCollectionSlug(collection)) {
 		return {
-			filters: { search: '', tag: '', artist: '', character: '' },
+			filters: { search: '', tag: '', artist: '', character: '', rating: '' },
 			sort: null,
 			collection,
 			query: collectionContextQuery(collection)
@@ -142,11 +160,29 @@ export function galleryContextFromParams(params: URLSearchParams): GalleryContex
 		search: galleryFilterParam(params, CONTEXT_PARAMS.search),
 		tag: galleryFilterParam(params, CONTEXT_PARAMS.tag),
 		artist: galleryFilterParam(params, CONTEXT_PARAMS.artist),
-		character: galleryFilterParam(params, CONTEXT_PARAMS.character)
+		character: galleryFilterParam(params, CONTEXT_PARAMS.character),
+		rating: parseGalleryRating(params.get(CONTEXT_PARAMS.rating))
 	};
 	const sortParam = params.get('sort');
 	const sort = sortParam && isValidGallerySort(sortParam) ? sortParam : null;
 	return { filters, sort, collection: null, query: galleryContextQuery(filters, sort) };
+}
+
+/**
+ * The gallery's "Clear filters" link (SONA-257): drops the view's own filters
+ * (for Artwork the search and every grid filter, for Fursuit Photos the
+ * photographer and event) and the page number with them, and keeps the rest
+ * of the query, the sort and the view included.
+ */
+export function clearFiltersHref(
+	pathname: string,
+	params: URLSearchParams,
+	view: 'artwork' | 'fursuit' = 'artwork'
+): string {
+	const next = new URLSearchParams(params);
+	const filters = view === 'fursuit' ? FURSUIT_FILTER_PARAMS : Object.values(CONTEXT_PARAMS);
+	for (const param of filters) next.delete(param);
+	return galleryPageHref(pathname, next, 1);
 }
 
 /**
@@ -159,4 +195,27 @@ export function galleryPageHref(pathname: string, params: URLSearchParams, page:
 	else next.delete('page');
 	const query = next.toString();
 	return query ? `${pathname}?${query}` : pathname;
+}
+
+/**
+ * The empty grid's way back when the Content filter emptied it (SONA-257): the
+ * same URL without `rating`, back on page 1, so the other filters stay. Null
+ * when no valid rating is set; on a degraded load; when the filtered `total` is
+ * above 0, because the grid is empty only because the page is past the end and
+ * the filter isn't the cause; or when `totalWithoutRating` (the count with
+ * every filter but the rating) is 0, because the other filters already match
+ * nothing and dropping the rating would land on another empty grid.
+ */
+export function showAllContentHref(
+	pathname: string,
+	params: URLSearchParams,
+	degraded: boolean,
+	total: number,
+	totalWithoutRating: number
+): string | null {
+	if (degraded || total > 0 || totalWithoutRating <= 0) return null;
+	if (!parseGalleryRating(params.get(CONTEXT_PARAMS.rating))) return null;
+	const next = new URLSearchParams(params);
+	next.delete(CONTEXT_PARAMS.rating);
+	return galleryPageHref(pathname, next, 1);
 }

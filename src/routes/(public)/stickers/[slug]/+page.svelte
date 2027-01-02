@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { APP_NAME } from '$lib/config';
 	import { goto, pushState, replaceState } from '$app/navigation';
+	import { tick } from 'svelte';
 	import { page } from '$app/stores';
 	import { page as pageState } from '$app/state';
 	import { Send, Server, ArrowLeft, X } from 'lucide-svelte';
@@ -18,6 +19,7 @@
 	import { cdnImage } from '$lib';
 	import * as m from '$lib/paraglide/messages';
 	import { packStatus } from '$lib/result-status';
+	import { focusFirstVisible } from '$lib/focus-first-visible';
 
 	let { data } = $props();
 
@@ -94,8 +96,18 @@
 		goto(`?${params.toString()}`, { replaceState: true, noScroll: true, keepFocus: true });
 	}
 
-	function clearFilters() {
-		goto(`/stickers/${data.pack.slug}`, { replaceState: true, noScroll: true, keepFocus: true });
+	// Both clear buttons unmount once no filter is set, and focus would fall to
+	// the body (WCAG 2.4.3). The filter chips stay mounted, so the first one
+	// takes focus: an emoji chip, or an artist chip on a pack with no emoji.
+	let gridSection = $state<HTMLDivElement>();
+	let contribRow = $state<HTMLDivElement>();
+	async function clearFilters() {
+		await goto(`/stickers/${data.pack.slug}`, { replaceState: true, noScroll: true, keepFocus: true });
+		await tick();
+		focusFirstVisible(
+			gridSection?.querySelector<HTMLButtonElement>('.emoji-chip'),
+			contribRow?.querySelector<HTMLButtonElement>('.contrib-chip')
+		);
 	}
 
 	const activeEmoji = $derived(data.filters.emoji || data.filters.q);
@@ -278,7 +290,7 @@
 	{#if showArtistFilter}
 		<div class="contributors">
 			<p class="contrib-label">{m.stickers_contributing_artists({ n: distinctArtists.length })}</p>
-			<div class="contrib-row">
+			<div class="contrib-row" bind:this={contribRow}>
 				{#each distinctArtists as artist}
 					<button
 						type="button"
@@ -309,7 +321,7 @@
 	{/if}
 
 	<!-- Sticker grid + scoped filters -->
-	<div class="grid-section">
+	<div class="grid-section" bind:this={gridSection}>
 		<div class="scoped-filter">
 			{#if packEmojis.length > 0}
 				<div class="emoji-rail">

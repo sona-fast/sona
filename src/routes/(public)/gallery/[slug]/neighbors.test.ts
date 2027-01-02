@@ -78,7 +78,7 @@ function makeDb() {
 }
 
 /**
- * 27 grid pieces (more than one 20-card grid page) by two artists. Upload
+ * 27 grid pieces (more than one 20-card grid page) by two artists, six of them NSFW. Upload
  * dates repeat in threes so every sort has ties for the id to settle; every
  * third piece has no commission date, so the commissioned sorts fall back to
  * the upload date for it. Plus one variant and one draft that must never be a
@@ -105,11 +105,40 @@ function seed(sqlite: { exec: (sql: string) => void }) {
 			VALUES (101, 'Draft', 'draft', '/img/draft.png', 1, 0, '2026-02-12T00:00:00.000Z');
 		INSERT INTO image_tags (image_id, tag_id) SELECT id, 1 FROM images WHERE id % 2 = 1;
 		INSERT INTO image_characters (image_id, character_id) SELECT id, 1 FROM images WHERE id % 5 <> 0;
+		-- SONA-257: six NSFW grid pieces (2, 7, 12, 17, 22, 27), three of them
+		-- tagged, leaving 21 SFW pieces across the page break. p5 stays SFW and
+		-- its variant is NSFW, so under NSFW only p5's card is p5-alt, in p5's
+		-- place (its 2027 date would put it first if it sorted on its own).
+		UPDATE images SET nsfw = 1 WHERE id % 5 = 2 AND id <= 27;
+		UPDATE images SET nsfw = 1 WHERE id = 100;
+	`);
+}
+
+/**
+ * More variant groups for the Content filter (SONA-257), on top of seed():
+ * p10 (SFW) has an unpublished NSFW variant, then two published NSFW ones
+ * (its NSFW-only card is p10-a, the first published one); p2 (NSFW) has an
+ * NSFW variant; p7 (NSFW) has an SFW variant; p1 (SFW) has an SFW variant.
+ */
+function seedVariants(sqlite: { exec: (sql: string) => void }) {
+	sqlite.exec(`
+		INSERT INTO images (id, title, slug, image_url, artist_id, parent_image_id, nsfw, published, created_at) VALUES
+			(102, 'p10 draft alt', 'p10-draft', '/img/p10-draft.png', 1, 10, 1, 0, '2027-01-01T00:00:00.000Z'),
+			(103, 'p10 alt A', 'p10-a', '/img/p10-a.png', 1, 10, 1, 1, '2027-01-01T00:00:00.000Z'),
+			(104, 'p10 alt B', 'p10-b', '/img/p10-b.png', 1, 10, 1, 1, '2027-01-01T00:00:00.000Z'),
+			(105, 'p2 alt', 'p2-alt', '/img/p2-alt.png', 1, 2, 1, 1, '2027-01-01T00:00:00.000Z'),
+			(106, 'p7 clean', 'p7-clean', '/img/p7-clean.png', 1, 7, 0, 1, '2027-01-01T00:00:00.000Z'),
+			(107, 'p1 alt', 'p1-alt', '/img/p1-alt.png', 1, 1, 0, 1, '2027-01-01T00:00:00.000Z');
 	`);
 }
 
 type Neighbor = { slug: string } | null;
-type DetailData = { neighbors: { prev: Neighbor; next: Neighbor }; contextQuery: string };
+type DetailData = {
+	neighbors: { prev: (Neighbor & { imageUrl?: string }) | null; next: (Neighbor & { imageUrl?: string }) | null };
+	contextQuery: string;
+	galleryQuery: string;
+	variants: { slug: string; variantNumber: number | null }[];
+};
 
 async function grid(platform: App.Platform, query: string): Promise<string[]> {
 	const slugs: string[] = [];
@@ -158,20 +187,67 @@ describe('detail previous/next follows the grid it came from', () => {
 		'?artist=Wren&sort=oldest',
 		'?character=Ember&sort=commissioned-newest',
 		'?q=Fox',
-		'?tag=ych&character=Ember&sort=commissioned-oldest'
+		'?tag=ych&character=Ember&sort=commissioned-oldest',
+		'?rating=sfw',
+		'?rating=nsfw',
+		'?rating=nsfw&sort=oldest',
+		'?rating=nsfw&sort=commissioned-newest',
+		'?tag=ych&rating=sfw'
 	];
 
 	for (const query of contexts) {
 		it(`walks the same order as the grid for "${query || '(no context)'}"`, async () => {
 			const order = await grid(db.platform, query);
 			expect(order.length).toBeGreaterThan(1);
-			expect(order).not.toContain('p5-alt');
+			// Under NSFW only, p5's card is its NSFW variant (SONA-257).
+			if (query.includes('rating=nsfw')) {
+				expect(order).toContain('p5-alt');
+				expect(order).not.toContain('p5');
+			} else {
+				expect(order).not.toContain('p5-alt');
+			}
 			expect(order).not.toContain('draft');
 
 			expect(await walk(db.platform, order[0], query, 'next')).toEqual(order);
 			expect(await walk(db.platform, order[order.length - 1], query, 'prev')).toEqual([...order].reverse());
 		});
 	}
+
+	// The walk-equals-grid check above passes even if both sides ignored the
+	// filter, so pin what the filtered grids hold.
+	it('narrows the grid by the Content filter', async () => {
+		const nsfwSlugs = ['p2', 'p7', 'p12', 'p17', 'p22', 'p27'];
+		const sfw = await grid(db.platform, '?rating=sfw');
+		expect(sfw).toHaveLength(21);
+		expect(sfw).toContain('p5');
+		for (const slug of nsfwSlugs) expect(sfw).not.toContain(slug);
+		// NSFW only: the NSFW pieces, plus p5 through its NSFW variant, in p5's
+		// place in the unfiltered order.
+		const all = await grid(db.platform, '');
+		const expected = all
+			.filter((slug) => nsfwSlugs.includes(slug) || slug === 'p5')
+			.map((slug) => (slug === 'p5' ? 'p5-alt' : slug));
+		expect(await grid(db.platform, '?rating=nsfw')).toEqual(expected);
+		const taggedSfw = await grid(db.platform, '?tag=ych&rating=sfw');
+		expect(taggedSfw.length).toBe((await grid(db.platform, '?tag=ych')).length - 3);
+		// An SFW piece's neighbors under SFW only skip the NSFW piece between them.
+		const d = await detail(db.platform, 'p5', '?rating=sfw');
+		expect(nsfwSlugs).not.toContain(d.neighbors.prev?.slug);
+		expect(nsfwSlugs).not.toContain(d.neighbors.next?.slug);
+	});
+
+	it('carries the Content filter on to the next links, and drops an invalid one', async () => {
+		expect((await detail(db.platform, 'p1', '?tag=ych&rating=sfw&sort=oldest')).contextQuery).toBe(
+			'?tag=ych&rating=sfw&sort=oldest'
+		);
+		expect((await detail(db.platform, 'p1', '?rating=bogus&tag=ych')).contextQuery).toBe('?tag=ych');
+	});
+
+	it('pages an NSFW variant opened with ?rating=sfw like the unfiltered gallery, and drops the filter', async () => {
+		const variant = await detail(db.platform, 'p5-alt', '?rating=sfw');
+		expect(variant.contextQuery).toBe('');
+		expect(variant.neighbors).toEqual((await detail(db.platform, 'p5', '')).neighbors);
+	});
 
 	it('crosses the grid page break (card 20 -> card 21)', async () => {
 		const order = await grid(db.platform, '');
@@ -229,6 +305,141 @@ describe('detail previous/next follows the grid it came from', () => {
 		const d = await detail(db.platform, 'p1', '?tag=ych&sort=oldest&utm_source=x');
 		expect(d.contextQuery).toBe('?tag=ych&sort=oldest');
 		expect((await detail(db.platform, 'p1', '')).contextQuery).toBe('');
+	});
+
+	it('links the Gallery breadcrumb back to the same grid, without its page number', async () => {
+		const query = '?tag=ych&rating=sfw&sort=oldest';
+		const d = await detail(db.platform, 'p1', `?page=2&${query.slice(1)}&utm_source=x`);
+		expect(d.galleryQuery).toBe(query);
+		expect(await grid(db.platform, d.galleryQuery)).toEqual(await grid(db.platform, query));
+		expect((await detail(db.platform, 'p1', '')).galleryQuery).toBe('');
+	});
+});
+
+// SONA-257: the Content filter and variant groups on the detail page. The
+// strip lists only the versions that match the filter, and a link whose piece
+// isn't in the filtered grid's set drops the filter.
+describe('detail page under the Content filter, with variants', () => {
+	beforeEach(() => seedVariants(db.sqlite));
+	const strip = (d: DetailData) => d.variants.map((v) => v.slug);
+
+	it('gives p10 one NSFW-only card, its first published NSFW variant, and the walk matches the grid', async () => {
+		for (const query of ['?rating=nsfw', '?rating=nsfw&sort=commissioned-oldest']) {
+			const order = await grid(db.platform, query);
+			expect(order).toContain('p10-a');
+			for (const slug of ['p10', 'p10-b', 'p10-draft', 'p2-alt', 'p7-clean']) expect(order).not.toContain(slug);
+			expect(await walk(db.platform, order[0], query, 'next')).toEqual(order);
+			expect(await walk(db.platform, order[order.length - 1], query, 'prev')).toEqual([...order].reverse());
+		}
+	});
+
+	it("links and preloads a variant card's own image from its neighbor", async () => {
+		const order = await grid(db.platform, '?rating=nsfw');
+		const before = order[order.indexOf('p10-a') - 1];
+		const d = await detail(db.platform, before, '?rating=nsfw');
+		expect(d.neighbors.next).toEqual({ slug: 'p10-a', title: 'p10 alt A', imageUrl: '/img/p10-a.png' });
+	});
+
+	it("pages a group's second NSFW variant from the card's place", async () => {
+		const card = await detail(db.platform, 'p10-a', '?rating=nsfw');
+		const second = await detail(db.platform, 'p10-b', '?rating=nsfw');
+		expect(second.contextQuery).toBe('?rating=nsfw');
+		expect(second.neighbors).toEqual(card.neighbors);
+	});
+
+	it('leaves SFW only to the parent: an NSFW parent with an SFW variant stays out', async () => {
+		const order = await grid(db.platform, '?rating=sfw');
+		expect(order).not.toContain('p7');
+		expect(order).not.toContain('p7-clean');
+		expect(order).toContain('p1');
+	});
+
+	it('lists only the matching versions in the strip, and none when one is left', async () => {
+		// No filter: the whole published group, unpublished left out.
+		expect(strip(await detail(db.platform, 'p10', ''))).toEqual(['p10', 'p10-a', 'p10-b']);
+		expect(strip(await detail(db.platform, 'p10-a', '?rating=nsfw'))).toEqual(['p10-a', 'p10-b']);
+		expect(strip(await detail(db.platform, 'p2', '?rating=nsfw'))).toEqual(['p2', 'p2-alt']);
+		expect(strip(await detail(db.platform, 'p1', '?rating=sfw'))).toEqual(['p1', 'p1-alt']);
+		expect(strip(await detail(db.platform, 'p1-alt', '?rating=sfw'))).toEqual(['p1', 'p1-alt']);
+		// One version left: no strip.
+		expect(strip(await detail(db.platform, 'p5', '?rating=sfw'))).toEqual([]);
+		expect(strip(await detail(db.platform, 'p5-alt', '?rating=nsfw'))).toEqual([]);
+	});
+
+	it('numbers unlabelled variants across the whole group, so a filter keeps each one\'s number', async () => {
+		// p1 (SFW) has p1-alt (SFW, variant 1); add an NSFW variant 2.
+		db.sqlite.exec(`
+			INSERT INTO images (id, title, slug, image_url, artist_id, parent_image_id, nsfw, published, created_at)
+				VALUES (108, 'p1 nsfw alt', 'p1-nsfw', '/img/p1-nsfw.png', 1, 1, 1, 1, '2027-01-01T00:00:00.000Z'),
+					(109, 'p1 nsfw alt 2', 'p1-nsfw-2', '/img/p1-nsfw-2.png', 1, 1, 1, 1, '2027-01-01T00:00:00.000Z');
+		`);
+		const numbers = (d: DetailData) => d.variants.map((v) => [v.slug, v.variantNumber]);
+		expect(numbers(await detail(db.platform, 'p1', ''))).toEqual([
+			['p1', null],
+			['p1-alt', 1],
+			['p1-nsfw', 2],
+			['p1-nsfw-2', 3]
+		]);
+		expect(numbers(await detail(db.platform, 'p1-nsfw', '?rating=nsfw'))).toEqual([
+			['p1-nsfw', 2],
+			['p1-nsfw-2', 3]
+		]);
+	});
+
+	it('keeps the filter for a piece in the filtered set', async () => {
+		for (const [slug, query] of [
+			['p5-alt', '?rating=nsfw'],
+			['p10-b', '?rating=nsfw'],
+			['p2-alt', '?rating=nsfw'],
+			['p1-alt', '?rating=sfw'],
+			['p1', '?rating=sfw'],
+			['p2', '?rating=nsfw']
+		] as const) {
+			expect((await detail(db.platform, slug, query)).contextQuery, `${slug}${query}`).toBe(query);
+		}
+	});
+
+	// Each of these opens a piece no card in that grid would open.
+	const mismatches: [string, string, string][] = [
+		['an NSFW piece under SFW only', 'p2', 'sfw'],
+		['an SFW parent under NSFW only, even one with an NSFW variant', 'p5', 'nsfw'],
+		['an NSFW variant under SFW only', 'p10-a', 'sfw'],
+		['an SFW variant of an NSFW parent under SFW only', 'p7-clean', 'sfw'],
+		['an SFW variant under NSFW only', 'p1-alt', 'nsfw']
+	];
+	for (const [name, slug, rating] of mismatches) {
+		it(`shows ${name} unfiltered, keeping the other context`, async () => {
+			const d = await detail(db.platform, slug, `?tag=ych&rating=${rating}&sort=oldest`);
+			const plain = await detail(db.platform, slug, '?tag=ych&sort=oldest');
+			expect(d.contextQuery).toBe('?tag=ych&sort=oldest');
+			// The breadcrumb drops the filter with the rest of the links.
+			expect(d.galleryQuery).toBe('?tag=ych&sort=oldest');
+			expect(d.neighbors).toEqual(plain.neighbors);
+			expect(strip(d)).toEqual(strip(plain));
+		});
+	}
+
+	it('drops the filter for a variant whose parent is unpublished, which no card opens', async () => {
+		db.sqlite.exec(`UPDATE images SET published = 0 WHERE id = 10`);
+		const d = await detail(db.platform, 'p10-a', '?rating=nsfw');
+		expect(d.contextQuery).toBe('');
+		expect(strip(d)).toEqual(['p10-a', 'p10-b']);
+	});
+
+	it('never links a strip tile with a rating its target is out of', async () => {
+		// Every tile's link carries contextQuery; a rating there must fit
+		// every tile it is put on.
+		for (const slug of ['p1', 'p1-alt', 'p2', 'p2-alt', 'p5', 'p5-alt', 'p7', 'p7-clean', 'p10', 'p10-a', 'p10-b']) {
+			for (const rating of ['sfw', 'nsfw']) {
+				const d = await detail(db.platform, slug, `?rating=${rating}`);
+				if (!d.contextQuery.includes('rating=')) continue;
+				for (const tile of strip(d)) {
+					expect((await detail(db.platform, tile, d.contextQuery)).contextQuery, `${slug} -> ${tile}`).toBe(
+						d.contextQuery
+					);
+				}
+			}
+		}
 	});
 });
 
@@ -401,6 +612,12 @@ describe('detail previous/next when the neighbor read times out', () => {
 
 	it('keeps a gallery context, which needs no confirming', async () => {
 		const d = await timedOut('p1', '?tag=ych');
+		expect(d.neighbors).toEqual({ prev: null, next: null });
+		expect(d.contextQuery).toBe('?tag=ych');
+	});
+
+	it('drops a Content filter the piece is out of, even with no pager', async () => {
+		const d = await timedOut('p2', '?tag=ych&rating=sfw');
 		expect(d.neighbors).toEqual({ prev: null, next: null });
 		expect(d.contextQuery).toBe('?tag=ych');
 	});

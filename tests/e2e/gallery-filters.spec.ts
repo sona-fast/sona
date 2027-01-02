@@ -3,6 +3,7 @@ import { failOnPageErrors } from './page-errors';
 import { countViewTransitions, inPlaceState, markWindow } from './in-place';
 import { waitForHydration } from './admin-login';
 import { contrastRatio, overlayColors } from './contrast';
+import { expectBlurred, expectUnblurred } from './blur';
 
 // A gallery filter change has to feel like the page updating in place, not a
 // reload. A visitor reported "the page refreshes on many of the dropdowns".
@@ -14,10 +15,12 @@ import { contrastRatio, overlayColors } from './contrast';
 //   4. the unkeyed grid reused card elements by position and swapped their
 //      src, so every card flashed to a different image.
 // The card test covers the second report: a ~290px card downloaded the
-// 800px transform. Seed: tests/e2e/fixtures/seed.sql, which publishes three
-// top-level images (parent-piece, ref-sheet, mature-ref-sheet), newest first;
-// mature-ref-sheet is the one NSFW card, and only ref-sheet is tagged
-// 'reference'.
+// 800px transform. Seed: tests/e2e/fixtures/seed.sql, which publishes five
+// top-level images, newest first: mature-ref-sheet, ref-sheet, parent-piece,
+// caption-piece-nsfw, caption-piece-sfw. mature-ref-sheet and
+// caption-piece-nsfw are the NSFW cards, and only ref-sheet is tagged
+// 'reference'. Under NSFW only, parent-piece and caption-piece-sfw show
+// through their NSFW variants.
 
 failOnPageErrors();
 
@@ -46,7 +49,7 @@ async function gotoHydrated(page: Page) {
 	await search.fill('');
 	await search.press('Enter');
 	await expect(page).not.toHaveURL(/[?&]q=/);
-	await expect(cardLinks(page)).toHaveCount(3);
+	await expect(cardLinks(page)).toHaveCount(5);
 }
 
 test.describe('gallery filter change', () => {
@@ -71,7 +74,7 @@ test.describe('gallery filter change', () => {
 			}
 		});
 		const before = await page.evaluate(() => Object.keys((window as unknown as { __imgs: object }).__imgs));
-		expect(before).toHaveLength(3);
+		expect(before).toHaveLength(5);
 
 		await sortSelect(page).focus();
 		await page.evaluate(() => window.scrollTo(0, 150));
@@ -83,7 +86,7 @@ test.describe('gallery filter change', () => {
 
 		await sortSelect(page).selectOption('oldest');
 		await expect(page).toHaveURL(/[?&]sort=oldest(&|$)/);
-		await expect(cardLinks(page).first()).toHaveAttribute('href', cardHref('parent-piece'));
+		await expect(cardLinks(page).first()).toHaveAttribute('href', cardHref('caption-piece-sfw'));
 
 		// (a) No document load: the window is the same one, and no HTML was
 		// fetched. No whole-page fade either.
@@ -124,27 +127,28 @@ test.describe('gallery filter change', () => {
 			);
 		const mature = page.locator('.grid a.card[href^="/gallery/mature-ref-sheet"]');
 
-		expect(await hrefs()).toHaveLength(3);
+		expect(await hrefs()).toHaveLength(5);
 		expect((await hrefs())[0]).toBe('/gallery/mature-ref-sheet');
 		const nsfwBefore = await blurredHrefs();
 		expect(nsfwBefore).toContain('/gallery/mature-ref-sheet');
+		await expectBlurred(mature.locator('img'));
 
 		await mature.locator('.nsfw-overlay').click();
 		await expect(page).toHaveURL(/\/gallery(\?|$)/);
-		await expect(mature.locator('img')).not.toHaveClass(/\bblurred\b/);
+		await expectUnblurred(mature.locator('img'));
 
 		await sortSelect(page).selectOption('oldest');
 		await expect(page).toHaveURL(/[?&]sort=oldest(&|$)/);
-		await expect(cardLinks(page).first()).toHaveAttribute('href', cardHref('parent-piece'));
+		await expect(cardLinks(page).first()).toHaveAttribute('href', cardHref('caption-piece-sfw'));
 
 		// The revealed card moved, and is still revealed.
 		expect((await hrefs()).indexOf('/gallery/mature-ref-sheet')).toBeGreaterThan(0);
-		await expect(mature.locator('img')).not.toHaveClass(/\bblurred\b/);
+		await expectUnblurred(mature.locator('img'));
 		await expect(mature.locator('.nsfw-overlay')).toHaveCount(0);
 		// And no other NSFW card took the reveal: every one still blurred.
-		expect((await blurredHrefs()).sort()).toEqual(
-			nsfwBefore.filter((h) => h !== '/gallery/mature-ref-sheet').sort()
-		);
+		const stillBlurred = nsfwBefore.filter((h) => h !== '/gallery/mature-ref-sheet');
+		expect((await blurredHrefs()).sort()).toEqual(stillBlurred.sort());
+		for (const href of stillBlurred) await expectBlurred(page.locator(`.grid a.card[href^="${href}"] img`));
 
 		await page.screenshot({ path: test.info().outputPath('gallery-reveal-after-sort.png') });
 	});
@@ -155,13 +159,13 @@ test.describe('gallery filter change', () => {
 	test('announces the results, the filters, and the sort, since focus stays on the filter', async ({ page }) => {
 		await gotoHydrated(page);
 		const status = page.locator('[role="status"].sr-only');
-		await expect(status).toHaveText(/^3 artworks, Sort by: /);
+		await expect(status).toHaveText(/^5 artworks, Sort by: /);
 		const before = await status.textContent();
 
 		await sortSelect(page).focus();
 		await sortSelect(page).selectOption('oldest');
 		await expect(page).toHaveURL(/[?&]sort=oldest(&|$)/);
-		await expect(status).toHaveText('3 artworks, Sort by: Oldest upload');
+		await expect(status).toHaveText('5 artworks, Sort by: Oldest upload');
 		expect(await status.textContent()).not.toBe(before);
 
 		const tagSelect = page.getByRole('combobox', { name: 'Tag', exact: true });
@@ -174,6 +178,368 @@ test.describe('gallery filter change', () => {
 		await expect(page.locator('p.count')).toHaveText('1 artwork');
 		await expect(page.locator('p.count')).not.toHaveAttribute('role');
 	});
+});
+
+// SONA-257: the Content select narrows the grid to SFW or NSFW pieces, in
+// place like the other filters. In the seed, mature-ref-sheet and
+// caption-piece-nsfw are the NSFW cards. parent-piece and caption-piece-sfw
+// are SFW, each with an NSFW variant (variant-piece, caption-sfw-extra-alt): they
+// show under SFW only as themselves, and under NSFW only through that variant.
+test.describe('gallery Content filter', () => {
+	test.use({ viewport: { width: 1280, height: 900 } });
+	test.beforeEach(() => test.slow());
+
+	const contentSelect = (page: Page) => page.getByRole('combobox', { name: 'Content', exact: true });
+	const cardPaths = (page: Page) =>
+		cardLinks(page).evaluateAll((as) => as.map((a) => new URL((a as HTMLAnchorElement).href).pathname).sort());
+
+	test('SFW only and NSFW only narrow the grid in place, and the status names the filter', async ({ page }) => {
+		await gotoHydrated(page);
+		const status = page.locator('[role="status"].sr-only');
+		await expect(contentSelect(page)).toHaveValue('');
+
+		await contentSelect(page).focus();
+		await contentSelect(page).selectOption('sfw');
+		await expect(page).toHaveURL(/[?&]rating=sfw(&|$)/);
+		await expect(cardLinks(page)).toHaveCount(3);
+		expect(await cardPaths(page)).toEqual([
+			'/gallery/caption-piece-sfw',
+			'/gallery/parent-piece',
+			'/gallery/ref-sheet'
+		]);
+		await expect(contentSelect(page)).toBeFocused();
+		await expect(status).toHaveText(/^3 artworks, Content: SFW only, Sort by: /);
+		await expect(page.locator('p.count')).toHaveText('3 artworks');
+		// Card links carry the filter, so the detail page pages the same set.
+		await expect(cardLinks(page).first()).toHaveAttribute('href', /\?rating=sfw$/);
+		await page.screenshot({ path: test.info().outputPath('gallery-content-sfw-only.png') });
+
+		await contentSelect(page).selectOption('nsfw');
+		await expect(page).toHaveURL(/[?&]rating=nsfw(&|$)/);
+		await expect(cardLinks(page)).toHaveCount(4);
+		expect(await cardPaths(page)).toEqual([
+			'/gallery/caption-piece-nsfw',
+			'/gallery/caption-sfw-extra-alt',
+			'/gallery/mature-ref-sheet',
+			'/gallery/variant-piece'
+		]);
+		await expect(status).toHaveText(/^4 artworks, Content: NSFW only, Sort by: /);
+		// Choosing NSFW only reveals nothing: every card stays blurred, the
+		// variant cards included, and each shows its variant's own thumbnail.
+		for (const img of await cardLinks(page).locator('img').all()) await expectBlurred(img);
+		await expect(page.locator('.grid a.card[href^="/gallery/variant-piece"] img')).toHaveAttribute(
+			'src',
+			/variantpiece/
+		);
+		await expect(page.locator('.grid a.card[href^="/gallery/caption-sfw-extra-alt"] img')).toHaveAttribute(
+			'src',
+			/captionsfwextra/
+		);
+		await page.screenshot({ path: test.info().outputPath('gallery-content-nsfw-only.png') });
+
+		await contentSelect(page).selectOption('');
+		await expect(page).not.toHaveURL(/[?&]rating=/);
+		await expect(cardLinks(page)).toHaveCount(5);
+		await expect(status).not.toHaveText(/Content/);
+	});
+
+	test('an empty filtered grid links back to all content, keeping the other filters', async ({ page }) => {
+		// ref-sheet is the only 'reference' piece, and it is SFW.
+		await page.goto('/gallery?tag=reference&rating=nsfw&page=1');
+		await waitForHydration(page);
+		await expect(cardLinks(page)).toHaveCount(0);
+		const empty = page.locator('p.empty');
+		await expect(empty).toContainText('No artwork found.');
+		const showAll = empty.getByRole('link', { name: 'Show all content' });
+		await expect(showAll).toHaveAttribute('href', '/gallery?tag=reference');
+		await page.screenshot({ path: test.info().outputPath('gallery-content-empty.png') });
+
+		await showAll.click();
+		await expect(page).toHaveURL(/\/gallery\?tag=reference$/);
+		await expect(cardLinks(page)).toHaveCount(1);
+		await expect(contentSelect(page)).toHaveValue('');
+	});
+
+	test('an empty grid the other filters empty too gets no Show all content link', async ({ page }) => {
+		// No 'reference' piece's title matches the search, so dropping the
+		// rating would land on another empty grid.
+		await page.goto('/gallery?tag=reference&q=zzznomatch&rating=nsfw');
+		await expect(cardLinks(page)).toHaveCount(0);
+		const empty = page.locator('p.empty');
+		await expect(empty).toHaveText('No artwork found.');
+		await expect(empty.getByRole('link')).toHaveCount(0);
+		await page.screenshot({ path: test.info().outputPath('gallery-content-empty-no-link.png') });
+	});
+
+	test("the piece page's Gallery breadcrumb goes back to the grid it came from", async ({ page }) => {
+		const params = (url: string) => Object.fromEntries(new URL(url, 'http://x').searchParams);
+		const grid = { tag: 'reference', rating: 'sfw', sort: 'oldest' };
+		await page.goto('/gallery?tag=reference&rating=sfw&sort=oldest');
+		await expect(cardLinks(page)).toHaveCount(1);
+		await cardLinks(page).first().click();
+		await expect(page).toHaveURL(/\/gallery\/ref-sheet\?/);
+
+		const crumb = page.locator('nav.breadcrumb').getByRole('link', { name: 'Gallery', exact: true });
+		expect(params((await crumb.getAttribute('href'))!)).toEqual(grid);
+		await page.screenshot({ path: test.info().outputPath('gallery-breadcrumb-detail.png') });
+		await crumb.click();
+		await expect(page).toHaveURL(/\/gallery\?/);
+		expect(params(page.url())).toEqual(grid);
+		await expect(cardLinks(page)).toHaveCount(1);
+		await expect(cardLinks(page).first()).toHaveAttribute('href', cardHref('ref-sheet'));
+		await expect(contentSelect(page)).toHaveValue('sfw');
+		await expect(sortSelect(page)).toHaveValue('oldest');
+
+		// A piece outside the link's filter shows unfiltered, and its
+		// breadcrumb drops the filter with the rest of its links.
+		await page.goto('/gallery/mature-ref-sheet?rating=sfw&sort=oldest');
+		expect(params((await crumb.getAttribute('href'))!)).toEqual({ sort: 'oldest' });
+	});
+
+	test('an empty grid with no Content filter keeps its plain empty line', async ({ page }) => {
+		await page.goto('/gallery?q=no-such-artwork-e2e');
+		await expect(page.locator('p.empty')).toHaveText('No artwork found.');
+		await expect(page.locator('p.empty').getByRole('link')).toHaveCount(0);
+	});
+
+	test('ignores an unknown rating and shows the whole grid', async ({ page }) => {
+		await page.goto('/gallery?rating=SFW');
+		await expect(cardLinks(page)).toHaveCount(5);
+		await expect(contentSelect(page)).toHaveValue('');
+	});
+
+	// A shared link unfurls with og:image unblurred, so the preview must never
+	// be an NSFW piece. mature-ref-sheet is the newest card; under NSFW only
+	// the other cards are caption-piece-nsfw and the SFW pieces' NSFW variants.
+	// ref-sheet is the newest SFW card.
+	const ogImage = (page: Page) => page.locator('meta[property="og:image"]');
+
+	test('the link preview skips NSFW cards', async ({ page }) => {
+		await page.goto('/gallery');
+		await expect(cardLinks(page).first()).toHaveAttribute('href', cardHref('mature-ref-sheet'));
+		await expect(ogImage(page)).toHaveAttribute('content', /\/e2e\/refsheet\.png$/);
+
+		await page.goto('/gallery?rating=nsfw');
+		await expect(cardLinks(page)).toHaveCount(4);
+		await expect(ogImage(page)).toHaveCount(0);
+	});
+});
+
+// On a phone the other filter selects hide to save room, but the Content
+// select stays, on its own row under the search box: a shared ?rating= link
+// must show the filter it applies, and a visitor must be able to clear it.
+test.describe('gallery Content filter on a phone', () => {
+	test.use({ viewport: { width: 390, height: 844 } });
+	test.beforeEach(() => test.slow());
+
+	test('shows the Content select and hides the other filter selects', async ({ page }) => {
+		await gotoHydrated(page);
+		const content = page.getByRole('combobox', { name: 'Content', exact: true });
+		await expect(content).toBeVisible();
+		// iOS Safari zooms the page when a field under 16px takes focus.
+		const search = page.locator('.filters input[type="search"]');
+		for (const field of [content, search]) {
+			const fontSize = await field.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+			expect(fontSize).toBeGreaterThanOrEqual(16);
+		}
+		const [searchBox, contentBox] = [await search.boundingBox(), await content.boundingBox()];
+		// Its own full-width row, directly under the search box.
+		expect(contentBox!.y).toBeGreaterThan(searchBox!.y + searchBox!.height - 1);
+		expect(Math.abs(contentBox!.width - searchBox!.width)).toBeLessThanOrEqual(1);
+		for (const hidden of [
+			page.locator('.filters select[aria-label="Tag"]'),
+			page.locator('.filters input[aria-label="Artist"]'),
+			page.locator('.filters select[aria-label="Character"]'),
+			page.locator('.filters select[aria-label="Sort by"]')
+		]) {
+			await expect(hidden).toHaveCount(1);
+			await expect(hidden).toBeHidden();
+		}
+
+		await content.selectOption('sfw');
+		await expect(page).toHaveURL(/[?&]rating=sfw(&|$)/);
+		await expect(cardLinks(page)).toHaveCount(3);
+		await expect(cardLinks(page).first()).toHaveAttribute('href', cardHref('ref-sheet'));
+		await page.screenshot({ path: test.info().outputPath('gallery-content-phone.png'), fullPage: true });
+	});
+});
+
+// A set filter reads as set (SONA-257, option A3): Tag, Artist, Character and
+// Content show their value semibold with an accent caret, and "Clear filters"
+// on the count line drops them all while keeping the sort. Sort always has a
+// value, so it never reads as set.
+const clearFilters = (page: Page) => page.getByRole('link', { name: 'Clear filters' });
+const urlParams = (url: string) => Object.fromEntries(new URL(url, 'http://x').searchParams);
+const weight = (el: ReturnType<Page['locator']>) => el.evaluate((e) => getComputedStyle(e).fontWeight);
+
+test.describe('a set gallery filter', () => {
+	test.use({ viewport: { width: 1280, height: 900 } });
+	test.beforeEach(() => test.slow());
+
+	test('marks each set filter and clears them all, keeping the sort', async ({ page }) => {
+		await page.goto('/gallery?tag=reference&rating=sfw&sort=oldest&page=1');
+		await waitForHydration(page);
+		const tag = page.locator('.filters select[aria-label="Tag"]');
+		const content = page.locator('.filters select[aria-label="Content"]');
+		const unset = [
+			page.locator('.filters input[aria-label="Artist"]'),
+			page.locator('.filters select[aria-label="Character"]'),
+			page.locator('.filters select[aria-label="Sort by"]')
+		];
+		for (const set of [tag, content]) {
+			await expect(set).toHaveClass(/\binput-active\b/);
+			expect(await weight(set)).toBe('600');
+		}
+		for (const field of unset) {
+			await expect(field).not.toHaveClass(/\binput-active\b/);
+			expect(await weight(field)).not.toBe('600');
+		}
+		// The accent caret differs from the plain one.
+		const caret = (el: typeof tag) => el.evaluate((e) => getComputedStyle(e).backgroundImage);
+		expect(await caret(tag)).not.toBe(await caret(unset[2]));
+		await expect(clearFilters(page)).toBeVisible();
+		await page.screenshot({ path: test.info().outputPath('gallery-filter-set.png') });
+
+		await clearFilters(page).click();
+		await expect(page).not.toHaveURL(/[?&](tag|rating)=/);
+		expect(urlParams(page.url())).toEqual({ sort: 'oldest' });
+		await expect(cardLinks(page)).toHaveCount(5);
+		await expect(tag).toHaveValue('');
+		await expect(content).toHaveValue('');
+		await expect(page.locator('.filters select[aria-label="Sort by"]')).toHaveValue('oldest');
+		await expect(clearFilters(page)).toHaveCount(0);
+		for (const field of [tag, content]) await expect(field).not.toHaveClass(/\binput-active\b/);
+		// The link unmounts, so focus moves to the search box, not the body
+		// (WCAG 2.4.3), and the status no longer names the cleared filters.
+		await expect(page.locator('.filters input[type="search"]')).toBeFocused();
+		expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('BODY');
+		const status = page.locator('[role="status"].sr-only');
+		await expect(status).toHaveText('5 artworks, Sort by: Oldest upload');
+		await expect(status).not.toContainText('Tag:');
+		await expect(status).not.toContainText('Content:');
+	});
+
+	test('marks a set artist and counts a search as a filter', async ({ page }) => {
+		const artist = page.locator('.filters input[aria-label="Artist"]');
+		const chevronColor = () =>
+			artist.locator('xpath=..').locator('.select-chevron').evaluate((e) => getComputedStyle(e).color);
+		await page.goto('/gallery');
+		const plainChevron = await chevronColor();
+
+		await page.goto('/gallery?artist=Test%20Artist');
+		await expect(artist).toHaveClass(/\binput-active\b/);
+		expect(await weight(artist)).toBe('600');
+		// The accent caret: --primary-text, not the plain caret's colour.
+		const accent = await page.evaluate(() => {
+			const probe = document.createElement('span');
+			probe.style.color = 'var(--primary-text)';
+			document.body.append(probe);
+			const color = getComputedStyle(probe).color;
+			probe.remove();
+			return color;
+		});
+		expect(await chevronColor()).not.toBe(plainChevron);
+		expect(await chevronColor()).toBe(accent);
+		await expect(clearFilters(page)).toBeVisible();
+
+		await page.goto('/gallery?q=Piece');
+		await expect(clearFilters(page)).toHaveAttribute('href', '/gallery');
+
+		await page.goto('/gallery?sort=oldest');
+		await expect(clearFilters(page)).toHaveCount(0);
+	});
+
+	test('keeps the semibold value in forced colours', async ({ page }) => {
+		await page.emulateMedia({ forcedColors: 'active' });
+		await page.goto('/gallery?rating=nsfw');
+		expect(await weight(page.locator('.filters select[aria-label="Content"]'))).toBe('600');
+		await expect(clearFilters(page)).toBeVisible();
+		await page.screenshot({ path: test.info().outputPath('gallery-filter-set-forced-colors.png') });
+	});
+});
+
+test.describe('a set gallery filter on a phone', () => {
+	test.use({ viewport: { width: 390, height: 844 } });
+	test.beforeEach(() => test.slow());
+
+	test('shows Clear filters, and it clears the filter', async ({ page }) => {
+		await page.goto('/gallery?rating=nsfw&sort=oldest');
+		await waitForHydration(page);
+		await expect(clearFilters(page)).toBeVisible();
+		await page.screenshot({ path: test.info().outputPath('gallery-filter-set-phone.png') });
+		await clearFilters(page).click();
+		await expect(page).not.toHaveURL(/[?&]rating=/);
+		expect(urlParams(page.url())).toEqual({ sort: 'oldest' });
+		await expect(cardLinks(page)).toHaveCount(5);
+		await expect(clearFilters(page)).toHaveCount(0);
+		// The search box is one of the two controls a phone shows, so the focus
+		// it takes is on screen.
+		await expect(page.locator('.filters input[type="search"]')).toBeFocused();
+		await expect(page.locator('.filters input[type="search"]')).toBeVisible();
+		await expect(page.locator('[role="status"].sr-only')).not.toContainText('Content:');
+	});
+});
+
+// The filter row at desktop widths (SONA-257, option B2): the search box and
+// the grid/list toggle on row 1, the five selects in an even grid on row 2.
+// At 820 the grid holds four columns, so Sort starts a second grid row under
+// Tag, at Tag's width.
+for (const { width, locale, columns } of [
+	{ width: 1024, locale: 'en', columns: 5 },
+	{ width: 820, locale: 'en', columns: 4 },
+	{ width: 1280, locale: 'ja', columns: 5 }
+]) {
+	test(`the ${locale} filter row at ${width}px puts search on its own row and the selects in even columns`, async ({
+		page
+	}) => {
+		test.slow();
+		await page.setViewportSize({ width, height: 900 });
+		await page.context().addCookies([{ name: 'PARAGLIDE_LOCALE', value: locale, domain: 'localhost', path: '/' }]);
+		await page.goto('/gallery');
+		const box = async (selector: string) => (await page.locator(selector).boundingBox())!;
+		const search = await box('.filters .search-wrapper');
+		const toggle = await box('.filters .view-toggle');
+		const selects = await Promise.all(
+			(await page.locator('.filters .select-wrapper').all()).map(async (s) => (await s.boundingBox())!)
+		);
+		expect(selects).toHaveLength(5);
+		// Row 1: search and the toggle, nothing else.
+		expect(Math.abs(toggle.y + toggle.height / 2 - (search.y + search.height / 2))).toBeLessThanOrEqual(1);
+		expect(toggle.x).toBeGreaterThan(search.x + search.width - 1);
+		for (const s of selects) expect(s.y).toBeGreaterThanOrEqual(search.y + search.height);
+		// Row 2: `columns` selects share one top at one width.
+		const first = selects.slice(0, columns);
+		for (const s of first) {
+			expect(Math.abs(s.y - selects[0].y)).toBeLessThanOrEqual(1);
+			expect(Math.abs(s.width - selects[0].width)).toBeLessThanOrEqual(1);
+		}
+		// Whatever wraps lines up with the column above it.
+		for (const [i, s] of selects.slice(columns).entries()) {
+			expect(s.y).toBeGreaterThan(selects[0].y + selects[0].height - 1);
+			expect(Math.abs(s.x - selects[i].x)).toBeLessThanOrEqual(1);
+			expect(Math.abs(s.width - selects[i].width)).toBeLessThanOrEqual(1);
+		}
+		const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+		expect(overflow).toBeLessThanOrEqual(0);
+		await page.screenshot({ path: test.info().outputPath(`gallery-filter-row-${width}-${locale}.png`) });
+	});
+}
+
+test('the artist list opens under its field in the two-row filter bar', async ({ page }) => {
+	test.slow();
+	await page.setViewportSize({ width: 1024, height: 900 });
+	await page.goto('/gallery');
+	await waitForHydration(page);
+	const artist = page.locator('.filters input[aria-label="Artist"]');
+	const list = page.locator('#artist-combobox-list');
+	await expect(async () => {
+		await artist.click();
+		await expect(list).toBeVisible({ timeout: 1500 });
+	}).toPass({ timeout: 30_000 });
+	const [field, menu] = [(await artist.boundingBox())!, (await list.boundingBox())!];
+	expect(menu.y).toBeGreaterThanOrEqual(field.y + field.height);
+	expect(Math.abs(menu.x - field.x)).toBeLessThanOrEqual(1);
+	expect(Math.abs(menu.width - field.width)).toBeLessThanOrEqual(1);
 });
 
 // The worst case for the NSFW card's overlay is white art under the 60% scrim:

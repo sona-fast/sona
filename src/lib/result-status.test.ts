@@ -4,7 +4,7 @@ import { galleryStatus, packStatus, statusList, stickersStatus } from './result-
 const en = { locale: 'en' } as const;
 const ja = { locale: 'ja' } as const;
 
-const artwork = { view: 'artwork', count: 3, search: '', tag: '', artist: '', character: '', sort: 'newest' } as const;
+const artwork = { view: 'artwork', count: 3, search: '', tag: '', artist: '', character: '', rating: '', sort: 'newest' } as const;
 const fursuit = { view: 'fursuit', count: 5, photographer: '', event: '' } as const;
 
 describe('statusList', () => {
@@ -25,10 +25,17 @@ describe('galleryStatus', () => {
 	it('names every active artwork filter, in order, before the sort', () => {
 		expect(
 			galleryStatus(
-				{ ...artwork, search: 'fox', tag: 'reference', artist: 'Alice', character: 'Sparky', sort: 'oldest' },
+				{ ...artwork, search: 'fox', tag: 'reference', artist: 'Alice', character: 'Sparky', rating: 'nsfw', sort: 'oldest' },
 				en
 			)
-		).toBe('3 artworks, Search: fox, Tag: reference, Artist: Alice, Character: Sparky, Sort by: Oldest upload');
+		).toBe('3 artworks, Search: fox, Tag: reference, Artist: Alice, Character: Sparky, Content: NSFW only, Sort by: Oldest upload');
+	});
+
+	// SONA-257: the Content filter is named only when it narrows the grid.
+	it('names the Content filter by its option label, and says nothing of it when unset', () => {
+		expect(galleryStatus({ ...artwork, rating: 'sfw' }, en)).toBe('3 artworks, Content: SFW only, Sort by: Newest upload');
+		expect(galleryStatus({ ...artwork, rating: 'nsfw' }, en)).toBe('3 artworks, Content: NSFW only, Sort by: Newest upload');
+		expect(galleryStatus({ ...artwork, rating: '' }, en)).not.toMatch(/Content/);
 	});
 
 	it('reads the fursuit count alone, with no sort', () => {
@@ -49,6 +56,10 @@ describe('galleryStatus', () => {
 			'作品 3件、タグ：reference、並び順：古い順'
 		);
 		expect(galleryStatus({ ...artwork, search: 'fox' }, ja)).toBe('作品 3件、検索：fox、並び順：新しい順');
+		expect(galleryStatus({ ...artwork, tag: 'reference', rating: 'sfw' }, ja)).toBe(
+			'作品 3件、タグ：reference、コンテンツ：全年齢向けのみ、並び順：新しい順'
+		);
+		expect(galleryStatus({ ...artwork, rating: 'nsfw' }, ja)).toBe('作品 3件、コンテンツ：NSFWのみ、並び順：新しい順');
 		expect(galleryStatus({ ...fursuit, photographer: 'Bob', event: 'FWA' }, ja)).toBe(
 			'着ぐるみ写真 5件、撮影者：Bob、イベント：FWA'
 		);

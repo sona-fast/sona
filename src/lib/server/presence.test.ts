@@ -30,12 +30,10 @@ describe('artHasContent (#42 content gate)', () => {
 		expect(artHasContent(emptySona, null, [{ slug: 'r' }])).toBe(true);
 	});
 
-	// #58: featured art needs no separate argument. A featured image is
-	// published + non-NSFW, so it's always part of recentArt's pool — a
-	// "featured but no recent art" state is unreachable, and a non-empty
-	// recentArt already gates the page present.
-	it('counts featured art via recentArt (featured is a subset of the recent pool)', () => {
-		expect(artHasContent(emptySona, null, [{ slug: 'featured-also-recent' }])).toBe(true);
+	// #58: recent art excludes variants but Featured keeps a featured variant,
+	// so "featured but no recent art" is reachable and counts on its own.
+	it('is present with featured art and no recent art', () => {
+		expect(artHasContent(emptySona, null, [], [{ slug: 'featured-variant' }])).toBe(true);
 	});
 
 	// SONA-210: pronouns is a detail row like species, so a fork whose ONLY filled
@@ -103,6 +101,41 @@ describe('probeArtContent — ref-sheet sources (SONA-18)', () => {
 			{ id: 7, title: 'Variant', slug: 'art-7', imageUrl: '/7.png', artistId: 1, published: true, nsfw: true, parentImageId: 5, createdAt: '' }
 		]);
 		await db.insert(imageTags).values({ imageId: 7, tagId: 1 });
+
+		expect(await probeArtContent(db)).toBe(false);
+	});
+
+	// The /art load lists no variant as recent art, so a fork whose only SFW
+	// image is a variant has an /art that 404s; the splash card must agree.
+	it('is absent when the only SFW image is a variant', async () => {
+		const db = makeDb();
+		await db.insert(images).values([
+			{ id: 5, title: 'Parent', slug: 'art-5', imageUrl: '/5.png', artistId: 1, published: true, nsfw: true, createdAt: '' },
+			{ id: 7, title: 'SFW edit', slug: 'art-7', imageUrl: '/7.png', artistId: 1, published: true, parentImageId: 5, createdAt: '' }
+		]);
+
+		expect(await probeArtContent(db)).toBe(false);
+	});
+
+	// The /art load keeps a variant the owner marked Featured, so a fork whose
+	// only SFW image is a featured SFW edit has an /art that renders.
+	it('is present when the only SFW image is a featured variant', async () => {
+		const db = makeDb();
+		await db.insert(images).values([
+			{ id: 5, title: 'Parent', slug: 'art-5', imageUrl: '/5.png', artistId: 1, published: true, nsfw: true, createdAt: '' },
+			{ id: 7, title: 'SFW edit', slug: 'art-7', imageUrl: '/7.png', artistId: 1, published: true, featured: true, parentImageId: 5, createdAt: '' }
+		]);
+
+		expect(await probeArtContent(db)).toBe(true);
+	});
+
+	it('is absent when the only featured variant is NSFW or unpublished', async () => {
+		const db = makeDb();
+		await db.insert(images).values([
+			{ id: 5, title: 'Parent', slug: 'art-5', imageUrl: '/5.png', artistId: 1, published: true, nsfw: true, createdAt: '' },
+			{ id: 7, title: 'NSFW alt', slug: 'art-7', imageUrl: '/7.png', artistId: 1, published: true, nsfw: true, featured: true, parentImageId: 5, createdAt: '' },
+			{ id: 8, title: 'Draft edit', slug: 'art-8', imageUrl: '/8.png', artistId: 1, published: false, featured: true, parentImageId: 5, createdAt: '' }
+		]);
 
 		expect(await probeArtContent(db)).toBe(false);
 	});

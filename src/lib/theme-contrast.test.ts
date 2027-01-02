@@ -759,12 +759,12 @@ describe('select caret non-text contrast, every theme × surface × mode (WCAG 1
 	// The colour is baked into the data URI by scripts/build-themes.ts, so it is
 	// read back out of the generated block rather than assumed: a caret left on
 	// another block's colour fails here instead of passing on the old token.
-	function caretStroke(selector: string): string {
+	function caretStroke(selector: string, token = '--select-caret'): string {
 		const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 		const body = generated.match(new RegExp(`^${escaped} \\{([^}]*)\\}`, 'm'))?.[1];
 		if (!body) throw new Error(`${selector} block not found in generated.css`);
-		const stroke = body.match(/--select-caret:[^;]*stroke='%23([0-9A-Fa-f]{6})'/)?.[1];
-		if (!stroke) throw new Error(`${selector} declares no --select-caret with a baked stroke`);
+		const stroke = body.match(new RegExp(`${token}:[^;]*stroke='%23([0-9A-Fa-f]{6})'`))?.[1];
+		if (!stroke) throw new Error(`${selector} declares no ${token} with a baked stroke`);
 		return `#${stroke}`;
 	}
 
@@ -778,6 +778,21 @@ describe('select caret non-text contrast, every theme × surface × mode (WCAG 1
 		for (const { name, sel } of THEME_BLOCKS) {
 			it(`${name}: the caret meets 3:1 on the ${surface} surface`, () => {
 				expect(contrast(caretStroke(sel), blockToken(sel, surface))).toBeGreaterThanOrEqual(3);
+			});
+		}
+	}
+
+	// A set gallery filter's caret (SONA-257) is the accent as the block makes
+	// it readable, --primary-text, and holds to the same 3:1.
+	for (const { name, sel } of THEME_BLOCKS) {
+		it(`${name}: a set filter's caret is stroked with that block's own --primary-text`, () => {
+			expect(caretStroke(sel, '--select-caret-active').toUpperCase()).toBe(
+				blockToken(sel, 'primary-text').toUpperCase()
+			);
+		});
+		for (const surface of ['background', 'card'] as const) {
+			it(`${name}: a set filter's caret meets 3:1 on the ${surface} surface`, () => {
+				expect(contrast(caretStroke(sel, '--select-caret-active'), blockToken(sel, surface))).toBeGreaterThanOrEqual(3);
 			});
 		}
 	}

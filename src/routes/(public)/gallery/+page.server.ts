@@ -4,14 +4,14 @@ import { vrTabEnabled } from '$lib/server/vr-gate';
 import { stickerTabEnabled } from '$lib/server/stickers';
 import { PROBE_TIMEOUT_MS } from '$lib/server/nav-gating';
 import { eq, desc, sql, and, inArray, not } from 'drizzle-orm';
-import { galleryConditions, galleryOrderBy } from '$lib/server/gallery-order';
+import { cardVariants, galleryConditions, galleryOrderBy } from '$lib/server/gallery-order';
 import { artistIsLedgerOnly } from '$lib/server/artist-visibility';
 import { listPublicCharacterNames } from '$lib/server/characters';
 import { fursuitPhotoFromRow, fursuitPhotosExist } from '$lib/server/fursuit-import';
 import { getMode } from '$lib/server/furtrack';
 import { parseAliases } from '$lib/server/registry';
 import { getSettings } from '$lib/server/settings';
-import { resolveGallerySort, galleryFilterParam } from '$lib/gallery';
+import { resolveGallerySort, galleryFilterParam, parseGalleryRating } from '$lib/gallery';
 import { withTimeout } from '$lib/server/timeout';
 import type { FursuitPhoto } from '$lib/furtrack/types';
 import type { PageServerLoad } from './$types';
@@ -33,6 +33,8 @@ export const load: PageServerLoad = async ({ platform, url }) => {
 	const tagFilter = galleryFilterParam(url.searchParams, 'tag');
 	const artistFilter = galleryFilterParam(url.searchParams, 'artist');
 	const characterFilter = galleryFilterParam(url.searchParams, 'character');
+	// SFW only or NSFW only; any other value shows everything.
+	const rating = parseGalleryRating(url.searchParams.get('rating'));
 	// An explicit ?sort= wins (keeps shared links stable); otherwise fall back to
 	// the site's configured default gallery sort.
 	const settings = await getSettings(db);
@@ -42,7 +44,7 @@ export const load: PageServerLoad = async ({ platform, url }) => {
 	const photographerFilter = url.searchParams.get('photographer') || '';
 	const eventFilter = url.searchParams.get('event') || '';
 
-	const filters = { search, tag: tagFilter, artist: artistFilter, character: characterFilter, sort };
+	const filters = { search, tag: tagFilter, artist: artistFilter, character: characterFilter, rating, sort };
 	const fursuitFilters = { photographer: photographerFilter, event: eventFilter };
 
 	// The VR/Stickers/Fursuit pill probes run OUTSIDE the gallery cap (started
@@ -116,14 +118,8 @@ export const load: PageServerLoad = async ({ platform, url }) => {
 
 		// The grid's filters and order live in $lib/server/gallery-order, shared
 		// with the detail page's previous/next links (SONA-179).
-		const whereClause = and(
-			...galleryConditions({
-				search,
-				tag: tagFilter,
-				artist: effectiveArtist,
-				character: characterFilter
-			})
-		);
+		const gridFilters = { search, tag: tagFilter, artist: effectiveArtist, character: characterFilter };
+		const whereClause = and(...galleryConditions({ ...gridFilters, rating }));
 
 		const allImages = await db
 			.select({
@@ -154,6 +150,20 @@ export const load: PageServerLoad = async ({ platform, url }) => {
 			.get();
 		const total = totalResult?.count || 0;
 
+		// The empty grid's "Show all content" link (SONA-257) only shows when
+		// dropping the rating brings pieces back, so a grid the rating emptied
+		// gets one more count without it. Other loads skip the read.
+		let totalWithoutRating = 0;
+		if (total === 0 && rating) {
+			const unrated = await db
+				.select({ count: sql<number>`COUNT(*)` })
+				.from(images)
+				.where(and(...galleryConditions({ ...gridFilters, rating: '' })))
+				.leftJoin(artists, eq(images.artistId, artists.id))
+				.get();
+			totalWithoutRating = unrated?.count || 0;
+		}
+
 		// Get first tag per image
 		let firstTagByImage: Record<number, string> = {};
 		if (allImages.length > 0) {
@@ -171,8 +181,13 @@ export const load: PageServerLoad = async ({ platform, url }) => {
 			}
 		}
 
+		// Under NSFW only, an SFW piece's card shows its first NSFW variant
+		// (SONA-257): one read for the page. The card keeps the parent's id,
+		// place, artist, and tag.
+		const variants = await cardVariants(db, rating, allImages);
 		const imagesWithTags = allImages.map((img) => ({
 			...img,
+			...variants.get(img.id),
 			tag: firstTagByImage[img.id] || undefined
 		}));
 
@@ -239,6 +254,7 @@ export const load: PageServerLoad = async ({ platform, url }) => {
 			fursuitFilters,
 			images: imagesWithTags,
 			total,
+			totalWithoutRating,
 			page,
 			totalPages: Math.ceil(total / perPage),
 			tags: allTags,
@@ -269,6 +285,7 @@ export const load: PageServerLoad = async ({ platform, url }) => {
 		fursuitFilters,
 		images: [],
 		total: 0,
+		totalWithoutRating: 0,
 		page,
 		totalPages: 0,
 		tags: [],

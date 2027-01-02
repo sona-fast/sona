@@ -93,10 +93,10 @@ export function sonaDetails(
 
 /**
  * Content-presence predicate for /art (#42): present unless every content
- * source the page renders is absent — no ref sheet, no recent art, and no sona
- * details at all. Featured art (#58) needs no separate check: a featured image
- * is by construction published + non-NSFW, i.e. a strict subset of recentArt's
- * pool, so whenever featured art exists recentArt is non-empty too. Pure
+ * source the page renders is absent — no ref sheet, no recent or featured art,
+ * and no sona details at all. Featured art (#58) counts on its own: recent art
+ * excludes variants, but Featured keeps a variant the owner marked Featured,
+ * so a fork whose only SFW art is a featured SFW edit still has a page. Pure
  * function over already-loaded data so the /art load can reuse the rows it
  * fetches for rendering without re-querying; callers without those rows use
  * probeArtContent instead.
@@ -104,11 +104,13 @@ export function sonaDetails(
 export function artHasContent(
 	sona: ReturnType<typeof sonaDetails>,
 	refSheet: unknown | null,
-	recentArt: unknown[]
+	recentArt: unknown[],
+	featuredArt: unknown[] = []
 ): boolean {
 	return (
 		refSheet !== null ||
 		recentArt.length > 0 ||
+		featuredArt.length > 0 ||
 		Boolean(sona.species || sona.build || sona.keyFeatures || sona.pronouns) ||
 		sona.colors.length > 0 ||
 		sona.dos.length > 0 ||
@@ -119,8 +121,8 @@ export function artHasContent(
 /**
  * EXISTS-style evaluation of artHasContent for pages that don't render /art's
  * data (the splash card): the seven sona-details settings first, then minimal
- * limit-1 probes of the same three image sources the /art load reads —
- * designated ref sheet, reference-tag fallback, recent SFW art —
+ * limit-1 probes of the same four image sources the /art load reads —
+ * designated ref sheet, reference-tag fallback, recent SFW art, featured SFW art —
  * short-circuiting on the first hit.
  *
  * Reads the sona keys directly rather than via getSettings(): getSettings
@@ -193,13 +195,26 @@ export async function probeArtContent(db: Database): Promise<boolean> {
 		.get();
 	if (taggedRef) return true;
 
+	// Recent SFW art, variants excluded as the /art load excludes them.
 	const recentArt = await db
 		.select({ id: images.id })
 		.from(images)
-		.where(and(eq(images.published, true), eq(images.nsfw, false)))
+		.where(and(eq(images.published, true), eq(images.nsfw, false), isNull(images.parentImageId)))
 		.limit(1)
 		.get();
-	return recentArt !== undefined;
+	if (recentArt) return true;
+
+	// Featured SFW art, variants included as the /art load includes them: an
+	// unfeatured variant is neither recent nor featured there.
+	// Literal terms, not bound parameters, so the query text itself implies
+	// the partial index images_featured_sfw_idx's WHERE.
+	const featuredArt = await db
+		.select({ id: images.id })
+		.from(images)
+		.where(sql`${images.featured} = 1 AND ${images.published} = 1 AND ${images.nsfw} = 0`)
+		.limit(1)
+		.get();
+	return featuredArt !== undefined;
 }
 
 /**

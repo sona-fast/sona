@@ -188,6 +188,47 @@ VALUES
    '/e2e/matureref.png', '/img/e2e/matureref-thumb.png',
    1200, 900, 1, 1, 1, NULL, NULL, '2026-07-05T00:00:00.000Z');
 UPDATE characters SET reference_image_id = 5 WHERE id = 2;
+
+-- Two variant groups for the "Variant N" caption specs in
+-- gallery-variants.spec.ts (SONA-257), each parent with two unlabelled
+-- variants. The strip runs in id order, so each parent's id is lower than its
+-- variants'. Caption Piece NSFW (11) has an SFW variant (13), then an NSFW one
+-- (14): the strip reads "Original, Variant 1, Variant 2", and under NSFW only
+-- it hides the SFW one while the NSFW one keeps "Variant 2". Caption Piece SFW
+-- (12) is the reverse case, an NSFW variant (15) then an SFW one (16), checked
+-- under SFW only. Neither parent is a reference sheet, so image 5 has no
+-- variants for the artist-lookup spec that edits it. Ids sit clear of
+-- passport.sql's image 6.
+--
+-- Both parents are published and top-level, so they get grid cards, dated
+-- older than every other grid piece so they sort last newest first: the
+-- unfiltered grid has 5 cards, SFW only 3 (12 is SFW), and NSFW only 4 (11,
+-- and 12 through its NSFW variant 15). passport.sql keeps 12 out of the
+-- picture pool. The /art recent strip (the three newest published SFW pieces)
+-- leaves variants out, so 12 is its third card although its SFW variant 16 and
+-- 11's SFW variant 13 are newer; every other new SFW piece is older than 12,
+-- which keeps it that way.
+INSERT OR REPLACE INTO images
+  (id, title, slug, image_url, thumbnail_url, width, height, nsfw, published, artist_id, parent_image_id, variant_label, created_at)
+VALUES
+  (11, 'Caption Piece NSFW', 'caption-piece-nsfw',
+   '/e2e/captionnsfw.png', '/img/e2e/captionnsfw-thumb.png',
+   1200, 900, 1, 1, 1, NULL, NULL, '2026-06-02T00:00:00.000Z'),
+  (12, 'Caption Piece SFW', 'caption-piece-sfw',
+   '/e2e/captionsfw.png', '/img/e2e/captionsfw-thumb.png',
+   1200, 900, 0, 1, 1, NULL, NULL, '2026-06-01T00:00:00.000Z'),
+  (13, 'Caption NSFW Clean Edit', 'caption-nsfw-clean-edit',
+   '/e2e/captionnsfwclean.png', '/img/e2e/captionnsfwclean-thumb.png',
+   1200, 900, 0, 1, 1, 11, NULL, '2026-06-10T00:00:00.000Z'),
+  (14, 'Caption NSFW Extra Alt', 'caption-nsfw-extra-alt',
+   '/e2e/captionnsfwextra.png', '/img/e2e/captionnsfwextra-thumb.png',
+   1200, 900, 1, 1, 1, 11, NULL, '2026-06-11T00:00:00.000Z'),
+  (15, 'Caption SFW Extra Alt', 'caption-sfw-extra-alt',
+   '/e2e/captionsfwextra.png', '/img/e2e/captionsfwextra-thumb.png',
+   1200, 900, 1, 1, 1, 12, NULL, '2026-06-03T00:00:00.000Z'),
+  (16, 'Caption SFW Clean Edit', 'caption-sfw-clean-edit',
+   '/e2e/captionsfwclean.png', '/img/e2e/captionsfwclean-thumb.png',
+   1200, 900, 0, 1, 1, 12, NULL, '2026-06-04T00:00:00.000Z');
 INSERT OR REPLACE INTO vr_avatars
   (id, slug, name, character_id, model_url, model_format, model_size_bytes, poster_image_id,
    external_url, license, permission_source, downloadable, nsfw, published, description, created_at)
