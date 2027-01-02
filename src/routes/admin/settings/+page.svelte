@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
 	import { applyAction, enhance } from '$app/forms';
-	import { afterNavigate, invalidateAll, replaceState } from '$app/navigation';
+	import { afterNavigate, goto, invalidateAll, replaceState } from '$app/navigation';
 	import { page } from '$app/stores';
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 	import SetupDialog from '$lib/components/SetupDialog.svelte';
@@ -321,13 +321,14 @@
 		const asked = removeQuestionIn($page.url);
 		confirmingFuzzysearchRemove = asked.fuzzysearch;
 		confirmingRefurrerRemove = asked.refurrer;
-		// The first afterNavigate runs before the router counts as started, and
-		// replaceState refuses until then. replaceState leaves $page.url as it
-		// was, so every shallow URL here starts from the real address.
+		// A navigation, not a shallow replaceState: that would leave $page.url,
+		// and the URL SvelteKit stores in this history entry, holding ?confirm=,
+		// so Back onto the entry would ask again after Keep. The first
+		// afterNavigate runs before the router counts as started, hence the tick.
 		await tick();
 		const url = new URL(location.href);
 		url.searchParams.delete('confirm');
-		replaceState(url, {});
+		await goto(url, { replaceState: true, keepFocus: true, noScroll: true });
 	});
 
 	// Localized "in early access right now" list, joined for the status line. Empty
@@ -371,8 +372,9 @@
 	});
 	function selectTab(tab: TabId) {
 		manualTab = tab;
-		// From the real address, not $page.url: that still holds a ?confirm= the
-		// afterNavigate above dropped, and would write it back.
+		// From the real address, not $page.url: after an earlier shallow
+		// replaceState it still holds a ?tab= this dropped, or a ?confirm= the
+		// afterNavigate above hasn't dropped yet, and would write either back.
 		const url = new URL(location.href);
 		if (url.searchParams.has('tab')) {
 			url.searchParams.delete('tab');

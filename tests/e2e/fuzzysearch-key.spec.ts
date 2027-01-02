@@ -489,6 +489,38 @@ test.describe('admin settings artist lookup key', () => {
 		await openConnectionsTab(page, section(page));
 		await expect(confirmPanel(page)).toHaveCount(0);
 		await expect(keyRecord(page).first()).toContainText('8901');
+
+		// Nor does Back onto the entry the param was dropped from. The router keeps
+		// its own copy of each entry's URL, so a stale one would ask again here.
+		// The step away stays on this page: Back from another admin page onto
+		// settings is broken for other reasons (SONA-262).
+		await page.goto('/admin/settings?tab=connections&confirm=fuzzysearch-remove');
+		await expect(confirmPanel(page)).toBeVisible();
+		await expect(page).not.toHaveURL(/confirm=/);
+		await confirmPanel(page).getByRole('button', { name: 'Keep', exact: true }).click();
+		await expect(confirmPanel(page)).toHaveCount(0);
+		// The URL Back will restore: the router's own copy after a shallow
+		// replaceState, else the address. A stale copy reopens the question, but
+		// only after Back settles, so checking the panel alone can pass too early.
+		const restores = await page.evaluate(
+			() => (history.state as Record<string, string> | null)?.['sveltekit:pageurl'] ?? location.href
+		);
+		expect(restores).not.toMatch(/confirm=/);
+		await page.evaluate(() => {
+			(window as unknown as { sameDocument: boolean }).sameDocument = true;
+			const away = document.createElement('a');
+			away.href = '/admin/settings?tab=account';
+			document.body.append(away);
+			away.click();
+		});
+		await expect(page).toHaveURL(/[?&]tab=account/);
+		await page.goBack();
+		await expect(page).toHaveURL(/[?&]tab=connections/);
+		await expect(page).not.toHaveURL(/confirm=/);
+		// Still the same document: the router handled both steps, not a reload.
+		expect(await page.evaluate(() => (window as unknown as { sameDocument?: boolean }).sameDocument)).toBe(true);
+		await expect(keyRecord(page).first()).toContainText('8901');
+		await expect(confirmPanel(page)).toHaveCount(0);
 	});
 
 	// A ?confirm=refurrer-remove load with script opens ReFurrer's question only
