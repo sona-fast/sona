@@ -847,17 +847,22 @@ export const actions = {
 		if (key.length < 8 || key.length > 200 || !/^[\x21-\x7e]+$/.test(key)) {
 			return fail(400, { fuzzysearchKeyError: 'invalid' });
 		}
-		await setRawSetting(db, FUZZYSEARCH_API_KEY_SETTING, key);
 		// A new key deserves a clean slate: the old key's refusal says nothing
-		// about this one.
-		await setRawSetting(db, FUZZYSEARCH_KEY_REFUSED_SETTING, '');
+		// about this one. One batch, so a failed write never leaves the new key
+		// with the old refusal.
+		await db.batch([
+			upsertSetting(db, FUZZYSEARCH_API_KEY_SETTING, key),
+			upsertSetting(db, FUZZYSEARCH_KEY_REFUSED_SETTING, '')
+		]);
 		return { fuzzysearchKeySaved: true };
 	},
 
 	removeFuzzysearchKey: async ({ platform }) => {
 		const db = getDb(platform!.env.DB);
-		await setRawSetting(db, FUZZYSEARCH_API_KEY_SETTING, '');
-		await setRawSetting(db, FUZZYSEARCH_KEY_REFUSED_SETTING, '');
+		await db.batch([
+			upsertSetting(db, FUZZYSEARCH_API_KEY_SETTING, ''),
+			upsertSetting(db, FUZZYSEARCH_KEY_REFUSED_SETTING, '')
+		]);
 		return { fuzzysearchKeyRemoved: true };
 	},
 
