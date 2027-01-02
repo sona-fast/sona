@@ -2539,7 +2539,6 @@ const failingWriteOf = (platform: App.Platform, setting: string) => {
 	}) as typeof d1.prepare;
 };
 
-
 // The ReFurrer key (SONA-244): a raw setting too, with no deploy-secret form.
 describe('settings — ReFurrer key', () => {
 	const KEY = 'rfr_test0000invented7m2x';

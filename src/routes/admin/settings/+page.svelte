@@ -290,6 +290,10 @@
 	let refurrerKeepButton = $state<HTMLButtonElement | null>(null);
 	let refurrerRemoveButton = $state<HTMLButtonElement | null>(null);
 	let refurrerKeyInput = $state<HTMLInputElement | null>(null);
+	// As for FuzzySearch: a question opened from ?confirm= gets Keep focused too.
+	$effect(() => {
+		if (confirmingRefurrerRemove) refurrerKeepButton?.focus();
+	});
 	// Saving or removing the key sets this alone: reloading the settings would put every
 	// unsaved field on the page back to its saved value. A reload still sets it.
 	let refurrerKey = $derived({ record: data.refurrerKeyRecord, refusedAt: data.refurrerKeyRefusedAt });
@@ -1540,8 +1544,8 @@
 <!-- Artist lookup (SONA-156): the FuzzySearch connection. Four states — not
      connected, connected, confirming removal, and key refused — all driven by
      load data except the confirmation, which is client state that a ?confirm=
-     address can open (removeQuestionIn). The key itself
-     never reaches this component: only the mask built in load. -->
+     address can open (removeQuestionIn). The key itself never reaches this
+     component: only the mask built in load. -->
 <section class="security-section lookup-section" data-tab="connections">
 	<h2>{m.admin_settings_lookup_heading()}</h2>
 	<!-- aria-busy on a button is a region attribute most screen readers ignore, so
@@ -1688,7 +1692,7 @@
 								: m.admin_settings_lookup_confirm_remove()}
 						</button>
 					</form>
-					<form method="GET">
+					<form method="GET" action="#fuzzysearch-remove">
 						<input type="hidden" name="tab" value="connections" />
 						<button
 							type="submit"
@@ -1706,10 +1710,11 @@
 				</div>
 			</div>
 		{:else}
-			<form class="key-actions" method="GET">
+			<form class="key-actions" method="GET" action="#fuzzysearch-remove-confirm">
 				<input type="hidden" name="tab" value="connections" />
 				<input type="hidden" name="confirm" value="fuzzysearch-remove" />
 				<button
+					id="fuzzysearch-remove"
 					type="submit"
 					class="btn btn-outline btn-remove"
 					aria-label={m.admin_settings_refurrer_remove_fuzzysearch_label()}
@@ -1965,7 +1970,7 @@
 									{removingRefurrerKey ? m.admin_settings_lookup_removing() : m.admin_settings_lookup_confirm_remove()}
 								</button>
 							</form>
-							<form method="GET">
+							<form method="GET" action="#refurrer-remove">
 								<input type="hidden" name="tab" value="connections" />
 								<button
 									type="submit"
@@ -1983,10 +1988,11 @@
 						</div>
 					</div>
 				{:else}
-					<form class="key-actions" method="GET">
+					<form class="key-actions" method="GET" action="#refurrer-remove-confirm">
 						<input type="hidden" name="tab" value="connections" />
 						<input type="hidden" name="confirm" value="refurrer-remove" />
 						<button
+							id="refurrer-remove"
 							type="submit"
 							class="btn btn-outline btn-remove"
 							aria-label={m.admin_settings_refurrer_remove_label()}
@@ -3582,6 +3588,13 @@
 	}
 	/* A full-page connect post lands on #invite-token; keep its label in view. */
 	#invite-token {
+		scroll-margin-top: 4rem;
+	}
+	/* And so does a Remove key or Keep submitted without script (SONA-261). */
+	#fuzzysearch-remove,
+	#fuzzysearch-remove-confirm,
+	#refurrer-remove,
+	#refurrer-remove-confirm {
 		scroll-margin-top: 4rem;
 	}
 </style>

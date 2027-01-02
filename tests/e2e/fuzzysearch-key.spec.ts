@@ -354,12 +354,11 @@ test.describe('admin settings artist lookup key', () => {
 		browser
 	}, testInfo) => {
 		await withoutScript(page, browser, testInfo, async (noScript) => {
-			const panel = confirmPanel(noScript);
 			// A question about a key that isn't saved is never asked.
 			for (const confirm of ['fuzzysearch-remove', 'refurrer-remove']) {
 				await noScript.goto(`/admin/settings?tab=connections&confirm=${confirm}`);
 				await expect(keyInput(noScript)).toBeVisible();
-				await expect(section(noScript).locator('.remove-confirm')).toHaveCount(0);
+				await expect(confirmPanel(noScript)).toHaveCount(0);
 			}
 
 			await keyInput(noScript).fill('nope');
@@ -376,20 +375,24 @@ test.describe('admin settings artist lookup key', () => {
 
 			await removeButton(noScript).click();
 			await expect(noScript).toHaveURL(/[?&]confirm=fuzzysearch-remove/);
-			await expect(panel).toBeVisible();
-			await expect(panel).toContainText('Remove the key? Look up artist disappears');
+			// The reload lands on the question, not the top of the page.
+			await expect(noScript).toHaveURL(/#fuzzysearch-remove-confirm$/);
+			await expect(confirmPanel(noScript)).toBeVisible();
+			await expect(confirmPanel(noScript)).toContainText('Remove the key? Look up artist disappears');
 			await testInfo.attach('fuzzysearch-remove-no-js', {
 				body: await section(noScript).screenshot(),
 				contentType: 'image/png'
 			});
-			await panel.getByRole('button', { name: 'Keep', exact: true }).click();
+			await confirmPanel(noScript).getByRole('button', { name: 'Keep', exact: true }).click();
 			await expect(noScript).toHaveURL(/[?&]tab=connections/);
 			await expect(noScript).not.toHaveURL(/confirm=/);
-			await expect(panel).toHaveCount(0);
+			// And Keep lands back on Remove key.
+			await expect(noScript).toHaveURL(/#fuzzysearch-remove$/);
+			await expect(confirmPanel(noScript)).toHaveCount(0);
 			await expect(keyRecord(noScript).first()).toContainText('8901');
 
 			await removeButton(noScript).click();
-			await panel.getByRole('button', { name: 'Remove', exact: true }).click();
+			await confirmPanel(noScript).getByRole('button', { name: 'Remove', exact: true }).click();
 			await expect(noScript).toHaveURL(/[?&]tab=connections/);
 			await expect(keyRecord(noScript)).toHaveCount(0);
 			await expect(keyInput(noScript)).toBeVisible();
@@ -421,16 +424,20 @@ test.describe('admin settings artist lookup key', () => {
 			await refurrer.getByRole('button', { name: 'Save key' }).click();
 			await expect(noScript).toHaveURL(/[?&]tab=connections/);
 			await expect(noScript).not.toHaveURL(/confirm=/);
-			await expect(section(noScript).locator('.remove-confirm')).toHaveCount(0);
+			await expect(confirmPanel(noScript)).toHaveCount(0);
 			await expect(refurrer.locator('.key-record')).toContainText('rfr_••••••••7m2x');
 
 			await refurrer.getByRole('button', { name: 'Remove key for ReFurrer' }).click();
 			await expect(noScript).toHaveURL(/[?&]confirm=refurrer-remove/);
+			await expect(noScript).toHaveURL(/[?&]tab=connections/);
+			await expect(noScript).toHaveURL(/#refurrer-remove-confirm$/);
 			await expect(panel).toContainText('Sona stops asking ReFurrer');
 			// Only the ReFurrer question: the FuzzySearch key is not the one going.
-			await expect(section(noScript).locator('.remove-confirm')).toHaveCount(1);
+			await expect(confirmPanel(noScript)).toHaveCount(1);
 			await panel.getByRole('button', { name: 'Keep', exact: true }).click();
+			await expect(noScript).toHaveURL(/[?&]tab=connections/);
 			await expect(noScript).not.toHaveURL(/confirm=/);
+			await expect(noScript).toHaveURL(/#refurrer-remove$/);
 			await expect(panel).toHaveCount(0);
 			await expect(refurrer.locator('.key-record')).toContainText('7m2x');
 
@@ -482,6 +489,46 @@ test.describe('admin settings artist lookup key', () => {
 		await openConnectionsTab(page, section(page));
 		await expect(confirmPanel(page)).toHaveCount(0);
 		await expect(keyRecord(page).first()).toContainText('8901');
+	});
+
+	// A ?confirm=refurrer-remove load with script opens ReFurrer's question only
+	// with a ReFurrer key saved, drops the param, and focuses Keep (SONA-261).
+	test('a ReFurrer question opened from the address needs a saved key', async ({ page }) => {
+		const refurrer = section(page).locator('.refurrer-key');
+		const field = refurrer.locator('#refurrer-key');
+		const keep = refurrer.getByRole('button', { name: 'Keep', exact: true });
+		// The ReFurrer field shows only with a FuzzySearch key saved.
+		await keyInput(page).fill(FAKE_KEY);
+		await saveButton(page).click();
+		await expect(removeButton(page)).toBeVisible();
+
+		// No ReFurrer key: nothing opens, checked after script has dropped the
+		// param, so the hydrated page is the one asserted on.
+		await expect(async () => {
+			await page.goto('/admin/settings?tab=connections&confirm=refurrer-remove');
+			await expect(page).not.toHaveURL(/confirm=/, { timeout: 1500 });
+		}).toPass();
+		await expect(field).toBeVisible();
+		await expect(confirmPanel(page)).toHaveCount(0);
+
+		await field.fill('rfr_e2e0000invented7m2x');
+		await refurrer.getByRole('button', { name: 'Save key' }).click();
+		await expect(refurrer.locator('.key-record')).toContainText('7m2x');
+
+		// With one: the question opens, the param goes, and Keep has focus.
+		await expect(async () => {
+			await page.goto('/admin/settings?tab=connections&confirm=refurrer-remove');
+			await expect(refurrer.locator('.remove-confirm')).toBeVisible();
+			await expect(page).not.toHaveURL(/confirm=/, { timeout: 1500 });
+		}).toPass();
+		await expect(page).toHaveURL(/[?&]tab=connections/);
+		// Only ReFurrer's: the FuzzySearch key is not the one asked about.
+		await expect(confirmPanel(page)).toHaveCount(1);
+		await expect(keep).toBeFocused();
+		await keep.click();
+		await expect(confirmPanel(page)).toHaveCount(0);
+		await expect(refurrer.locator('.key-record')).toContainText('7m2x');
+		await removeSavedRefurrerKey(page);
 	});
 
 	// The ReFurrer key sits in the same section and is saved, refused, and removed
